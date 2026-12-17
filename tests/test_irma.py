@@ -1,5 +1,7 @@
 """Tests for Iterated Relevance Matrix Analysis."""
 
+import warnings
+
 import jax.numpy as jnp
 import matplotlib
 import numpy as np
@@ -163,6 +165,39 @@ class TestMetric:
         np.testing.assert_allclose(np.asarray(model.relevances_), np.diag(np.asarray(model.lambda_matrix)), atol=1e-6)
         assert float(model.relevances_.sum()) == pytest.approx(1.0, abs=1e-5)
         assert np.isfinite(np.asarray(model.relevances_std_)).all()
+
+    def test_combined_accuracy_of_one_round(self):
+        """With one direction: GLVQ on the coordinate along each fold's own direction."""
+        from sklearn.metrics import balanced_accuracy_score
+        from sklearn.model_selection import StratifiedKFold
+        from prosemble.models.irma import _projector, _RoundGMLVQ
+        X, y = _blocks(n=200, separation=1.2)
+        model = IRMA(max_rounds=1, max_iter=50, random_seed=3).fit(X, y)
+        start = dict(max_iter=50, random_seed=3, prototypes_initializer='class_conditional_mean')
+        trainer = _RoundGMLVQ(**start)
+        trainer._projector = _projector(np.zeros((6, 0)))
+        predicted = np.empty(200, int)
+        for a, b in StratifiedKFold(5, shuffle=True, random_state=3).split(X, y):
+            omega = np.asarray(trainer.fit(X[a], y[a]).omega_, dtype=float)
+            v = np.linalg.eigh(omega @ omega.T)[1][:, -1].astype(np.float32)
+            fixed = GMLVQ(freeze_params=['omega'], latent_dim=1, **start)
+            init = GMLVQ._init_state
+            def given(self, X_, y_, key, v=v):
+                state, params, labels = init(self, X_, y_, key)
+                return state, {**params, 'omega': jnp.asarray(v[:, None])}, labels
+            fixed._init_state = given.__get__(fixed)
+            predicted[b] = np.asarray(fixed.fit(X[a], y[a]).predict(X[b]))
+        assert float(model.combined_accuracy_) == pytest.approx(balanced_accuracy_score(y, predicted), abs=0.006)
+
+    def test_combined_accuracy_without_information_is_chance(self):
+        rng = np.random.default_rng(4)
+        scores = []
+        for _ in range(12):
+            X, y = rng.normal(size=(80, 5)).astype(np.float32), np.repeat([0, 1], 40)
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')               # "not better than chance", as intended
+                scores.append(float(IRMA(max_rounds=2, max_iter=20).fit(X, y).combined_accuracy_))
+        assert np.mean(scores) == pytest.approx(0.5, abs=0.06)
 
     def test_combined_spread_of_one_round(self):
         """With one round and one direction it is the spread of v^2 over the folds."""

@@ -108,6 +108,11 @@ random 80 % subsets, mean per round:
 | | 100 | 0.97 | 0.75 | 0.64 | 0.57 | 0.22 |
 | | 1000 | 0.97 | 0.74 | 0.60 | 0.47 | 0.31 |
 
+**Accuracy of the combined classifier.** `combined_accuracy_` against the
+balanced accuracy of `predict` on data that was not used at all (3 x 5-fold):
+breast cancer 0.956 / 0.957, wine 0.978 / 0.973, and with strong noise added
+to the features 0.678 / 0.671 and 0.490 / 0.492.
+
 The first rounds are reproducible, later ones less so. `IRMA` therefore
 reports the standard deviation of every relevance over the folds.
 

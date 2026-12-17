@@ -21,7 +21,7 @@ Unreleased
 * ``plot_irma_directions``: every direction in one figure, with the samples
   along it, the relevance of the features with its standard deviation over
   the cross-validation folds, the accuracy of its round, and the relevances
-  of all rounds combined.
+  of all rounds combined with the accuracy of that classifier.
 * ``balanced_accuracy_score_jax``, and ``scoring='balanced_accuracy'`` in
   ``cross_val_score`` and ``GridSearchCV``.
 

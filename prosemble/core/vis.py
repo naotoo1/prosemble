@@ -455,11 +455,12 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
       The last row, *combined*, is the metric ``model.predict`` uses
       (IRMA-GLVQ): the directions of all rounds, weighted by the accuracy
       of their round above chance, ``relevances_``. The weights of the
-      rounds are written on the right.
+      rounds are written under its name.
     - **Balanced accuracy** of the round that found the direction, with a
       line at chance: how much class information was left in that round. If
-      the rounds ended because a round was at chance, it is the last,
-      hollow mark.
+      the rounds ended because a round was at chance, it is the hollow
+      mark. The last row is the accuracy of the combined classifier,
+      ``combined_accuracy_``, cross-validated in the same folds.
 
     Parameters
     ----------
@@ -570,8 +571,11 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 ax.text(3.65, row, label, fontsize=6.5, va="center", ha="right", color=muted)
     ax.annotate("combined", (-3.7, total), xytext=(-8, 1), textcoords="offset points", ha="right",
                 va="bottom", fontsize=10, color=ink, annotation_clip=False)
-    ax.annotate("IRMA-GLVQ", (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
-                va="top", fontsize=7.5, color=muted, annotation_clip=False)
+    round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
+    listed = [" ".join(f"{w:.2f}" for w in round_weights[q:q + 4]) for q in range(0, len(round_weights), 4)]
+    ax.annotate("IRMA-GLVQ\nround weights\n" + "\n".join(listed[:2]) + (" ..." if len(listed) > 2 else ""),
+                (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
+                va="top", fontsize=6.5, color=muted, annotation_clip=False, linespacing=1.3)
     ax.set_xlim(-3.7, 3.7)
     ax.set_yticks([])
     for i, r in enumerate(rounds):                  # the round, and what it was not allowed to use
@@ -649,11 +653,13 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
         right.plot(accuracy[-1], k - 0.1, "o", ms=8, mfc="none", mec=ink, mew=1.4, zorder=2)
         right.annotate("at chance, stop", (accuracy[-1], k - 0.1), xytext=(9, 0), textcoords="offset points",
                        va="center", fontsize=8.5, color=ink)
-    round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
-    listed = ["  ".join(f"{w:.2f}" for w in round_weights[q:q + 4]) for q in range(0, len(round_weights), 4)]
-    right.annotate("weight of each round\n" + "\n".join(listed), (0, total), xycoords=("axes fraction", "data"),
-                   fontsize=7.5, color=muted, va="center", linespacing=1.4)
-    right.set_xlim(min(chance, accuracy.min()) - 0.06, 1.07)
+    both_accuracy = float(model.combined_accuracy_)
+    right.plot([chance, both_accuracy], [total, total], color=muted, lw=1.4, alpha=0.6, zorder=1)
+    right.plot([chance, chance], [total - 0.45, total + 0.45], color=muted, lw=1)
+    right.plot(both_accuracy, total, "o", ms=8, color=ink, zorder=2)
+    right.annotate(f"{both_accuracy:.2f}", (both_accuracy, total), xytext=(0, 8), textcoords="offset points",
+                   ha="center", fontsize=8.5, color=ink)
+    right.set_xlim(min(chance, accuracy.min(), both_accuracy) - 0.06, 1.07)
     right.set_xticks([chance, 1.0], ["chance", "1"])
     right.set_yticks([])
     right.set_title("Balanced accuracy", loc="left", fontsize=10, pad=8)

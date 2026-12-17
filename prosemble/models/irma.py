@@ -123,6 +123,25 @@ class _RoundGMLVQ(GMLVQ):
         return {**params, 'omega': omega / jnp.maximum(jnp.linalg.norm(omega), 1e-12)}
 
 
+class _FixedMetricGMLVQ(GMLVQ):
+    """GMLVQ whose map is given: only the prototypes are trained."""
+
+    _fixed_omega = None
+
+    def _init_state(self, X, y, key):
+        state, params, proto_labels = super()._init_state(X, y, key)
+        params['omega'] = self._fixed_omega
+        return state, params, proto_labels
+
+    def _freeze(self, optimizer, params):
+        chosen = self.freeze_params
+        self.freeze_params = [*(chosen or []), 'omega']
+        try:
+            return super()._freeze(optimizer, params)
+        finally:
+            self.freeze_params = chosen
+
+
 def _projector(directions):
     """I - V V^T for V with orthonormal columns."""
     d = directions.shape[0]
@@ -150,7 +169,7 @@ def _leading_directions(omega, found, size):
     return vectors, shares[:size]
 
 
-class IRMA(GMLVQ):
+class IRMA(_FixedMetricGMLVQ):
     """Iterated Relevance Matrix Analysis.
 
     Finds the directions that separate the classes one round at a time,
@@ -267,7 +286,13 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         Combined relevance of each feature over the rounds, the diagonal of
         ``lambda_matrix``; sums to 1.
     relevances_std_ : array of shape (n_features,)
-        Standard deviation over the folds, each with its own directions.
+        Standard deviation over the folds, each with its own directions and
+        weights.
+    combined_accuracy_ : array of shape ()
+        Cross-validated balanced accuracy of the combined classifier, the
+        one ``predict`` uses. In every fold it is built from the directions
+        of that fold, and the weights of the rounds are computed without
+        the samples it is tested on.
 
     References
     ----------
@@ -287,7 +312,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     _ARRAYS = ('directions_', 'direction_weights_', 'direction_rounds_',
                'round_accuracies_', 'round_p_values_', 'round_relevances_',
                'round_relevances_std_', 'round_prototypes_', 'round_omegas_',
-               'relevances_', 'relevances_std_')
+               'relevances_', 'relevances_std_', 'combined_accuracy_')
 
     def __init__(self, max_rounds=10, directions_per_round=1, alpha=0.05, cv=5,
                  beta=10.0, n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -390,7 +415,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         found = np.zeros((d, 0))
         fold_found = [np.zeros((d, 0)) for _ in folds]
         accuracies, p_values, relevances, spreads, weights, rounds = [], [], [], [], [], []
-        prototypes, omegas = [], []
+        prototypes, omegas, predictions = [], [], []
         fold_shares = [[] for _ in folds]         # per round: eigenvalue shares of the fold's directions
 
         def profile(omega):                       # diagonal of Lambda, trace 1
@@ -414,6 +439,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             accuracy, p = balanced_accuracy_chance_test(y, predicted, n_folds=len(folds))
             accuracies.append(accuracy)
             p_values.append(p)
+            predictions.append(predicted)
             if p >= self.alpha and r > 0:
                 break
             model = train(everything, found)
@@ -437,13 +463,25 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         weights = np.asarray(weights)
         weights = weights / weights.sum()
 
-        def combined(directions, round_shares):   # diagonal of sum_i a_i v_i v_i^T
-            kept = round_shares[:len(relevances)]
-            a = np.concatenate([excess[r] * s for r, s in enumerate(kept)])
-            return (directions[:, :len(a)] ** 2) @ (a / a.sum())
-
-        excess = np.bincount(rounds, weights=weights)
-        over_folds = [combined(v, s) for v, s in zip(fold_found, fold_shares) if s]
+        # The same classifier in every fold, from that fold's directions, with
+        # round weights that do not use the samples it is then tested on.
+        classifier = _FixedMetricGMLVQ(**self._round_settings)
+        over_folds, predicted = [], np.empty_like(y)
+        for (fit_idx, held_out), v, per_round in zip(folds, fold_found, fold_shares):
+            per_round = per_round[:len(relevances)]
+            excess = [max(balanced_accuracy_chance_test(y[fit_idx], guess[fit_idx])[0] - chance, 0.0)
+                      for guess, _ in zip(predictions, per_round)]
+            if not any(excess):
+                excess = [1.0] * len(per_round)
+            a = np.concatenate([e * s for e, s in zip(excess, per_round)])
+            a, v = a / a.sum(), v[:, :len(a)]
+            over_folds.append((v ** 2) @ a)
+            classifier._fixed_omega = jnp.asarray(v * np.sqrt(a), dtype=jnp.float32)
+            classifier.fit(X[fit_idx], y[fit_idx], sample_weight=(
+                None if sample_weight is None else sample_weight[fit_idx]))
+            predicted[held_out] = np.asarray(classifier.predict(X[held_out]))
+        self.combined_accuracy_ = jnp.asarray(
+            balanced_accuracy_chance_test(y, predicted)[0], dtype=jnp.float32)
         self.relevances_ = jnp.asarray((found ** 2) @ weights, dtype=jnp.float32)
         self.relevances_std_ = jnp.asarray(
             np.std(over_folds, axis=0, ddof=1) if len(over_folds) > 1 else np.full(d, np.nan),
@@ -451,26 +489,14 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         self.directions_ = jnp.asarray(found.T, dtype=jnp.float32)
         self.direction_weights_ = jnp.asarray(weights, dtype=jnp.float32)
         self.direction_rounds_ = jnp.asarray(rounds, dtype=jnp.int32)
+        # Lambda = Omega Omega^T with Omega = V diag(sqrt(a))
+        self._fixed_omega = self.directions_.T * jnp.sqrt(self.direction_weights_)
         self.round_accuracies_ = jnp.asarray(accuracies, dtype=jnp.float32)
         self.round_p_values_ = jnp.asarray(p_values, dtype=jnp.float32)
         self.round_relevances_ = jnp.asarray(np.stack(relevances), dtype=jnp.float32)
         self.round_relevances_std_ = jnp.asarray(np.stack(spreads), dtype=jnp.float32)
         self.round_prototypes_ = jnp.asarray(np.stack(prototypes), dtype=jnp.float32)
         self.round_omegas_ = jnp.asarray(np.stack(omegas), dtype=jnp.float32)
-
-    def _init_state(self, X, y, key):
-        state, params, proto_labels = super()._init_state(X, y, key)
-        # Lambda = Omega Omega^T with Omega = V diag(sqrt(a))
-        params['omega'] = self.directions_.T * jnp.sqrt(self.direction_weights_)
-        return state, params, proto_labels
-
-    def _freeze(self, optimizer, params):
-        chosen = self.freeze_params
-        self.freeze_params = [*(chosen or []), 'omega']
-        try:
-            return super()._freeze(optimizer, params)
-        finally:
-            self.freeze_params = chosen
 
     # ------------------------------------------------------------------
     # One round as a classifier

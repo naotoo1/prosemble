@@ -14,6 +14,7 @@
    plot_component_planes
    plot_decision_boundary_2d
    plot_hit_map
+   plot_irma_directions
    plot_lvq_summary
    plot_neural_gas
    plot_prototype_trajectory

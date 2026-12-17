@@ -184,8 +184,32 @@ as accurate as the first. Only features that stay low in every round, here
 mean smoothness and mean symmetry, can be called irrelevant, and only for
 the rounds that were run.
 
+:func:`~prosemble.core.vis.plot_irma_directions` shows all directions at
+once:
+
+.. code-block:: python
+
+   from prosemble.core import plot_irma_directions
+
+   plot_irma_directions(model, X, y, feature_names=data.feature_names,
+                        class_names=data.target_names)
+
+.. figure:: /_static/figures/irma-directions-light.png
+   :class: only-light pr-figure
+
+.. figure:: /_static/figures/irma-directions-dark.png
+   :class: only-dark pr-figure
+
+   One row per direction. Left: the samples along it. Middle: the features
+   it is made of, in the colour of the class that higher values point to.
+   Right: the balanced accuracy of its round.
+
+In every row the two classes lie apart, and in every row other features do
+the work. The shares in the figure are those of the direction itself; the
+table above shows the whole metric of the round.
+
 ``model.transform(X)`` gives the coordinates of the samples along the
-directions, for plots or as input of another classifier.
+directions, for other plots or as input of another classifier.
 
 **Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
 directions into one metric, weighted by how far the accuracy of their round

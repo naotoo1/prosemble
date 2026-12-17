@@ -14,6 +14,7 @@ from .vis import (
     plot_umatrix, plot_hit_map, plot_component_planes, plot_som_grid,
     plot_som_loss, plot_som_summary,
     plot_decision_boundary_2d, plot_prototype_trajectory, plot_relevance_matrix,
+    plot_irma_directions,
     plot_lvq_summary,
     plot_neural_gas,
 )
@@ -72,7 +73,7 @@ __all__ = _distance_all + [
     # Visualization
     'plot_umatrix', 'plot_hit_map', 'plot_component_planes', 'plot_som_grid',
     'plot_som_loss', 'plot_som_summary',
-    'plot_decision_boundary_2d', 'plot_prototype_trajectory', 'plot_relevance_matrix',
+    'plot_decision_boundary_2d', 'plot_prototype_trajectory', 'plot_relevance_matrix', 'plot_irma_directions',
     'plot_lvq_summary',
     'plot_neural_gas',
     'MetadataCollectorMixin',

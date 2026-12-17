@@ -1,13 +1,17 @@
 """Tests for Iterated Relevance Matrix Analysis."""
 
 import jax.numpy as jnp
+import matplotlib
 import numpy as np
 import pytest
 
+from prosemble.core import plot_irma_directions
 from prosemble.core.model_selection import GridSearchCV, clone, cross_val_score
 from prosemble.core.utils import balanced_accuracy_score_jax
 from prosemble.models import GMLVQ, IRMA
 from prosemble.models.irma import balanced_accuracy_chance_test
+
+matplotlib.use('Agg')
 
 
 def _blocks(n=400, d=6, seed=0, separation=2.5):
@@ -250,3 +254,56 @@ def test_onnx_export_predicts_the_same_labels(per_class, tmp_path):
     session = ort.InferenceSession(path, providers=['CPUExecutionProvider'])
     labels, = session.run(None, {session.get_inputs()[0].name: X})
     np.testing.assert_array_equal(labels, np.asarray(model.predict(X)))
+
+
+class TestPlot:
+    @staticmethod
+    def _rows(fig):
+        return [label.get_text() for label in fig.axes[0].get_yticklabels()]
+
+    def test_one_row_per_direction_and_the_rejected_round(self, fitted):
+        X, y, model = fitted
+        fig = plot_irma_directions(model, X, y, class_names=['a', 'b'])
+        samples, cells, accuracy = fig.axes
+        assert self._rows(fig) == [f'round {i + 1}' for i in range(len(model.directions_))]
+        assert len(cells.patches) == model.directions_.size           # 6 features, all shown
+        rejected = len(model.round_accuracies_) > len(model.round_relevances_)
+        assert any('stop' in t.get_text() for t in accuracy.texts) == rejected
+        assert [t.get_text() for t in fig.legends[0].get_texts()] == ['a', 'b']
+
+    def test_last_class_is_drawn_on_the_right(self, fitted):
+        X, y, model = fitted
+        for labels in (y, 1 - y):                                     # the sign of a direction is arbitrary
+            lines = [ln for ln in plot_irma_directions(model, X, labels).axes[0].lines if len(ln.get_xdata()) > 2]
+            first, second = (np.average(ln.get_xdata(), weights=0.44 - ln.get_ydata()) for ln in lines[:2])
+            assert first < second
+
+    def test_shares_are_the_squared_weights(self, fitted):
+        X, y, model = fitted
+        cells = plot_irma_directions(model, X, y).axes[1]
+        names = [label.get_text() for label in cells.get_xticklabels()]
+        share = np.asarray(model.directions_) ** 2
+        for t in cells.texts:
+            col, row = (int(round(v)) for v in t.get_position())
+            assert int(t.get_text()) == round(100 * share[row, int(names[col].split()[-1])])
+
+    def test_many_classes_and_directions_per_round(self):
+        rng = np.random.default_rng(0)
+        y = np.repeat(np.arange(5), 40)
+        X = (rng.normal(size=(5, 15)) * 2)[y] + rng.normal(size=(200, 15))
+        model = IRMA(max_rounds=2, directions_per_round=2, max_iter=30).fit(X.astype(np.float32), y)
+        fig = plot_irma_directions(model, X, y, n_features=7)
+        assert self._rows(fig)[:2] == ['round 1 (1)', 'round 1 (2)']
+        assert len(fig.axes[1].get_xticks()) == 7
+        assert not fig.legends                                        # classes are named in the rows
+
+    def test_invalid_input(self, fitted):
+        X, y, model = fitted
+        with pytest.raises(ValueError, match='fitted IRMA'):
+            plot_irma_directions(IRMA(), X, y)
+        with pytest.raises(ValueError, match='samples'):
+            plot_irma_directions(model, X, y[:-1])
+        with pytest.raises(ValueError, match='class_names'):
+            plot_irma_directions(model, X, y, class_names=['a'])
+        with pytest.raises(ValueError, match='feature_names'):
+            plot_irma_directions(model, X, y, feature_names=['a'])

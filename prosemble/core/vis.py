@@ -4,6 +4,7 @@ Visualization utilities for prosemble models.
 Provides static plotting functions for:
 - SOM / Heskes SOM: U-matrix, hit map, component planes, grid with data
 - LVQ (GLVQ, GMLVQ, etc.): 2D decision boundaries, prototype plots
+- IRMA: all class-separating directions, their features and accuracy
 - Neural Gas: topology graph, Voronoi regions
 
 All functions accept fitted model objects and return matplotlib Figure objects,
@@ -417,6 +418,190 @@ def plot_relevance_matrix(model, *, feature_names=None, figsize=(8, 6), ax=None)
         ax.text(0.5, 0.5, "No relevance data found",
                 transform=ax.transAxes, ha="center", va="center")
 
+    return fig
+
+
+# Separable for readers with colour-vision deficiencies in every pair, and
+# at least 3:1 against white.
+_CLASS_COLOURS = ('#4f46e5', '#d97706', '#0d9488')
+
+
+def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
+                         n_features=12, colours=None, figsize=None):
+    """Show every direction :class:`~prosemble.models.IRMA` found.
+
+    One row per direction, in the order of the rounds, with three panels:
+
+    - **Samples along the direction**: where the samples of each class lie.
+      Up to three classes are drawn as distributions, more as mean and
+      standard deviation, one line per class.
+    - **What the direction is made of**: the share of each feature in the
+      direction (its squared weight; the shares of all features sum to
+      one). The colour grows with the square root of the share, and shares
+      of 10 % or more are written out. Features are ordered by the round in
+      which they matter most, so the strong cells run down the diagonal
+      when the rounds use different features. With two classes the colour
+      is that of the class that higher values of the feature point to,
+      given the other features of the direction: correlated features can
+      have opposite colours.
+    - **Balanced accuracy** of the round that found the direction, with a
+      line at chance: how much class information was left in that round. If
+      the rounds ended because a round was at chance, it is the last,
+      hollow mark.
+
+    Parameters
+    ----------
+    model : IRMA
+        A fitted model.
+    X : array-like of shape (n_samples, n_features)
+        Samples to project, scaled like the training data.
+    y : array-like of shape (n_samples,)
+        Their labels.
+    feature_names : list of str, optional
+    class_names : list of str, optional
+        In the order of the sorted labels.
+    n_features : int
+        Number of features to show: those with the largest share in any
+        direction.
+    colours : list, optional
+        One colour per class, for two or three classes.
+    figsize : tuple, optional
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+    """
+    if getattr(model, "directions_", None) is None:
+        raise ValueError("plot_irma_directions needs a fitted IRMA model")
+    X, y = np.asarray(X, dtype=float), np.asarray(y)
+    if X.shape[0] != y.shape[0]:
+        raise ValueError(f"X has {X.shape[0]} samples and y has {y.shape[0]}")
+    V = np.asarray(model.directions_, dtype=float)
+    rounds = np.asarray(model.direction_rounds_)
+    accuracy = np.asarray(model.round_accuracies_, dtype=float)
+    classes = np.unique(y)
+    names = [str(c) for c in (classes if class_names is None else class_names)]
+    features = [str(f) for f in (feature_names if feature_names is not None
+                                 else (f"feature {j}" for j in range(V.shape[1])))]
+    if len(names) != len(classes):
+        raise ValueError(f"{len(names)} class_names for {len(classes)} classes")
+    if len(features) != V.shape[1]:
+        raise ValueError(f"{len(features)} feature_names for {V.shape[1]} features")
+    k, n_classes = len(V), len(classes)
+
+    Z = X @ V.T
+    Z = (Z - Z.mean(0)) / np.maximum(Z.std(0), 1e-12)
+    centres = np.stack([Z[y == c].mean(0) for c in classes])
+    if n_classes == 2:                       # the sign is arbitrary: last class to the right
+        flip = np.where(centres[1] < centres[0], -1.0, 1.0)
+        Z, centres, V = Z * flip, centres * flip, V * flip[:, None]
+
+    colours = list(colours or _CLASS_COLOURS)
+    ink = plt.rcParams["text.color"]
+    dark = np.dot(mcolors.to_rgb(ink), [0.299, 0.587, 0.114]) > 0.5
+    surface = np.array(mcolors.to_rgb("#14181e" if dark else "#ffffff"))
+    neutral = 0.94 * surface + 0.06 * np.array(mcolors.to_rgb(ink))
+    muted = tuple(0.45 * surface + 0.55 * np.array(mcolors.to_rgb(ink)))
+
+    stopped = len(accuracy) > rounds.max() + 1        # the last round was rejected
+    per_round = np.bincount(rounds)
+    extra = 0.55 if stopped else 0.0
+    height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
+    shares = V ** 2
+    shown = np.sort(np.argsort(-shares.max(0))[:n_features])
+    shown = shown[np.lexsort((-shares[:, shown].max(0), shares[:, shown].argmax(0)))]
+    labels = 0.3 + 0.05 * max(len(features[j]) for j in shown)        # inches below the cells
+    below, above = max(labels, 0.95 if n_classes <= 3 else 0.65), 0.55
+    if figsize is None:
+        figsize = (5.6 + 0.42 * len(shown), height * (k + extra) + below + above)
+    fig = plt.figure(figsize=figsize)
+    grid = fig.add_gridspec(1, 3, width_ratios=[2.6, 0.42 * len(shown), 1.5],
+                            wspace=0.06, left=0.11, right=0.97, top=1 - above / figsize[1],
+                            bottom=below / figsize[1])
+
+    # ---- samples along each direction
+    ax = fig.add_subplot(grid[0])
+    span = np.linspace(-3.6, 3.6, 241)
+    for i in range(k):
+        base = i + 0.44
+        ax.axhline(base, color=muted, lw=0.6, alpha=0.5, zorder=0)
+        if n_classes <= 3:
+            curves = []
+            for c in classes:
+                z = Z[y == c, i]
+                width = max(1.06 * z.std() * len(z) ** -0.2, 0.08)          # Silverman
+                curves.append(np.exp(-0.5 * ((span[:, None] - z) / width) ** 2).mean(1) / width)
+            top = max(v.max() for v in curves)
+            for v, colour in zip(curves, colours):
+                v = 0.8 * v / top
+                ax.fill_between(span, base, base - v, color=colour, alpha=0.28, lw=0)
+                ax.plot(span, base - v, color=colour, lw=1.8)
+        else:
+            for c, label in enumerate(names):
+                row = i - 0.38 + 0.76 * (c + 0.5) / n_classes
+                z = Z[y == classes[c], i]
+                ax.plot([z.mean() - z.std(), z.mean() + z.std()], [row, row], color=muted, lw=1.4, alpha=0.7)
+                ax.plot(z.mean(), row, "o", ms=4.5, color=ink)
+                ax.text(3.65, row, label, fontsize=6.5, va="center", ha="right", color=muted)
+    ax.set_xlim(-3.7, 3.7)
+    ax.set_yticks(range(k), [
+        f"round {r + 1}" if per_round[r] == 1 else f"round {r + 1} ({i - np.argmax(rounds == r) + 1})"
+        for i, r in enumerate(rounds)])
+    ax.set_xlabel("position along the direction (s.d.)")
+    ax.set_title("Samples along each direction", loc="left", fontsize=10, pad=8)
+    if n_classes <= 3:
+        handles = [plt.Rectangle((0, 0), 1, 1, color=c, alpha=0.75, lw=0) for c in colours[:n_classes]]
+        fig.legend(handles, names, loc="upper left", ncol=n_classes, frameon=False, fontsize=9,
+                   bbox_to_anchor=(0.10, (below - 0.52) / figsize[1]), handlelength=1.0,
+                   handleheight=0.9, columnspacing=1.2, borderaxespad=0)
+
+    # ---- what the directions are made of
+    cells = fig.add_subplot(grid[1])
+    strength = np.sqrt(shares[:, shown] / shares[:, shown].max())[:, :, None]      # readable for small shares
+    if n_classes == 2:
+        poles = np.array([mcolors.to_rgb(c) for c in colours[:2]])
+        target = poles[(V[:, shown] > 0).astype(int)]
+    else:
+        target = np.broadcast_to(np.array(mcolors.to_rgb(ink)) * 0.85 + 0.15 * surface, (k, len(shown), 3))
+    image = (1 - strength) * neutral + strength * target
+    for i in range(k):
+        for j in range(len(shown)):
+            cells.add_patch(plt.Rectangle((j - 0.47, i - 0.45), 0.94, 0.9, color=image[i, j], lw=0))
+            if shares[i, shown[j]] >= 0.10:
+                light = np.dot(image[i, j], [0.299, 0.587, 0.114]) < 0.55
+                cells.text(j, i, f"{100 * shares[i, shown[j]]:.0f}", ha="center", va="center",
+                           fontsize=8, color="#ffffff" if light else "#111827")
+    cells.set_xlim(-0.6, len(shown) - 0.4)
+    cells.set_xticks(range(len(shown)), [features[j] for j in shown], rotation=45, ha="right",
+                     rotation_mode="anchor", fontsize=8.5)
+    cells.set_yticks([])
+    cells.set_title("Share of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and len(shown) >= 10 else ""),
+                    loc="left", fontsize=10, pad=8)
+
+    # ---- accuracy of the rounds
+    right = fig.add_subplot(grid[2])
+    chance = 1.0 / n_classes
+    right.axvline(chance, color=muted, lw=1)
+    for i, r in enumerate(rounds):
+        right.plot([chance, accuracy[r]], [i, i], color=muted, lw=1.4, alpha=0.6, zorder=1)
+        right.plot(accuracy[r], i, "o", ms=8, color=ink, zorder=2)
+        right.annotate(f"{accuracy[r]:.2f}", (accuracy[r], i), xytext=(0, 8), textcoords="offset points",
+                       ha="center", fontsize=8.5, color=ink)
+    if stopped:
+        right.plot(accuracy[-1], k - 0.1, "o", ms=8, mfc="none", mec=ink, mew=1.4, zorder=2)
+        right.annotate("at chance, stop", (accuracy[-1], k - 0.1), xytext=(9, 0), textcoords="offset points",
+                       va="center", fontsize=8.5, color=ink)
+    right.set_xlim(min(chance, accuracy.min()) - 0.06, 1.07)
+    right.set_xticks([chance, 1.0], ["chance", "1"])
+    right.set_yticks([])
+    right.set_title("Balanced accuracy", loc="left", fontsize=10, pad=8)
+
+    for a in (ax, cells, right):
+        a.set_ylim(k - 0.5 + extra, -0.5)
+        a.tick_params(length=0)
+        a.grid(False)
+        for side in a.spines.values():
+            side.set_visible(False)
     return fig
 
 

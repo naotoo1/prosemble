@@ -12,6 +12,7 @@
    :toctree: ../generated/
 
    GridSearchCV
+   RandomizedSearchCV
    clone
    cross_val_score
    cross_val_predict

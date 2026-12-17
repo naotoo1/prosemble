@@ -543,3 +543,149 @@ class TestNestedCrossValidation:
                                         data.input_data, data.labels,
                                         outer_cv=StratifiedKFold(3), inner_cv=StratifiedKFold(2))
         assert result.scores.shape == (3,) and float(result.scores.mean()) > 0.8
+
+
+# --- RandomizedSearchCV ---
+
+class TestRandomizedSearch:
+    GRID = {'feature': [0, 1, 2, 3], 'scale': [0.5, 1.0, 2.0]}
+
+    def _drawn(self, distributions=None, **arguments):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        return RandomizedSearchCV(NearestMean(), distributions or self.GRID, **arguments)._generate_param_combinations()
+
+    def test_distinct_settings_from_the_grid(self):
+        for seed in range(30):
+            settings = self._drawn(n_iter=7, random_seed=seed)
+            assert len(settings) == 7
+            assert len({(s['feature'], s['scale']) for s in settings}) == 7
+            for s in settings:
+                assert list(s) == ['feature', 'scale']
+                assert s['feature'] in self.GRID['feature'] and s['scale'] in self.GRID['scale']
+
+    def test_seed(self):
+        assert self._drawn(n_iter=5, random_seed=1) == self._drawn(n_iter=5, random_seed=1)
+        assert self._drawn(n_iter=5, random_seed=1) != self._drawn(n_iter=5, random_seed=2)
+
+    def test_every_combination_is_equally_likely(self):
+        """12 combinations, 4 drawn, 3000 seeds: each is expected 1000 times."""
+        counts = {}
+        for seed in range(3000):
+            for s in self._drawn(n_iter=4, random_seed=seed):
+                counts[s['feature'], s['scale']] = counts.get((s['feature'], s['scale']), 0) + 1
+        assert len(counts) == 12
+        deviation = np.array(list(counts.values())) - 1000
+        assert np.abs(deviation).max() < 4.5 * np.sqrt(3000 * (1 / 3) * (2 / 3))     # 4.5 standard deviations
+
+    def test_values_keep_their_type(self):
+        settings = self._drawn({'a': [1, 2, 3], 'b': ['x', 'y'], 'c': [None, 0.5], 'd': (True, False)}, n_iter=6)
+        for s in settings:
+            assert type(s['a']) is int and type(s['b']) is str and type(s['d']) is bool
+            assert s['c'] is None or type(s['c']) is float
+
+    def test_a_grid_too_large_to_list(self):
+        huge = {f'p{i}': list(range(1000)) for i in range(8)}                        # 10^24 combinations
+        settings = self._drawn(huge, n_iter=5)
+        assert len(settings) == 5 and all(set(s) == set(huge) for s in settings)
+        assert len({tuple(s.values()) for s in settings}) == 5
+        assert settings == self._drawn(huge, n_iter=5) != self._drawn(huge, n_iter=5, random_seed=1)
+        large = {f'p{i}': list(range(1000)) for i in range(5)}                       # 10^15: still indexed
+        assert len({tuple(s.values()) for s in self._drawn(large, n_iter=50)}) == 50
+
+    def test_distributions(self):
+        from scipy.stats import loguniform, randint, uniform
+        distributions = {'feature': randint(0, 4), 'scale': loguniform(1e-3, 1e-1), 'other': uniform(2, 3), 'kind': ['a', 'b']}
+        settings = self._drawn(distributions, n_iter=200, random_seed=3)
+        assert settings == self._drawn(distributions, n_iter=200, random_seed=3)
+        assert settings != self._drawn(distributions, n_iter=200, random_seed=4)
+        assert all(type(s['feature']) is int and 0 <= s['feature'] < 4 for s in settings)
+        assert all(type(s['scale']) is float and 1e-3 <= s['scale'] <= 1e-1 for s in settings)
+        assert all(2 <= s['other'] <= 5 and s['kind'] in ('a', 'b') for s in settings)
+        assert {s['feature'] for s in settings} == {0, 1, 2, 3} and {s['kind'] for s in settings} == {'a', 'b'}
+        logs = np.log10([s['scale'] for s in settings])
+        assert abs(np.mean(logs) + 2) < 0.15                                         # uniform in the logarithm
+        assert len({s['scale'] for s in settings}) == 200
+
+    def test_all_combinations_when_n_iter_covers_the_grid(self, blobs):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        X, y = blobs
+        cv = StratifiedKFold(3, random_seed=1)
+        with pytest.warns(UserWarning, match='12 combinations'):
+            random_search = RandomizedSearchCV(NearestMean(), self.GRID, n_iter=50, cv=cv).fit(X, y)
+        grid_search = GridSearchCV(NearestMean(), self.GRID, cv=cv).fit(X, y)
+        assert random_search.cv_results_['params'] == grid_search.cv_results_['params']
+        assert random_search.best_params_ == grid_search.best_params_
+        assert random_search.best_score_ == grid_search.best_score_
+
+    def test_fit(self, blobs):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        X, y = blobs
+        cv = StratifiedKFold(3, random_seed=1)
+        search = RandomizedSearchCV(NearestMean(), self.GRID, n_iter=6, cv=cv, random_seed=5).fit(X, y)
+        results = search.cv_results_
+        assert set(results) == {'params', 'mean_score', 'std_score', 'fold_scores', 'rank'}
+        assert len(results['params']) == 6 and sorted(results['rank']) == [1, 2, 3, 4, 5, 6]
+        for parameters, scores, mean in zip(results['params'], results['fold_scores'], results['mean_score']):
+            alone = cross_val_score(NearestMean(**parameters), X, y, cv=cv)             # the same splits for all
+            np.testing.assert_allclose(scores, np.asarray(alone), atol=1e-7)
+            assert mean == pytest.approx(float(alone.mean()), abs=1e-6)
+        assert search.best_score_ == max(results['mean_score'])
+        assert search.best_params_ == results['params'][results['rank'].index(1)]
+        expected = NearestMean(**search.best_params_).fit(X, y).predict(X)
+        np.testing.assert_array_equal(np.asarray(search.predict(X)), np.asarray(expected))
+        assert search.predict_proba(X).shape == (75, 3)
+        assert 'RandomizedSearchCV' in repr(search) and 'n_iter=6' in repr(search)
+
+    def test_not_fitted_and_no_refit(self, blobs):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        from prosemble.core.pipeline import NotFittedError
+        X, y = blobs
+        search = RandomizedSearchCV(NearestMean(), self.GRID, n_iter=3, cv=3, refit=False)
+        with pytest.raises(NotFittedError, match='RandomizedSearchCV'):
+            search.predict(X)
+        search.fit(X, y)
+        assert search.best_estimator_ is None and search.best_params_ is not None
+
+    def test_groups_and_verbose(self, blobs, capsys):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        X, y = blobs
+        RandomizedSearchCV(NearestMean(), self.GRID, n_iter=4, cv=GroupKFold(3), verbose=1).fit(
+            X, y, groups=np.arange(75) % 9)
+        assert capsys.readouterr().out.count('->') == 4
+
+    def test_invalid(self):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        for bad in (0, -3, 2.5, True):
+            with pytest.raises(ValueError, match='n_iter'):
+                RandomizedSearchCV(NearestMean(), self.GRID, n_iter=bad)
+        for bad, message in (({}, 'non-empty dict'), ([('feature', [0])], 'non-empty dict'),
+                             ({'feature': []}, 'is empty'), ({'feature': 3}, 'list of values or a distribution'),
+                             ({'feature': 'abc'}, 'list of values or a distribution')):
+            with pytest.raises(ValueError, match=message):
+                RandomizedSearchCV(NearestMean(), bad)
+
+    def test_with_a_pipeline_of_the_library(self):
+        from scipy.stats import loguniform
+        from prosemble.core.model_selection import RandomizedSearchCV
+        from prosemble.core.pipeline import Pipeline, StandardScaler
+        from prosemble.datasets import load_iris_jax
+        from prosemble.models import GLVQ
+        data = load_iris_jax()
+        pipe = Pipeline([('scale', StandardScaler()), ('model', GLVQ(max_iter=20))])
+        search = RandomizedSearchCV(
+            pipe, {'model__n_prototypes_per_class': [1, 2], 'model__lr': loguniform(1e-2, 1e-1)},
+            n_iter=3, cv=StratifiedKFold(2)).fit(data.input_data, data.labels)
+        assert 1e-2 <= search.best_params_['model__lr'] <= 1e-1
+        assert search.best_score_ > 0.8 and search.predict(data.input_data).shape == (150,)
+
+    def test_nested(self, blobs):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        X, y = blobs
+        outer, inner = StratifiedKFold(4, random_seed=1), StratifiedKFold(3, random_seed=2)
+        result = nested_cross_val_score(NearestMean(), self.GRID, X, y, outer_cv=outer, inner_cv=inner,
+                                        n_iter=5, random_seed=8)
+        for i, (train, test) in enumerate(outer.split(X, y)):
+            search = RandomizedSearchCV(NearestMean(), self.GRID, n_iter=5, cv=inner, random_seed=8).fit(X[train], y[train])
+            assert search.best_params_ == result.best_params[i]
+            accuracy = float(np.mean(np.asarray(search.predict(X[test])) == np.asarray(y[test])))
+            assert accuracy == pytest.approx(float(result.scores[i]), abs=1e-7)

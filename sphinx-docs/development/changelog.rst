@@ -31,8 +31,12 @@ Unreleased
   accepts them, any object with a ``split`` method, or a list of index
   pairs, and both take ``groups``. An integer ``cv`` gives the same folds
   as before.
+* ``RandomizedSearchCV``: tries a chosen number of parameter settings drawn
+  at random from lists or distributions, as an alternative to
+  ``GridSearchCV`` for many parameters or continuous ranges.
 * ``nested_cross_val_score``: the accuracy of a model whose hyperparameters
-  are tuned, with every test set kept away from the search.
+  are tuned by a grid or a random search, with every test set kept away
+  from the search.
 * ``cross_val_predict``: for every sample the prediction of a model that
   was not trained on it.
 

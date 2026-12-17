@@ -145,6 +145,36 @@ a pipeline step are addressed as ``step__parameter``:
 
 ``cv`` takes the same splitters, and ``fit`` takes ``groups``.
 
+A grid grows quickly: three values for each of four parameters are 81
+settings. :class:`~model_selection.RandomizedSearchCV` tries a chosen number
+of settings drawn at random instead. Each parameter is given as a list of
+values or as a distribution to draw from, which allows continuous ranges:
+
+.. code-block:: python
+
+   from scipy.stats import loguniform
+   from prosemble.core.model_selection import RandomizedSearchCV
+
+   search = RandomizedSearchCV(
+       pipe,
+       {"model__n_prototypes_per_class": [1, 2, 3],
+        "model__lr": loguniform(1e-3, 1e-1)},     # any value from 0.001 to 0.1
+       n_iter=10,                                 # settings to try
+       cv=StratifiedKFold(3),
+       random_seed=0,
+   )
+   search.fit(data.input_data, data.labels)
+   search.best_params_      # {'model__lr': 0.0519, 'model__n_prototypes_per_class': 2}
+   search.best_score_       # 0.970
+
+When only some of the parameters matter, which is the usual case, ten random
+settings try ten different values of each parameter, where a grid of nine
+settings tries three (Bergstra & Bengio, 2012). Use ``loguniform`` for
+parameters that act through their order of magnitude, such as a learning
+rate. If all parameters are lists, no setting is drawn twice. The result
+depends on ``random_seed``: the search finds a good setting, not necessarily
+the best one.
+
 :func:`~model_selection.clone` makes an unfitted copy of a model, optionally
 with new parameters: ``clone(model, lr=0.05)``.
 
@@ -181,7 +211,9 @@ data it gives 0.50.
 The settings may differ between the outer splits. That is expected: the
 result is the accuracy of the whole procedure, search included. For the
 model to use afterwards, run :class:`~model_selection.GridSearchCV` once on
-all the data.
+all the data. With ``n_iter=10`` the inner search is a
+:class:`~model_selection.RandomizedSearchCV` over ten settings, and the
+dictionary may hold distributions.
 
 Comparing models over many datasets
 -----------------------------------
@@ -215,7 +247,10 @@ The :doc:`benchmarks </benchmarks/index>` use exactly this protocol, and
 :doc:`probabilities` describes the module's measures of predicted
 probabilities.
 
-.. rubric:: Reference
+.. rubric:: References
+
+Bergstra, J., & Bengio, Y. (2012). Random Search for Hyper-Parameter
+Optimization. *Journal of Machine Learning Research*, 13, 281–305.
 
 Demšar, J. (2006). Statistical Comparisons of Classifiers over Multiple
 Data Sets. *Journal of Machine Learning Research*, 7, 1–30.

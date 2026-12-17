@@ -34,7 +34,7 @@ from .losses import (
 )
 from .pipeline import Pipeline, StandardScaler, MinMaxScaler, PCA, TransformerMixin
 from .model_selection import (
-    GridSearchCV, cross_val_score, cross_val_predict, clone,
+    GridSearchCV, RandomizedSearchCV, cross_val_score, cross_val_predict, clone,
     nested_cross_val_score, NestedCVResult,
     KFold, StratifiedKFold, RepeatedKFold, RepeatedStratifiedKFold,
     LeaveOneOut, GroupKFold, TimeSeriesSplit,
@@ -101,7 +101,7 @@ __all__ = _distance_all + [
     # Pipeline & Transformers
     'Pipeline', 'StandardScaler', 'MinMaxScaler', 'PCA', 'TransformerMixin',
     # Model Selection
-    'GridSearchCV', 'cross_val_score', 'clone',
+    'GridSearchCV', 'RandomizedSearchCV', 'cross_val_score', 'clone',
     'cross_val_predict', 'nested_cross_val_score', 'NestedCVResult',
     'KFold', 'StratifiedKFold', 'RepeatedKFold', 'RepeatedStratifiedKFold',
     'LeaveOneOut', 'GroupKFold', 'TimeSeriesSplit',

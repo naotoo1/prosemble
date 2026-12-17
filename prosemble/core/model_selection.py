@@ -4,8 +4,9 @@ The splitters decide which samples are held out: :class:`KFold`,
 :class:`StratifiedKFold`, :class:`RepeatedKFold`,
 :class:`RepeatedStratifiedKFold`, :class:`LeaveOneOut`, :class:`GroupKFold`
 and :class:`TimeSeriesSplit`. :func:`cross_val_score`,
-:func:`cross_val_predict`, :class:`GridSearchCV` and
-:func:`nested_cross_val_score` take any of them as ``cv``.
+:func:`cross_val_predict`, :class:`GridSearchCV`,
+:class:`RandomizedSearchCV` and :func:`nested_cross_val_score` take any of
+them as ``cv``.
 
 Models are fitted on JAX arrays; the indices of the folds are computed with
 NumPy.
@@ -13,6 +14,8 @@ NumPy.
 
 import inspect
 import itertools
+import math
+import random
 import warnings
 from typing import Callable, NamedTuple, Self
 
@@ -737,7 +740,7 @@ class GridSearchCV:
         return clone(self.estimator, **params)
 
     def fit(self, X, y=None, groups=None) -> Self:
-        """Run grid search with cross-validation.
+        """Run the search with cross-validation.
 
         Parameters
         ----------
@@ -813,7 +816,7 @@ class GridSearchCV:
         """Predict using best estimator."""
         if self.best_estimator_ is None:
             raise NotFittedError(
-                "GridSearchCV not fitted or refit=False. "
+                f"{type(self).__name__} not fitted or refit=False. "
                 "Call fit() with refit=True first."
             )
         return self.best_estimator_.predict(X)
@@ -822,7 +825,7 @@ class GridSearchCV:
         """Predict probabilities using best estimator."""
         if self.best_estimator_ is None:
             raise NotFittedError(
-                "GridSearchCV not fitted or refit=False."
+                f"{type(self).__name__} not fitted or refit=False."
             )
         return self.best_estimator_.predict_proba(X)
 
@@ -830,6 +833,163 @@ class GridSearchCV:
         return (
             f"GridSearchCV(estimator={type(self.estimator).__name__}, "
             f"param_grid={self.param_grid}, cv={self.cv})"
+        )
+
+
+class RandomizedSearchCV(GridSearchCV):
+    """Search over randomly drawn parameter settings with cross-validation.
+
+    Where :class:`GridSearchCV` tries every combination, this tries
+    ``n_iter`` settings drawn at random. With several parameters, of which
+    only some matter, a random search covers each of them with ``n_iter``
+    different values at the cost of ``n_iter`` fits per fold, where a grid
+    of that cost tries only a few values of each [1]_. It also takes
+    continuous ranges, which a grid cannot.
+
+    Parameters
+    ----------
+    estimator : object
+        Base estimator with fit/predict and get_params/set_params.
+        Can be a Pipeline or any prosemble model.
+    param_distributions : dict
+        Maps parameter names to what to draw from:
+
+        - a list of values, each equally likely;
+        - a distribution: any object with an ``rvs(random_state=...)``
+          method, such as ``scipy.stats.loguniform(1e-4, 1e-1)`` for a
+          learning rate or ``scipy.stats.randint(1, 6)`` for a count.
+
+        If every entry is a list, the settings are drawn without
+        repetition, so no setting is tried twice. For Pipeline steps, use
+        ``step_name__param`` notation.
+    n_iter : int, default=10
+        Number of settings to try. If every entry is a list and they allow
+        no more than ``n_iter`` combinations, all are tried, as in
+        :class:`GridSearchCV`, with a warning.
+    cv : int, splitter or iterable, default=5
+        As in :func:`cross_val_score`. Every setting is scored on the same
+        splits.
+    scoring : str or callable, default='accuracy'
+        'accuracy', 'balanced_accuracy' or callable ``scorer(y_true, y_pred) -> float``.
+    random_seed : int, default=42
+        Seed of the settings that are drawn, and of the folds when ``cv``
+        is an integer.
+    refit : bool, default=True
+        If True, refit the best model on the full dataset after search.
+    verbose : int, default=0
+        0=silent, 1=per-setting summary.
+
+    Attributes
+    ----------
+    best_params_ : dict
+        Parameters of the best model.
+    best_score_ : float
+        Mean CV score of the best model. It was used to choose the model,
+        so it is too good as an estimate of its accuracy on new data: use
+        :func:`nested_cross_val_score` for that.
+    best_estimator_ : object
+        Fitted estimator with best params (only if refit=True).
+    cv_results_ : dict
+        Keys: 'params', 'mean_score', 'std_score', 'fold_scores', 'rank',
+        in the order the settings were drawn.
+
+    References
+    ----------
+    .. [1] Bergstra, J., & Bengio, Y. (2012). Random Search for
+       Hyper-Parameter Optimization. Journal of Machine Learning Research,
+       13, 281-305.
+
+    Examples
+    --------
+    >>> from scipy.stats import loguniform
+    >>> search = RandomizedSearchCV(
+    ...     GLVQ(max_iter=30),
+    ...     {'n_prototypes_per_class': [1, 2, 3], 'lr': loguniform(1e-3, 1e-1)},
+    ...     n_iter=20, cv=StratifiedKFold(3),
+    ... )
+    >>> search.fit(X, y)
+    >>> print(search.best_params_, search.best_score_)
+    """
+
+    def __init__(
+        self,
+        estimator,
+        param_distributions: dict,
+        n_iter: int = 10,
+        cv=5,
+        scoring: str | Callable = 'accuracy',
+        random_seed: int = 42,
+        refit: bool = True,
+        verbose: int = 0,
+    ):
+        if isinstance(n_iter, bool) or not isinstance(n_iter, (int, np.integer)) or n_iter < 1:
+            raise ValueError(f"n_iter must be a positive integer, got {n_iter!r}")
+        if not isinstance(param_distributions, dict) or not param_distributions:
+            raise ValueError("param_distributions must be a non-empty dict")
+        for name, source in param_distributions.items():
+            if hasattr(source, 'rvs'):
+                continue
+            if isinstance(source, (str, bytes)) or not (hasattr(source, '__len__') and hasattr(source, '__getitem__')):
+                raise ValueError(f"param_distributions[{name!r}] must be a list of values or a "
+                                 f"distribution with an rvs method, got {source!r}")
+            if len(source) == 0:
+                raise ValueError(f"param_distributions[{name!r}] is empty")
+        super().__init__(estimator, param_distributions, cv=cv, scoring=scoring,
+                         random_seed=random_seed, refit=refit, verbose=verbose)
+        self.param_distributions = param_distributions
+        self.n_iter = int(n_iter)
+
+    def _generate_param_combinations(self):
+        """Draw the settings."""
+        names = sorted(self.param_distributions)
+        sources = [self.param_distributions[name] for name in names]
+        if not any(hasattr(source, 'rvs') for source in sources):
+            # A finite grid: draw distinct combinations, each equally likely.
+            sizes = [len(source) for source in sources]
+            total = math.prod(sizes)
+            if self.n_iter >= total:
+                warnings.warn(
+                    f"The parameters allow {total} combinations, not more than n_iter = "
+                    f"{self.n_iter}: all of them are tried.", UserWarning, stacklevel=3)
+                return [dict(zip(names, values)) for values in itertools.product(*sources)]
+            source_of_numbers = random.Random(self.random_seed)
+            if total < 2 ** 62:
+                numbers = source_of_numbers.sample(range(total), self.n_iter)
+            else:                                 # too many to index: draw, and draw again on a repeat
+                numbers = []
+                while len(numbers) < self.n_iter:
+                    number = source_of_numbers.randrange(total)
+                    if number not in numbers:
+                        numbers.append(number)
+            settings = []
+            for number in numbers:
+                setting = {}
+                for name, source, size in zip(reversed(names), reversed(sources), reversed(sizes)):
+                    number, position = divmod(number, size)
+                    setting[name] = source[position]
+                settings.append({name: setting[name] for name in names})
+            return settings
+        rng = np.random.default_rng(self.random_seed)
+        settings = []
+        for _ in range(self.n_iter):
+            setting = {}
+            for name, source in zip(names, sources):
+                if hasattr(source, 'rvs'):
+                    value = source.rvs(random_state=rng)
+                    if isinstance(value, (np.generic, np.ndarray)):
+                        if np.size(value) != 1:
+                            raise ValueError(f"param_distributions[{name!r}] must give one value per draw")
+                        value = np.asarray(value).item()          # a Python number, as from a list
+                else:
+                    value = source[int(rng.integers(len(source)))]
+                setting[name] = value
+            settings.append(setting)
+        return settings
+
+    def __repr__(self):
+        return (
+            f"RandomizedSearchCV(estimator={type(self.estimator).__name__}, "
+            f"param_distributions={self.param_distributions}, n_iter={self.n_iter}, cv={self.cv})"
         )
 
 
@@ -867,25 +1027,29 @@ def nested_cross_val_score(
     random_seed: int = 42,
     groups=None,
     verbose: int = 0,
+    n_iter: int | None = None,
 ) -> NestedCVResult:
     """Accuracy of a model whose hyperparameters are tuned, by nested cross-validation.
 
     The best score of a grid search is too good: the setting was chosen
     because it scored highest on those very folds. Here every outer test
     set is kept away from the search. For each outer split a
-    :class:`GridSearchCV` runs on the training part only, with ``inner_cv``;
-    its best model, refitted on that part, is scored on the outer test set.
+    :class:`GridSearchCV` (or, with ``n_iter``, a
+    :class:`RandomizedSearchCV`) runs on the training part only, with
+    ``inner_cv``; its best model, refitted on that part, is scored on the
+    outer test set.
 
-    To obtain the final model afterwards, run :class:`GridSearchCV` on all
-    the data; the scores returned here estimate how well that model does on
-    new data.
+    To obtain the final model afterwards, run the same search on all the
+    data; the scores returned here estimate how well that model does on new
+    data.
 
     Parameters
     ----------
     estimator : object
         Estimator or :class:`~prosemble.core.pipeline.Pipeline`.
     param_grid : dict
-        As in :class:`GridSearchCV`.
+        As in :class:`GridSearchCV`; with ``n_iter``, as
+        ``param_distributions`` of :class:`RandomizedSearchCV`.
     X : array of shape (n_samples, n_features)
     y : array of shape (n_samples,), optional
     outer_cv : int, splitter or iterable, default=5
@@ -904,6 +1068,10 @@ def nested_cross_val_score(
         groups.
     verbose : int, default=0
         1 prints the result of each outer split.
+    n_iter : int, optional
+        Search by :class:`RandomizedSearchCV` with this many settings
+        instead of the whole grid. The same settings are drawn in every
+        outer split.
 
     Returns
     -------
@@ -931,8 +1099,9 @@ def nested_cross_val_score(
 
     scores, chosen, inner = [], [], []
     for number, (train, test) in enumerate(splits):
-        search = GridSearchCV(estimator, param_grid, cv=inner_cv, scoring=scoring,
-                              random_seed=random_seed, refit=False)
+        common = dict(cv=inner_cv, scoring=scoring, random_seed=random_seed, refit=False)
+        search = (GridSearchCV(estimator, param_grid, **common) if n_iter is None
+                  else RandomizedSearchCV(estimator, param_grid, n_iter=n_iter, **common))
         search.fit(X[train], None if y is None else y[train],
                    groups=groups[np.asarray(train)] if inner_uses_groups else None)
         best = search._clone_with_params(search.best_params_)

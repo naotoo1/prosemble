@@ -18,7 +18,8 @@ Unreleased
   direction, projects data on the directions (``transform``), and combines
   them into one metric. With a benchmark against :class:`GMLVQ`.
 * ``plot_irma_directions``: every direction in one figure, with the samples
-  along it, the relevance of the features and the accuracy of its round.
+  along it, the relevance of the features with its standard deviation over
+  the cross-validation folds, and the accuracy of its round.
 * ``balanced_accuracy_score_jax``, and ``scoring='balanced_accuracy'`` in
   ``cross_val_score`` and ``GridSearchCV``.
 

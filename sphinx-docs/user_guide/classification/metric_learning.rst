@@ -143,9 +143,9 @@ chance.
 The accuracy does not fall: after three directions have been removed the
 classes are still separated as well as at first. The profiles show by what:
 
-.. list-table:: Relevance of some features in each round
+.. list-table:: Relevance of some features in each round, in percent, ± standard deviation over the cross-validation folds
    :header-rows: 1
-   :widths: 40 15 15 15 15
+   :widths: 32 17 17 17 17
 
    * - Feature
      - Round 1
@@ -153,36 +153,52 @@ classes are still separated as well as at first. The profiles show by what:
      - Round 3
      - Round 4
    * - mean concavity
-     - **0.19**
-     - 0.02
-     - 0.09
-     - 0.05
+     - **18.5 ± 6.6**
+     - 2.2 ± 2.2
+     - 8.8 ± 7.6
+     - 4.7 ± 1.1
    * - area error
-     - 0.10
-     - **0.38**
-     - 0.02
-     - 0.00
+     - 10.2 ± 5.6
+     - **37.7 ± 8.0**
+     - 1.6 ± 2.8
+     - 0.4 ± 0.6
    * - worst radius
-     - 0.10
-     - 0.07
-     - **0.12**
-     - 0.01
+     - 10.2 ± 4.8
+     - 7.1 ± 3.3
+     - **12.2 ± 7.5**
+     - 0.9 ± 1.5
    * - worst compactness
-     - 0.02
-     - 0.01
-     - 0.03
-     - **0.15**
+     - 1.7 ± 2.3
+     - 0.5 ± 4.1
+     - 2.6 ± 1.3
+     - **15.2 ± 7.6**
    * - mean radius
-     - 0.002
-     - 0.01
-     - 0.01
-     - 0.09
+     - 0.2 ± 0.7
+     - 1.2 ± 1.6
+     - 0.6 ± 0.9
+     - 9.0 ± 2.2
+   * - mean symmetry
+     - 0.1 ± 0.2
+     - 0.4 ± 0.4
+     - 0.5 ± 0.6
+     - 0.3 ± 0.5
 
 In a single GMLVQ (round 1) the mean radius of the nuclei looks irrelevant.
-It is not: in round 4 it is among the strongest features of a model that is
-as accurate as the first. Only features that stay low in every round, here
-mean smoothness and mean symmetry, can be called irrelevant, and only for
-the rounds that were run.
+It is not: in round 4 it is among the stronger features of a model that is
+as accurate as the first. Mean symmetry stays low in every round, which is
+what a feature without class information looks like.
+
+**Report relevances with their uncertainty.** The standard deviations
+(``round_relevances_std_``) show how much a relevance changes when the model
+is trained on other parts of the data. They grow from round to round. Among
+strongly correlated features a relevance can also move to another feature
+during training while the accuracy stays the same. With ``max_iter=1000``
+instead of 100 round 1 of this example is led by the worst radius (57 ± 14)
+instead of the mean concavity, at the same balanced accuracy of 0.95. This
+holds for every GMLVQ, not only for IRMA. What both trainings agree on is
+safe to report, here that mean symmetry is below 1 in every round; repeat the
+analysis with a longer training before drawing a conclusion about a single
+feature.
 
 :func:`~prosemble.core.vis.plot_irma_directions` shows all directions at
 once:
@@ -202,7 +218,8 @@ once:
 
    One row per direction. Left: the samples along it. Middle: the relevance
    of the features in its round, in the colour of the class that higher
-   values point to; each row sums to 100 %. Without ``n_features`` all features are shown.
+   values point to; each row sums to 100 %, and the small
+   numbers are standard deviations over the cross-validation folds. Without ``n_features`` all features are shown.
    Right: the balanced accuracy of its round.
 
 In every row the two classes lie apart, and in every row other features do
@@ -216,8 +233,8 @@ directions, for other plots or as input of another classifier.
 directions into one metric, weighted by how far the accuracy of their round
 is above chance, and trains prototypes with it. The further directions are
 mostly redundant, so they inform the reader rather than the classifier. On
-16 datasets (``benchmarks/irma``) the mean balanced accuracy is 0.795
-against 0.801 for GMLVQ with two classes, and 0.791 against 0.822 with
+16 datasets (``benchmarks/irma``) the mean balanced accuracy is 0.797
+against 0.801 for GMLVQ with two classes, and 0.779 against 0.822 with
 more.
 
 GTLVQ — Tangent Distance

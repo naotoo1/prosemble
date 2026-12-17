@@ -441,7 +441,8 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     - **Relevance of each feature** in the round, in percent: the diagonal
       of its relevance matrix, ``round_relevances_``. Each row sums to 100,
       up to rounding; features that are not shown are added up in the last
-      column. Features are ordered by the round in which they matter most,
+      column. The small number below is the standard deviation over the
+      cross-validation folds, ``round_relevances_std_``. Features are ordered by the round in which they matter most,
       so the strong cells run down the diagonal when the rounds use
       different features. A feature with a low relevance in one round may
       be strong in another: only a column that is low throughout suggests
@@ -512,6 +513,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     extra = 0.55 if stopped else 0.0
     height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
     shares = np.asarray(model.round_relevances_, dtype=float)           # (rounds, features)
+    spread = np.asarray(model.round_relevances_std_, dtype=float)
     first = np.array([np.argmax(rounds == r) for r in range(len(shares))])
     shown = np.sort(np.argsort(-shares.max(0))[:40 if n_features is None else n_features])
     shown = shown[np.lexsort((-shares[:, shown].max(0), shares[:, shown].argmax(0)))]
@@ -584,11 +586,14 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
             cells.add_patch(plt.Rectangle((j - 0.47, first[i] - 0.45), 0.94, per_round[i] - 0.1,
                                           color=image[i, j], lw=0))
             light = np.dot(image[i, j], [0.299, 0.587, 0.114]) < 0.55
-            cells.text(j, middle, f"{100 * shares[i, shown[j]]:.1f}", ha="center", va="center",
-                       fontsize=7.5, color="#ffffff" if light else "#111827")
+            on_cell = "#ffffff" if light else "#111827"
+            cells.text(j, middle - 0.09, f"{100 * shares[i, shown[j]]:.1f}", ha="center", va="center",
+                       fontsize=7.5, color=on_cell, gid="relevance")
+            cells.text(j, middle + 0.2, f"\u00b1{100 * spread[i, shown[j]]:.1f}", ha="center", va="center",
+                       fontsize=6, color=on_cell, gid="spread")
         if others:                                  # a sum over features: no colour
-            cells.text(len(shown) + 0.25, middle, f"{100 * rest[i]:.1f}", ha="center", va="center",
-                       fontsize=7.5, color=ink)
+            cells.text(len(shown) + 0.25, middle - 0.09, f"{100 * rest[i]:.1f}", ha="center", va="center",
+                       fontsize=7.5, color=ink, gid="relevance")
     ticks, tick_labels = list(range(len(shown))), [features[j] for j in shown]
     if others:
         ticks.append(len(shown) + 0.25)

@@ -129,6 +129,20 @@ class TestDirections:
         assert (rows >= 0).all()
         np.testing.assert_allclose(rows.sum(1), 1.0, rtol=1e-5)
 
+    def test_spread_is_that_of_separate_fits(self):
+        """Round 1 of every fold is an ordinary GMLVQ on that fold's training set."""
+        from sklearn.model_selection import StratifiedKFold
+        from prosemble.models.irma import _projector, _RoundGMLVQ
+        X, y = _blocks(n=200)
+        model = IRMA(max_rounds=1, max_iter=50, random_seed=3).fit(X, y)
+        trainer = _RoundGMLVQ(max_iter=50, random_seed=3, prototypes_initializer='class_conditional_mean')
+        trainer._projector = _projector(np.zeros((6, 0)))
+        rows = []
+        for a, _ in StratifiedKFold(5, shuffle=True, random_state=3).split(X, y):
+            lam = np.asarray(trainer.fit(X[a], y[a]).lambda_matrix, dtype=float)
+            rows.append(np.diag(lam) / np.trace(lam))
+        np.testing.assert_allclose(np.asarray(model.round_relevances_std_[0]), np.std(rows, axis=0, ddof=1), atol=1e-6)
+
 
 class TestMetric:
     def test_lambda_is_the_weighted_sum(self, fitted):
@@ -304,8 +318,9 @@ class TestPlot:
         cells = plot_irma_directions(model, X, y).axes[1]
         names = [label.get_text() for label in cells.get_xticklabels()]
         share = np.asarray(model.round_relevances_)
-        assert len(cells.texts) == share.size
-        for t in cells.texts:
+        numbers = [t for t in cells.texts if t.get_gid() == 'relevance']
+        assert len(numbers) == share.size == len([t for t in cells.texts if t.get_gid() == 'spread'])
+        for t in numbers:
             col, row = (int(round(v)) for v in t.get_position())
             assert float(t.get_text()) == pytest.approx(100 * share[row, int(names[col].split()[-1])], abs=0.0501)
 
@@ -321,8 +336,10 @@ class TestPlot:
         assert fig.axes[1].get_xticklabels()[-1].get_text() == '8 others'
         rows = {}
         for t in fig.axes[1].texts:                                   # one row of numbers per round
+            if t.get_gid() != 'relevance':
+                continue
             rows.setdefault(t.get_position()[1], []).append(float(t.get_text()))
-        assert sorted(rows) == [0.5, 2.5]                             # centred on its two directions
+        assert sorted(rows) == pytest.approx([0.41, 2.41])                             # centred on its two directions
         for row in rows.values():
             assert len(row) == 8
             assert sum(row) == pytest.approx(100, abs=0.5)

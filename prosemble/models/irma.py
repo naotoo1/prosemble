@@ -199,6 +199,12 @@ class IRMA(GMLVQ):
 
     Features should be standardised, so that relevances are comparable.
 
+    **How far to trust the relevances.** They are estimates. Report them
+    with ``round_relevances_std_``, and check that the conclusion holds for
+    a longer training (``max_iter``): among strongly correlated features the
+    relevance can move from one to another while the accuracy stays the
+    same.
+
     Parameters
     ----------
     max_rounds : int
@@ -245,6 +251,12 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     round_p_values_ : array of shape (n_rounds,)
     round_relevances_ : array of shape (n_kept_rounds, n_features)
         Diagonal of the relevance matrix of each kept round; rows sum to 1.
+    round_relevances_std_ : array of shape (n_kept_rounds, n_features)
+        Standard deviation of these relevances over the folds of the
+        cross-validation, each trained on a different part of the samples
+        with its own directions: how far a relevance can be trusted. It
+        grows with the rounds, because every round inherits the variation
+        of the directions removed before it.
 
     References
     ----------
@@ -262,7 +274,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     """
 
     _ARRAYS = ('directions_', 'direction_weights_', 'direction_rounds_',
-               'round_accuracies_', 'round_p_values_', 'round_relevances_')
+               'round_accuracies_', 'round_p_values_', 'round_relevances_',
+               'round_relevances_std_')
 
     def __init__(self, max_rounds=10, directions_per_round=1, alpha=0.05, cv=5,
                  beta=10.0, n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -364,17 +377,23 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         everything = np.arange(len(X))
         found = np.zeros((d, 0))
         fold_found = [np.zeros((d, 0)) for _ in folds]
-        accuracies, p_values, relevances, weights, rounds = [], [], [], [], []
+        accuracies, p_values, relevances, spreads, weights, rounds = [], [], [], [], [], []
+
+        def profile(omega):                       # diagonal of Lambda, trace 1
+            squares = np.sum(np.asarray(omega, dtype=np.float64) ** 2, axis=1)
+            return squares / squares.sum()
+
         for r in range(self.max_rounds):
             if found.shape[1] >= d or min(f.shape[1] for f in fold_found) >= d:
                 break
-            predicted = np.empty_like(y)
+            predicted, fold_profiles = np.empty_like(y), []
             for i, (fit_idx, held_out) in enumerate(folds):
                 if fold_found[i].shape[1] >= d:          # nothing left: majority class
                     predicted[held_out] = classes[np.argmax(counts)]
                     continue
                 model = train(fit_idx, fold_found[i])
                 predicted[held_out] = np.asarray(model.predict(X[held_out]))
+                fold_profiles.append(profile(model.omega_))
                 new, _ = _leading_directions(model.omega_, fold_found[i], self.directions_per_round)
                 fold_found[i] = np.concatenate([fold_found[i], new], axis=1)
             accuracy, p = balanced_accuracy_chance_test(y, predicted, n_folds=len(folds))
@@ -385,7 +404,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             omega = np.asarray(train(everything, found).omega_, dtype=np.float64)
             new, shares = _leading_directions(omega, found, self.directions_per_round)
             found = np.concatenate([found, new], axis=1)
-            relevances.append(np.sum(omega ** 2, axis=1) / np.sum(omega ** 2))
+            relevances.append(profile(omega))
+            spreads.append(np.std(fold_profiles, axis=0, ddof=1) if len(fold_profiles) > 1 else np.full(d, np.nan))
             weights.extend(max(accuracy - chance, 0.0) * shares / shares.sum())
             rounds.extend([r] * new.shape[1])
             if p >= self.alpha:                           # first round: keep it, but say so
@@ -404,6 +424,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         self.round_accuracies_ = jnp.asarray(accuracies, dtype=jnp.float32)
         self.round_p_values_ = jnp.asarray(p_values, dtype=jnp.float32)
         self.round_relevances_ = jnp.asarray(np.stack(relevances), dtype=jnp.float32)
+        self.round_relevances_std_ = jnp.asarray(np.stack(spreads), dtype=jnp.float32)
 
     def _init_state(self, X, y, key):
         state, params, proto_labels = super()._init_state(X, y, key)

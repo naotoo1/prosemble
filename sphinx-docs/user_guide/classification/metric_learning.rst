@@ -19,10 +19,10 @@ features, and which combinations of features, separate the classes.
      - :math:`\sum_j \lambda_j (x_j - w_j)^2`
      - One relevance per feature
    * - :class:`GMLVQ`
-     - :math:`\|\Omega (x - w)\|^2`
+     - :math:`\|\Omega^\top (x - w)\|^2`
      - One matrix shared by all prototypes
    * - :class:`LGMLVQ`
-     - :math:`\|\Omega_k (x - w_k)\|^2`
+     - :math:`\|\Omega_k^\top (x - w_k)\|^2`
      - One matrix per prototype
    * - :class:`GTLVQ`
      - :math:`\|(I - \Omega_k \Omega_k^\top)(x - w_k)\|^2`
@@ -77,7 +77,7 @@ correlations.
 
    # Learned matrices
    print(model.omega_matrix.shape)   # (latent_dim, n_features)
-   print(model.lambda_matrix)        # Omega^T @ Omega — feature importance
+   print(model.lambda_matrix)        # Omega @ Omega^T — feature importance
 
    # Feature importance from diagonal
    import jax.numpy as jnp

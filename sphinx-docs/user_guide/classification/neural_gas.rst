@@ -206,7 +206,7 @@ distance and weighted by :math:`h_k = \exp(-\text{rank} / \gamma)`. When
 
    # Learned metric matrices
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
-   print(model.lambda_matrix)        # Omega^T @ Omega — feature importance
+   print(model.lambda_matrix)        # Omega @ Omega^T — feature importance
 
 **LCELVQ_NG** — Per-prototype local Omega matrices:
 
@@ -319,7 +319,7 @@ probability and NG rank.
 
    # Learned metric matrices
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
-   print(model.lambda_matrix)        # Omega^T @ Omega
+   print(model.lambda_matrix)        # Omega @ Omega^T
 
 **LMRSLVQ_NG** — Per-prototype local Omega matrices:
 

@@ -37,7 +37,7 @@ Train
 :class:`GMLVQ` learns one prototype per cultivar and a matrix
 :math:`\Omega` that defines the distance
 :math:`d(x, w) = (x - w)^\top \Lambda (x - w)` with
-:math:`\Lambda = \Omega^\top \Omega`:
+:math:`\Lambda = \Omega \Omega^\top`:
 
 .. code-block:: python
 
@@ -76,8 +76,8 @@ measurement counts in the distance:
    lam = np.asarray(model.lambda_matrix)
    relevance = np.diag(lam) / np.trace(lam)
 
-Flavanoids (0.23), proline (0.14) and colour intensity (0.11) carry the
-most weight, and magnesium and non-flavanoid phenols the least. A
+Flavanoids (0.35), proline (0.22) and colour intensity (0.12) carry the
+most weight, and magnesium and proanthocyanins the least. A
 practitioner can check such a ranking against domain knowledge, which is
 much harder to do with a model that does not expose its metric.
 

@@ -41,8 +41,8 @@ weigh the features:
   ``relevances_``. The relevances are non-negative and sum to one; large
   values mark the features the classification relies on.
 * :class:`GMLVQ` learns a matrix :math:`\Omega` and the distance
-  :math:`(x - w)^\top \Lambda (x - w)` with :math:`\Lambda = \Omega^\top
-  \Omega` (``lambda_matrix``). The diagonal of :math:`\Lambda` is the
+  :math:`(x - w)^\top \Lambda (x - w)` with :math:`\Lambda = \Omega
+  \Omega^\top` (``lambda_matrix``). The diagonal of :math:`\Lambda` is the
   relevance of each feature; off-diagonal entries show pairs of features
   that act together.
 * :class:`LGMLVQ` learns one matrix per prototype (``omegas_``), so

@@ -9,7 +9,7 @@ the projected space is:
 
     W_2^2(x, k) = \\|\\Omega(x - \\mu_k)\\|^2 + \\sum_j \\sigma_{kj}^2
 
-The metric adaptation matrix :math:`\\Lambda = \\Omega^T \\Omega` learns
+The metric adaptation matrix :math:`\\Lambda = \\Omega \\Omega^T` learns
 discriminative feature combinations, while the variance captures
 per-prototype uncertainty.
 
@@ -224,10 +224,10 @@ class WGMLVQ(SupervisedPrototypeModel):
 
     @property
     def lambda_matrix(self):
-        """Return :math:`\\Lambda = \\Omega^T \\Omega` (relevance matrix)."""
+        """Return :math:`\\Lambda = \\Omega \\Omega^T` (relevance matrix)."""
         if self.omega_ is None:
             raise ValueError("Model not fitted.")
-        return self.omega_.T @ self.omega_
+        return self.omega_ @ self.omega_.T
 
     def predict(self, X):
         """Predict class labels using omega-projected W2 distance.

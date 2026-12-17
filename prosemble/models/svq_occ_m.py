@@ -9,7 +9,7 @@ The distance becomes:
     d_{\\Omega}(x, w_k) = \\|\\Omega(x - w_k)\\|^2
 
 where :math:`\\Omega` is a learned :math:`(d \\times l)` projection matrix.
-The implicit metric :math:`\\Lambda = \\Omega^T \\Omega` captures feature
+The implicit metric :math:`\\Lambda = \\Omega \\Omega^T` captures feature
 correlations for one-class classification.
 
 References
@@ -326,8 +326,8 @@ class SVQOCC_M(SVQOCC):
 
     @property
     def lambda_matrix(self):
-        """Return the implicit metric :math:`\\Lambda = \\Omega^T \\Omega`."""
-        return self.omega_matrix.T @ self.omega_matrix
+        """Return the implicit metric :math:`\\Lambda = \\Omega \\Omega^T`."""
+        return self.omega_matrix @ self.omega_matrix.T
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

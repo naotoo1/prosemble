@@ -3,7 +3,7 @@ Generalized Matrix LVQ (GMLVQ) example using Iris Data with JAX.
 
 This example demonstrates:
 - Metric learning with a global Omega transformation matrix
-- The learned Lambda = Omega^T @ Omega reveals feature relevances
+- The learned Lambda = Omega @ Omega^T reveals feature relevances
 - Dimensionality reduction via the latent projection
 """
 
@@ -53,7 +53,7 @@ print(f"Test accuracy:  {test_acc:.2%}")
 
 # Learned metric
 print(f"\nOmega matrix shape: {model.omega_matrix.shape}")
-print(f"Lambda matrix (Omega^T @ Omega):\n{model.lambda_matrix}")
+print(f"Lambda matrix (Omega @ Omega^T):\n{model.lambda_matrix}")
 
 # Feature relevances from diagonal of Lambda
 lambda_diag = jnp.diag(model.lambda_matrix)

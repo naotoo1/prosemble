@@ -373,12 +373,12 @@ def plot_relevance_matrix(model, *, feature_names=None, figsize=(8, 6), ax=None)
     """Plot the learned relevance/omega matrix for GMLVQ or GRLVQ.
 
     For GRLVQ, plots a bar chart of relevance weights.
-    For GMLVQ, plots the full Lambda = Omega^T Omega matrix as a heatmap.
+    For GMLVQ, plots the full Lambda = Omega Omega^T matrix as a heatmap.
 
     Parameters
     ----------
     model : GRLVQ or GMLVQ
-        A fitted model with ``lambda_matrix_`` or ``relevances_``.
+        A fitted model with ``lambda_matrix`` or ``relevances_``.
     feature_names : list of str, optional
     figsize : tuple
     ax : matplotlib.axes.Axes, optional
@@ -389,11 +389,15 @@ def plot_relevance_matrix(model, *, feature_names=None, figsize=(8, 6), ax=None)
     """
     fig, ax = _get_ax(ax, figsize)
 
-    if hasattr(model, "lambda_matrix_"):
+    if hasattr(model, "lambda_matrix"):
         # GMLVQ — full matrix
-        lam = np.asarray(model.lambda_matrix_)
+        lam = np.asarray(model.lambda_matrix)
+        if lam.ndim != 2:
+            raise ValueError(
+                "plot_relevance_matrix shows one matrix; this model learns "
+                "one per prototype. Plot model.lambda_matrix[k] directly.")
         im = ax.imshow(lam, cmap="viridis", interpolation="nearest")
-        ax.set_title("Relevance Matrix (Λ = ΩᵀΩ)")
+        ax.set_title("Relevance Matrix (Λ = ΩΩᵀ)")
         if feature_names:
             ax.set_xticks(range(len(feature_names)))
             ax.set_xticklabels(feature_names, rotation=45, ha="right")

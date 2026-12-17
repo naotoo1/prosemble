@@ -4,7 +4,7 @@ Matrix Robust Soft LVQ (MRSLVQ) example using Iris Data with JAX.
 This example demonstrates:
 - RSLVQ with a learned global Omega matrix for metric adaptation
 - Probabilistic loss: -log(P(correct|x) / P(all|x))
-- Omega-projected distances: d(x, w) = (x-w)^T Omega^T Omega (x-w)
+- Omega-projected distances: d(x, w) = (x-w)^T Omega Omega^T (x-w)
 - Dimensionality reduction via latent_dim
 """
 

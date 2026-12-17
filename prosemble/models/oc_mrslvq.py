@@ -295,8 +295,8 @@ class OCMRSLVQ(OCGLVQ):
 
     @property
     def lambda_matrix(self):
-        """Return the implicit metric :math:`\\Lambda = \\Omega^T \\Omega`."""
-        return self.omega_matrix.T @ self.omega_matrix
+        """Return the implicit metric :math:`\\Lambda = \\Omega \\Omega^T`."""
+        return self.omega_matrix @ self.omega_matrix.T
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

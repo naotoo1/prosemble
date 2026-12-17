@@ -181,7 +181,7 @@ class TestOCMRSLVQ_NGBasic:
         )
         model.fit(X, y)
         assert model.omega_matrix.shape == (4, 2)
-        assert model.lambda_matrix.shape == (2, 2)
+        assert model.lambda_matrix.shape == (4, 4)
 
     def test_gamma_decay(self, binary_data):
         X, y = binary_data

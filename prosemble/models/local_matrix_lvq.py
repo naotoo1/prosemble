@@ -37,7 +37,7 @@ class LGMLVQ(SupervisedPrototypeModel):
 
     .. math::
 
-        d(x, w_k) = (x - w_k)^T \\Omega_k^T \\Omega_k (x - w_k)
+        d(x, w_k) = (x - w_k)^T \\Omega_k \\Omega_k^T (x - w_k)
 
     Parameters
     ----------

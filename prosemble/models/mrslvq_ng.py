@@ -81,7 +81,7 @@ class MRSLVQ_NG(SupervisedPrototypeModel):
 
       .. math::
 
-          d(x, w) = (x - w)^T \\Omega^T \\Omega (x - w)
+          d(x, w) = (x - w)^T \\Omega \\Omega^T (x - w)
 
     Parameters
     ----------
@@ -322,10 +322,10 @@ class MRSLVQ_NG(SupervisedPrototypeModel):
 
     @property
     def lambda_matrix(self):
-        """Return :math:`\\Lambda = \\Omega^T \\Omega` (relevance matrix)."""
+        """Return :math:`\\Lambda = \\Omega \\Omega^T` (relevance matrix)."""
         if self.omega_ is None:
             raise ValueError("Model not fitted.")
-        return self.omega_.T @ self.omega_
+        return self.omega_ @ self.omega_.T
 
     def predict(self, X):
         """Predict using learned :math:`\\Omega` distance."""

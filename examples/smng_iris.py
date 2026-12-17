@@ -56,5 +56,5 @@ print(f"Test accuracy:  {test_acc:.2%}")
 
 # Lambda matrix (feature relevance)
 lambda_mat = model.lambda_matrix
-print(f"\nLambda matrix (Omega^T @ Omega) shape: {lambda_mat.shape}")
+print(f"\nLambda matrix (Omega @ Omega^T) shape: {lambda_mat.shape}")
 print(f"Omega matrix shape: {model.omega_matrix.shape}")

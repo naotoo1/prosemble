@@ -32,7 +32,7 @@ class RiemannianSMNG(RiemannianSRNG):
     where :math:`\\text{Log}_{w_k}(x)` is the logarithmic map at prototype
     :math:`w_k`, flattened to a vector.
 
-    The learned relevance matrix :math:`\\Lambda = \\Omega^T \\Omega`
+    The learned relevance matrix :math:`\\Lambda = \\Omega \\Omega^T`
     captures feature correlations in the tangent space.
 
     Parameters
@@ -303,13 +303,13 @@ class RiemannianSMNG(RiemannianSRNG):
         return wtac(distances, self.prototype_labels_)
 
     def relevance_matrix(self):
-        """Return learned relevance matrix Lambda = Omega^T Omega.
+        """Return learned relevance matrix Lambda = Omega Omega^T.
 
         Returns
         -------
         array of shape (d_flat, d_flat)
         """
-        return self.omega_.T @ self.omega_
+        return self.omega_ @ self.omega_.T
 
     def _get_quantizable_attrs(self):
         return {'prototypes_': self.prototypes_, 'omega_': self.omega_}

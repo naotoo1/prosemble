@@ -162,7 +162,7 @@ Glossary
 
    Omega, Lambda
       The learned linear map :math:`\Omega` of matrix models and the
-      matrix :math:`\Lambda = \Omega^\top \Omega` it induces; the diagonal
+      matrix :math:`\Lambda = \Omega \Omega^\top` it induces; the diagonal
       of :math:`\Lambda` holds the feature relevances.
 
    Width

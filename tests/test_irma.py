@@ -237,3 +237,16 @@ class TestBalancedAccuracy:
         X, y = _blocks(n=200)
         scores = cross_val_score(GMLVQ(max_iter=20), X, y, cv=2, scoring='balanced_accuracy')
         assert ((scores >= 0) & (scores <= 1)).all()
+
+
+@pytest.mark.parametrize('per_class', [1, 2])
+def test_onnx_export_predicts_the_same_labels(per_class, tmp_path):
+    pytest.importorskip('onnx')
+    ort = pytest.importorskip('onnxruntime')
+    X, y = _blocks(n=200)
+    model = IRMA(max_rounds=3, max_iter=50, n_prototypes_per_class=per_class).fit(X, y)
+    path = str(tmp_path / 'irma.onnx')
+    model.export_onnx(batch_size=len(X), path=path)
+    session = ort.InferenceSession(path, providers=['CPUExecutionProvider'])
+    labels, = session.run(None, {session.get_inputs()[0].name: X})
+    np.testing.assert_array_equal(labels, np.asarray(model.predict(X)))

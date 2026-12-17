@@ -181,7 +181,7 @@ Supported Models
      - GLVQ, GLVQ1, GLVQ21, LVQ1, LVQ21, MedianLVQ, CELVQ, SLVQ, RSLVQ
    * - Supervised LVQ (global omega)
      - 2
-     - GMLVQ, MRSLVQ
+     - GMLVQ, IRMA, MRSLVQ
    * - Supervised LVQ (local omega)
      - 2
      - LGMLVQ, LMRSLVQ
@@ -295,7 +295,7 @@ Distance Functions in ONNX
      - GLVQ family, NG, NeuralGas, FCM, OC, SVQ-OCC, Encoders, CBC
    * - Global Omega
      - Project then squared Euclidean
-     - GMLVQ, MRSLVQ, SMNG, SCMNG, OCGMLVQ, SVQOCC_M
+     - GMLVQ, IRMA, MRSLVQ, SMNG, SCMNG, OCGMLVQ, SVQOCC_M
    * - Local Omega
      - Batched MatMul per prototype
      - LGMLVQ, SLNG, OCLGMLVQ, SVQOCC_LM

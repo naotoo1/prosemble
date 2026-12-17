@@ -10,7 +10,7 @@ from typing import Callable, Self
 import jax.numpy as jnp
 import chex
 
-from prosemble.core.utils import k_fold_split_jax, accuracy_score_jax
+from prosemble.core.utils import k_fold_split_jax, accuracy_score_jax, balanced_accuracy_score_jax
 from prosemble.core.pipeline import NotFittedError
 
 
@@ -89,11 +89,14 @@ def _get_scorer(scoring):
     """Resolve scoring to a callable."""
     if scoring == 'accuracy':
         return accuracy_score_jax
+    elif scoring == 'balanced_accuracy':
+        return balanced_accuracy_score_jax
     elif callable(scoring):
         return scoring
     else:
         raise ValueError(
-            f"Unknown scoring '{scoring}'. Use 'accuracy' or a callable."
+            f"Unknown scoring '{scoring}'. Use 'accuracy', "
+            "'balanced_accuracy' or a callable."
         )
 
 
@@ -117,7 +120,7 @@ def cross_val_score(
     cv : int, default=5
         Number of cross-validation folds.
     scoring : str or callable, default='accuracy'
-        'accuracy' or callable ``scorer(y_true, y_pred) -> float``.
+        'accuracy', 'balanced_accuracy' or callable ``scorer(y_true, y_pred) -> float``.
         For unsupervised without y: ``scorer(estimator, X_test) -> float``.
     random_seed : int, default=42
 
@@ -179,7 +182,7 @@ class GridSearchCV:
     cv : int, default=5
         Number of cross-validation folds.
     scoring : str or callable, default='accuracy'
-        'accuracy' or callable ``scorer(y_true, y_pred) -> float``.
+        'accuracy', 'balanced_accuracy' or callable ``scorer(y_true, y_pred) -> float``.
     random_seed : int, default=42
     refit : bool, default=True
         If True, refit the best model on the full dataset after search.

@@ -4,6 +4,7 @@ Visualization utilities for prosemble models.
 Provides static plotting functions for:
 - SOM / Heskes SOM: U-matrix, hit map, component planes, grid with data
 - LVQ (GLVQ, GMLVQ, etc.): 2D decision boundaries, prototype plots
+- IRMA: all class-separating directions, their features and accuracy
 - Neural Gas: topology graph, Voronoi regions
 
 All functions accept fitted model objects and return matplotlib Figure objects,
@@ -417,6 +418,259 @@ def plot_relevance_matrix(model, *, feature_names=None, figsize=(8, 6), ax=None)
         ax.text(0.5, 0.5, "No relevance data found",
                 transform=ax.transAxes, ha="center", va="center")
 
+    return fig
+
+
+# Separable for readers with colour-vision deficiencies in every pair, and
+# at least 3:1 against white.
+_CLASS_COLOURS = ('#4f46e5', '#d97706', '#0d9488')
+
+
+def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
+                         n_features=None, colours=None, figsize=None):
+    """Show every direction :class:`~prosemble.models.IRMA` found.
+
+    One row per direction, in the order of the rounds. Under the name of
+    each round stands which directions were blocked in it, those of all
+    earlier rounds. A direction is blocked, not its features, so a feature
+    can be relevant again in a later round. The three panels:
+
+    - **Samples along the direction**: where the samples of each class lie.
+      Up to three classes are drawn as distributions, more as mean and
+      standard deviation, one line per class. In the last row the axis is
+      the one on which the prototypes of the combined classifier lie
+      furthest apart; with two classes and one prototype each, its decision
+      depends on nothing else.
+    - **Relevance of each feature** in the round, in percent: the diagonal
+      of its relevance matrix, ``round_relevances_``. Each row sums to 100,
+      up to rounding; features that are not shown are added up in the last
+      column. The small number below is the standard deviation over the
+      cross-validation folds, ``round_relevances_std_``. Features are ordered by the round in which they matter most,
+      so the strong cells run down the diagonal when the rounds use
+      different features. A feature with a low relevance in one round may
+      be strong in another: only a column that is low throughout suggests
+      that the feature is irrelevant. With two classes the colour is that
+      of the class that higher values of the feature point to, given the
+      other features: correlated features can have opposite colours.
+      The last row, *combined*, is the metric ``model.predict`` uses
+      (IRMA-GLVQ): the directions of all rounds, weighted by the accuracy
+      of their round above chance, ``relevances_``. The weights of the
+      rounds are written under its name.
+    - **Balanced accuracy** of the round that found the direction, with a
+      line at chance: how much class information was left in that round. If
+      the rounds ended because a round was at chance, it is the hollow
+      mark. The last row is the accuracy of the combined classifier,
+      ``combined_accuracy_``, cross-validated in the same folds.
+
+    Parameters
+    ----------
+    model : IRMA
+        A fitted model.
+    X : array-like of shape (n_samples, n_features)
+        Samples to project, scaled like the training data.
+    y : array-like of shape (n_samples,)
+        Their labels.
+    feature_names : list of str, optional
+    class_names : list of str, optional
+        In the order of the sorted labels.
+    n_features : int, optional
+        Number of features to show: those with the largest relevance in any
+        round. Default: all, up to 40.
+    colours : list, optional
+        One colour per class, for two or three classes.
+    figsize : tuple, optional
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+    """
+    if getattr(model, "directions_", None) is None:
+        raise ValueError("plot_irma_directions needs a fitted IRMA model")
+    X, y = np.asarray(X, dtype=float), np.asarray(y)
+    if X.shape[0] != y.shape[0]:
+        raise ValueError(f"X has {X.shape[0]} samples and y has {y.shape[0]}")
+    V = np.asarray(model.directions_, dtype=float)
+    rounds = np.asarray(model.direction_rounds_)
+    accuracy = np.asarray(model.round_accuracies_, dtype=float)
+    classes = np.unique(y)
+    names = [str(c) for c in (classes if class_names is None else class_names)]
+    features = [str(f) for f in (feature_names if feature_names is not None
+                                 else (f"feature {j}" for j in range(V.shape[1])))]
+    if len(names) != len(classes):
+        raise ValueError(f"{len(names)} class_names for {len(classes)} classes")
+    if len(features) != V.shape[1]:
+        raise ValueError(f"{len(features)} feature_names for {V.shape[1]} features")
+    k, n_classes = len(V), len(classes)
+
+    # The combined metric is the Euclidean distance after x -> x V^T sqrt(a).
+    # IRMA-GLVQ compares distances to its prototypes there, so the axis on
+    # which the prototypes spread most shows how it separates the classes;
+    # for two prototypes their difference is all the decision depends on.
+    scale = V.T * np.sqrt(np.asarray(model.direction_weights_, dtype=float))
+    P = np.asarray(model.prototypes_, dtype=float) @ scale
+    axis = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][0]
+    Z = np.column_stack([X @ V.T, X @ scale @ axis])
+    Z = (Z - Z.mean(0)) / np.maximum(Z.std(0), 1e-12)
+    centres = np.stack([Z[y == c].mean(0) for c in classes])
+    if n_classes == 2:                       # the sign is arbitrary: last class to the right
+        flip = np.where(centres[1] < centres[0], -1.0, 1.0)
+        Z, centres, V = Z * flip, centres * flip, V * flip[:k, None]
+
+    colours = list(colours or _CLASS_COLOURS)
+    ink = plt.rcParams["text.color"]
+    dark = np.dot(mcolors.to_rgb(ink), [0.299, 0.587, 0.114]) > 0.5
+    surface = np.array(mcolors.to_rgb("#14181e" if dark else "#ffffff"))
+    neutral = 0.94 * surface + 0.06 * np.array(mcolors.to_rgb(ink))
+    muted = tuple(0.45 * surface + 0.55 * np.array(mcolors.to_rgb(ink)))
+
+    stopped = len(accuracy) > rounds.max() + 1        # the last round was rejected
+    per_round = np.bincount(rounds)
+    total = k + (0.75 if stopped else 0.2)             # position of the combined row
+    extra = total + 1 - k
+    height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
+    shares = np.asarray(model.round_relevances_, dtype=float)           # (rounds, features)
+    spread = np.asarray(model.round_relevances_std_, dtype=float)
+    first = np.array([np.argmax(rounds == r) for r in range(len(shares))])
+    shown = np.sort(np.argsort(-shares.max(0))[:40 if n_features is None else n_features])
+    shown = shown[np.lexsort((-shares[:, shown].max(0), shares[:, shown].argmax(0)))]
+    rest = 1.0 - shares[:, shown].sum(1)
+    others = V.shape[1] - len(shown)
+    columns = len(shown) + (1.25 if others else 0)
+    labels = 0.3 + 0.05 * max(len(features[j]) for j in shown)        # inches below the cells
+    below, above = max(labels, 0.95 if n_classes <= 3 else 0.65), 0.55
+    if figsize is None:
+        figsize = (6.2 + 0.42 * columns, height * (k + extra) + below + above)
+    fig = plt.figure(figsize=figsize)
+    grid = fig.add_gridspec(1, 3, width_ratios=[2.6, 0.42 * columns, 1.5],
+                            wspace=0.06, left=1.5 / figsize[0], right=1 - 0.3 / figsize[0], top=1 - above / figsize[1],
+                            bottom=below / figsize[1])
+
+    # ---- samples along each direction
+    ax = fig.add_subplot(grid[0])
+    span = np.linspace(-3.6, 3.6, 241)
+    for i, y0 in enumerate([*range(k), total]):     # the last one is the combination
+        base = y0 + 0.44
+        ax.axhline(base, color=muted, lw=0.6, alpha=0.5, zorder=0)
+        if n_classes <= 3:
+            curves = []
+            for c in classes:
+                z = Z[y == c, i]
+                width = max(1.06 * z.std() * len(z) ** -0.2, 0.08)          # Silverman
+                curves.append(np.exp(-0.5 * ((span[:, None] - z) / width) ** 2).mean(1) / width)
+            top = max(v.max() for v in curves)
+            for v, colour in zip(curves, colours):
+                v = 0.8 * v / top
+                ax.fill_between(span, base, base - v, color=colour, alpha=0.28, lw=0)
+                ax.plot(span, base - v, color=colour, lw=1.8)
+        else:
+            for c, label in enumerate(names):
+                row = y0 - 0.38 + 0.76 * (c + 0.5) / n_classes
+                z = Z[y == classes[c], i]
+                ax.plot([z.mean() - z.std(), z.mean() + z.std()], [row, row], color=muted, lw=1.4, alpha=0.7)
+                ax.plot(z.mean(), row, "o", ms=4.5, color=ink)
+                ax.text(3.65, row, label, fontsize=6.5, va="center", ha="right", color=muted)
+    ax.annotate("combined", (-3.7, total), xytext=(-8, 1), textcoords="offset points", ha="right",
+                va="bottom", fontsize=10, color=ink, annotation_clip=False)
+    round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
+    listed = [" ".join(f"{w:.2f}" for w in round_weights[q:q + 4]) for q in range(0, len(round_weights), 4)]
+    ax.annotate("IRMA-GLVQ\nround weights\n" + "\n".join(listed[:2]) + (" ..." if len(listed) > 2 else ""),
+                (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
+                va="top", fontsize=6.5, color=muted, annotation_clip=False, linespacing=1.3)
+    ax.set_xlim(-3.7, 3.7)
+    ax.set_yticks([])
+    for i, r in enumerate(rounds):                  # the round, and what it was not allowed to use
+        several = f" ({i - first[r] + 1})" if per_round[r] > 1 else ""
+        ax.annotate(f"round {r + 1}{several}", (-3.7, i), xytext=(-8, 1), textcoords="offset points",
+                    ha="right", va="bottom", fontsize=10, color=ink, annotation_clip=False)
+        blocked = ("nothing blocked" if r == 0 else "blocked: direction 1" if first[r] == 1
+                   else f"blocked: directions 1\u2013{first[r]}")
+        ax.annotate(blocked, (-3.7, i), xytext=(-8, -3), textcoords="offset points",
+                    ha="right", va="top", fontsize=7.5, color=muted, annotation_clip=False)
+    ax.set_xlabel("position along the direction (s.d.)")
+    ax.set_title("Samples along each direction", loc="left", fontsize=10, pad=8)
+    if n_classes <= 3:
+        handles = [plt.Rectangle((0, 0), 1, 1, color=c, alpha=0.75, lw=0) for c in colours[:n_classes]]
+        fig.legend(handles, names, loc="upper left", ncol=n_classes, frameon=False, fontsize=9,
+                   bbox_to_anchor=(1.45 / figsize[0], (below - 0.52) / figsize[1]), handlelength=1.0,
+                   handleheight=0.9, columnspacing=1.2, borderaxespad=0)
+
+    # ---- relevance of the features in each round
+    cells = fig.add_subplot(grid[1])
+    strength = np.sqrt(shares[:, shown] / shares[:, shown].max())[:, :, None]      # readable for small shares
+    if n_classes == 2:
+        poles = np.array([mcolors.to_rgb(c) for c in colours[:2]])
+        target = poles[(V[first][:, shown] > 0).astype(int)]
+    else:
+        target = np.broadcast_to(np.array(mcolors.to_rgb(ink)) * 0.85 + 0.15 * surface, (len(shares), len(shown), 3))
+    image = (1 - strength) * neutral + strength * target
+    for i in range(len(shares)):                    # one cell over all directions of the round
+        middle = first[i] + (per_round[i] - 1) / 2
+        for j in range(len(shown)):
+            cells.add_patch(plt.Rectangle((j - 0.47, first[i] - 0.45), 0.94, per_round[i] - 0.1,
+                                          color=image[i, j], lw=0))
+            light = np.dot(image[i, j], [0.299, 0.587, 0.114]) < 0.55
+            on_cell = "#ffffff" if light else "#111827"
+            cells.text(j, middle - 0.09, f"{100 * shares[i, shown[j]]:.1f}", ha="center", va="center",
+                       fontsize=7.5, color=on_cell, gid="relevance")
+            cells.text(j, middle + 0.2, f"\u00b1{100 * spread[i, shown[j]]:.1f}", ha="center", va="center",
+                       fontsize=6, color=on_cell, gid="spread")
+        if others:                                  # a sum over features: no colour
+            cells.text(len(shown) + 0.25, middle - 0.09, f"{100 * rest[i]:.1f}", ha="center", va="center",
+                       fontsize=7.5, color=ink, gid="relevance")
+    both, both_std = np.asarray(model.relevances_, dtype=float), np.asarray(model.relevances_std_, dtype=float)
+    ramp = np.sqrt(np.minimum(both[shown] / shares[:, shown].max(), 1.0))[:, None]
+    paint = (1 - ramp) * neutral + ramp * (0.85 * np.array(mcolors.to_rgb(ink)) + 0.15 * surface)
+    for j in range(len(shown)):                     # no sign in a sum of directions: grey
+        cells.add_patch(plt.Rectangle((j - 0.47, total - 0.45), 0.94, 0.9, color=paint[j], lw=0))
+        on_cell = "#ffffff" if np.dot(paint[j], [0.299, 0.587, 0.114]) < 0.55 else "#111827"
+        cells.text(j, total - 0.09, f"{100 * both[shown[j]]:.1f}", ha="center", va="center",
+                   fontsize=7.5, color=on_cell, gid="combined")
+        cells.text(j, total + 0.2, f"\u00b1{100 * both_std[shown[j]]:.1f}", ha="center", va="center",
+                   fontsize=6, color=on_cell, gid="combined spread")
+    if others:
+        cells.text(len(shown) + 0.25, total - 0.09, f"{100 * (1 - both[shown].sum()):.1f}", ha="center",
+                   va="center", fontsize=7.5, color=ink, gid="combined")
+    ticks, tick_labels = list(range(len(shown))), [features[j] for j in shown]
+    if others:
+        ticks.append(len(shown) + 0.25)
+        tick_labels.append(f"{others} other{'s' if others > 1 else ''}")
+    cells.set_xlim(-0.6, columns - 0.4)
+    cells.set_xticks(ticks, tick_labels, rotation=45, ha="right", rotation_mode="anchor", fontsize=8.5)
+    cells.set_yticks([])
+    cells.set_title("Relevance of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and len(shown) >= 10 else ""),
+                    loc="left", fontsize=10, pad=8)
+
+    # ---- accuracy of the rounds
+    right = fig.add_subplot(grid[2])
+    chance = 1.0 / n_classes
+    right.plot([chance, chance], [-0.5, k - 0.5 + (0.65 if stopped else 0)], color=muted, lw=1)
+    for i, r in enumerate(rounds):
+        right.plot([chance, accuracy[r]], [i, i], color=muted, lw=1.4, alpha=0.6, zorder=1)
+        right.plot(accuracy[r], i, "o", ms=8, color=ink, zorder=2)
+        right.annotate(f"{accuracy[r]:.2f}", (accuracy[r], i), xytext=(0, 8), textcoords="offset points",
+                       ha="center", fontsize=8.5, color=ink)
+    if stopped:
+        right.plot(accuracy[-1], k - 0.1, "o", ms=8, mfc="none", mec=ink, mew=1.4, zorder=2)
+        right.annotate("at chance, stop", (accuracy[-1], k - 0.1), xytext=(9, 0), textcoords="offset points",
+                       va="center", fontsize=8.5, color=ink)
+    both_accuracy = float(model.combined_accuracy_)
+    right.plot([chance, both_accuracy], [total, total], color=muted, lw=1.4, alpha=0.6, zorder=1)
+    right.plot([chance, chance], [total - 0.45, total + 0.45], color=muted, lw=1)
+    right.plot(both_accuracy, total, "o", ms=8, color=ink, zorder=2)
+    right.annotate(f"{both_accuracy:.2f}", (both_accuracy, total), xytext=(0, 8), textcoords="offset points",
+                   ha="center", fontsize=8.5, color=ink)
+    right.set_xlim(min(chance, accuracy.min(), both_accuracy) - 0.06, 1.07)
+    right.set_xticks([chance, 1.0], ["chance", "1"])
+    right.set_yticks([])
+    right.set_title("Balanced accuracy", loc="left", fontsize=10, pad=8)
+
+    for a in (ax, cells, right):
+        a.set_ylim(k - 0.5 + extra, -0.5)
+        a.axhline(total - 0.56, color=muted, lw=0.6, alpha=0.5)
+        a.tick_params(length=0)
+        a.grid(False)
+        for side in a.spines.values():
+            side.set_visible(False)
     return fig
 
 

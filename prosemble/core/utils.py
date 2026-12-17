@@ -212,6 +212,37 @@ def accuracy_score_jax(y_true: chex.Array, y_pred: chex.Array) -> float:
     return float(jnp.mean(y_true == y_pred))
 
 
+def balanced_accuracy_score_jax(y_true: chex.Array, y_pred: chex.Array) -> float:
+    """
+    Compute balanced accuracy: the mean recall over the classes of ``y_true``.
+
+    Every class counts equally, however many samples it has. A classifier
+    that ignores its input scores 1 / n_classes.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        True labels
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels
+
+    Returns
+    -------
+    balanced_accuracy : float
+
+    Examples
+    --------
+    >>> y_true = jnp.array([0, 0, 0, 1])
+    >>> y_pred = jnp.array([0, 0, 0, 0])
+    >>> balanced_accuracy_score_jax(y_true, y_pred)
+    0.5
+    """
+    y_true, y_pred = jnp.asarray(y_true), jnp.asarray(y_pred)
+    correct = y_true == y_pred
+    recalls = [jnp.mean(correct[y_true == c]) for c in jnp.unique(y_true)]
+    return float(jnp.mean(jnp.stack(recalls)))
+
+
 def confusion_matrix_jax(y_true: chex.Array, y_pred: chex.Array, n_classes: int) -> chex.Array:
     """
     Compute confusion matrix.

@@ -820,6 +820,24 @@ def hyperbolic():
         _save(fig, 'tutorial-hyperbolic', theme)
 
 
+# ------------------------------------------------------------ user guide: IRMA
+def irma():
+    from sklearn.datasets import load_breast_cancer
+    from prosemble.core import plot_irma_directions
+    from prosemble.core.pipeline import StandardScaler
+    from prosemble.models import IRMA
+
+    data = load_breast_cancer()
+    X = StandardScaler().fit_transform(jnp.asarray(data.data, dtype=jnp.float32))
+    model = IRMA(max_rounds=4).fit(X, data.target)
+    print('  accuracy of the rounds', np.round(np.asarray(model.round_accuracies_), 3))
+    for theme, colours in (('light', ['#4f46e5', '#d97706']), ('dark', ['#818cf8', '#d28e05'])):
+        _style(theme)
+        fig = plot_irma_directions(model, X, data.target, feature_names=data.feature_names,
+                                   class_names=data.target_names, n_features=12, colours=colours)
+        _save(fig, 'irma-directions', theme)
+
+
 # ------------------------------------------------- gallery thumbnails (crops)
 def thumbnails():
     """One panel of each multi-panel tutorial figure, for the gallery."""
@@ -840,7 +858,7 @@ def thumbnails():
 FIGURES = {'hero': hero, 'wine': wine, 'calibration': calibration, 'anomaly': anomaly,
            'clustering': clustering, 'topology': topology, 'timeseries': timeseries,
            'covariance': covariance, 'subspaces': subspaces, 'rotations': rotations,
-           'hyperbolic': hyperbolic, 'thumbnails': thumbnails}
+           'hyperbolic': hyperbolic, 'irma': irma, 'thumbnails': thumbnails}
 
 if __name__ == '__main__':
     for name in sys.argv[1:] or FIGURES:

@@ -12,6 +12,7 @@
    :toctree: ../generated/
 
    accuracy_score_jax
+   balanced_accuracy_score_jax
    class_priors
    confusion_matrix_jax
    k_fold_split_jax

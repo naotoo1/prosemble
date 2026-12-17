@@ -254,13 +254,49 @@ measure:
 Its accuracy is ``round_accuracies_[1]``. If you choose a round because this
 number is the highest, check it on separate data.
 
+**Block known directions.** ``initial_directions`` names directions that no
+round may use, from the first round on: an effect that is known and should
+not count as class information. The directions of another ``IRMA`` can
+serve, for example the ones that tell two measuring devices apart:
+
+.. code-block:: python
+
+   device_effect = IRMA(max_rounds=1).fit(X, device).directions_
+   model = IRMA().fit(X, y, initial_directions=device_effect)
+   model.blocked_directions_          # orthonormal basis of what was blocked
+
+What is blocked is the subspace the directions span, so they need not be
+orthonormal. They are not among ``directions_``, the metric of the
+classifier ignores them, and its predictions do not change when the data
+change along them. The plot counts them in its row labels ("blocked: 1
+given"). Class information that lies along a blocked direction is lost with
+it: if one class was measured mostly on one device, blocking the device
+removes part of what separates the classes.
+
+**End the rounds earlier.** The rounds end when the accuracy is no longer
+significantly above chance. With many samples a round can pass this test
+and still be too weak to be of interest; ``min_accuracy=0.6`` also ends
+the rounds at the first one whose balanced accuracy is not above 0.6.
+
 **Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
 directions into one metric, weighted by how far the accuracy of their round
 is above chance, and trains prototypes with it. The further directions are
 mostly redundant, so they inform the reader rather than the classifier. On
-16 datasets (``benchmarks/irma``) the mean balanced accuracy is 0.797
-against 0.801 for GMLVQ with two classes, and 0.779 against 0.822 with
+16 datasets (``benchmarks/irma``) the mean balanced accuracy is 0.796
+against 0.801 for GMLVQ with two classes, and 0.787 against 0.822 with
 more.
+
+The combined metric rests on more features than that of a GMLVQ, so it
+depends less on each of them. In the same benchmark, with the three features
+a model relies on most replaced by noise at test time, it kept a balanced
+accuracy of 0.593 against 0.524 for GMLVQ (better on 13 of 16 datasets), and
+with strong noise on all features 0.577 against 0.548 (better on 14). Take
+this as an indication, not as a result: after correction for the twelve
+conditions that were tested no difference is significant at 0.05 (smallest
+adjusted p = 0.075), and
+a :class:`GLVQ`, which weighs all features alike, was as robust (0.590 under
+the strong noise). If features can fail in use, compare the models on data
+damaged in the way you expect.
 
 GTLVQ — Tangent Distance
 ------------------------

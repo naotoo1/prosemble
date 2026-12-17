@@ -143,9 +143,18 @@ class _FixedMetricGMLVQ(GMLVQ):
 
 
 def _projector(directions):
-    """I - V V^T for V with orthonormal columns."""
+    """I - V V^T for V with orthonormal columns.
+
+    Entries that are zero up to float64 rounding are set to zero. Otherwise
+    a column of the map that the projection empties would start from
+    rounding noise instead of from zero, and the optimiser would let it
+    grow: the result would then depend on the basis in which the span was
+    given, not only on the span.
+    """
     d = directions.shape[0]
-    return jnp.asarray(np.eye(d) - directions @ directions.T, dtype=jnp.float32)
+    projector = np.eye(d) - directions @ directions.T
+    projector[np.abs(projector) < 64 * np.finfo(np.float64).eps] = 0.0
+    return jnp.asarray(projector, dtype=jnp.float32)
 
 
 def _leading_directions(omega, found, size):
@@ -200,7 +209,8 @@ class IRMA(_FixedMetricGMLVQ):
     where :math:`A_i` is the balanced accuracy of the round that found
     :math:`v_i`: a direction counts by how far it is above chance. If a
     round contributes several directions they share its weight in
-    proportion to their eigenvalues. The prototypes are then trained with
+    proportion to their eigenvalues. If no kept round is above chance, all
+    rounds count alike. The prototypes are then trained with
     this metric held fixed. Training it further would return to the
     dominant direction and lose the others. The weighting is not part of
     [1]_, which trains a classifier on the unweighted coordinates
@@ -209,7 +219,10 @@ class IRMA(_FixedMetricGMLVQ):
     IRMA is for understanding the data, not for better predictions. In the
     benchmark (``benchmarks/irma``) its classifier is close to a
     :class:`GMLVQ` for two classes and less accurate for more; use
-    :class:`GMLVQ` to classify.
+    :class:`GMLVQ` to classify. Its metric rests on more features, and in
+    the same benchmark it lost less accuracy than GMLVQ when the features
+    a model relies on most were damaged at test time; the evidence for
+    that is weaker, see ``benchmarks/irma``.
 
     The fitted model is a GMLVQ with that metric: ``predict``,
     ``lambda_matrix``, rejection and saving work as in :class:`GMLVQ`, and
@@ -238,6 +251,10 @@ class IRMA(_FixedMetricGMLVQ):
         Significance level of the test that ends the rounds.
     cv : int
         Number of stratified folds that measure the balanced accuracy.
+    min_accuracy : float, optional
+        Also end the rounds at the first one whose balanced accuracy is not
+        above this value. With many samples a round can be significantly
+        better than chance and still too weak to be of interest.
     n_prototypes_per_class : int
         Prototypes per class, in the rounds and in the final classifier.
     prototypes_initializer : str or callable
@@ -288,6 +305,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     relevances_std_ : array of shape (n_features,)
         Standard deviation over the folds, each with its own directions and
         weights.
+    blocked_directions_ : array of shape (n_blocked, n_features)
+        Orthonormal basis of the ``initial_directions`` given to ``fit``.
     combined_accuracy_ : array of shape ()
         Cross-validated balanced accuracy of the combined classifier, the
         one ``predict`` uses. In every fold it is built from the directions
@@ -312,9 +331,11 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     _ARRAYS = ('directions_', 'direction_weights_', 'direction_rounds_',
                'round_accuracies_', 'round_p_values_', 'round_relevances_',
                'round_relevances_std_', 'round_prototypes_', 'round_omegas_',
-               'relevances_', 'relevances_std_', 'combined_accuracy_')
+               'relevances_', 'relevances_std_', 'combined_accuracy_',
+               'blocked_directions_')
 
     def __init__(self, max_rounds=10, directions_per_round=1, alpha=0.05, cv=5,
+                 min_accuracy=None,
                  beta=10.0, n_prototypes_per_class=1, max_iter=100, lr=0.01,
                  epsilon=1e-6, random_seed=42, optimizer='adam',
                  transfer_fn=None, margin=0.0, callbacks=None, use_scan=True,
@@ -333,6 +354,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
                              f"float in (0, 1), got {directions_per_round!r}")
         if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in (0, 1), got {alpha!r}")
+        if min_accuracy is not None and not 0 <= min_accuracy < 1:
+            raise ValueError(f"min_accuracy must be in [0, 1) or None, got {min_accuracy!r}")
         if not (isinstance(cv, int) and cv >= 2):
             raise ValueError(f"cv must be an integer >= 2, got {cv!r}")
         if prototypes_initializer is None and n_prototypes_per_class == 1:
@@ -363,6 +386,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         self.max_rounds = max_rounds
         self.directions_per_round = directions_per_round
         self.alpha = alpha
+        self.min_accuracy = min_accuracy
         self.cv = cv
         for name in self._ARRAYS:
             setattr(self, name, None)
@@ -372,23 +396,56 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     # ------------------------------------------------------------------
 
     def fit(self, X, y, initial_prototypes=None, initial_labels=None,
-            validation_data=None, sample_weight=None, resume=False):
+            validation_data=None, sample_weight=None, resume=False,
+            initial_directions=None):
         """Find the directions, then train the prototypes with their metric.
 
-        Parameters are those of :meth:`GMLVQ.fit`. ``validation_data``,
-        ``initial_prototypes`` and ``initial_labels`` concern the final
-        classifier. ``resume=True`` continues the training of the
-        prototypes and keeps the directions.
+        Parameters are those of :meth:`GMLVQ.fit`, and
+
+        initial_directions : array-like of shape (n, n_features), optional
+            Directions that no round may use, blocked from the first round
+            on: a known effect that should not count as class information,
+            for example the difference between two measuring devices. They
+            need not be orthonormal; what is blocked is the subspace they
+            span. They are not among ``directions_``, and the metric of the
+            classifier ignores them as well.
+
+        ``validation_data``, ``initial_prototypes`` and ``initial_labels``
+        concern the final classifier. ``resume=True`` continues the
+        training of the prototypes and keeps the directions.
         """
+        if resume and initial_directions is not None:
+            raise ValueError("Cannot use both resume=True and initial_directions")
         if not resume:
-            self._find_directions(np.asarray(X, dtype=np.float32), np.asarray(y),
-                                  None if sample_weight is None else np.asarray(sample_weight))
+            X_ = np.asarray(X, dtype=np.float32)
+            self._find_directions(X_, np.asarray(y),
+                                  None if sample_weight is None else np.asarray(sample_weight),
+                                  self._blocked_basis(initial_directions, X_.shape[-1]))
         return super().fit(X, y, initial_prototypes=initial_prototypes,
                            initial_labels=initial_labels,
                            validation_data=validation_data,
                            sample_weight=sample_weight, resume=resume)
 
-    def _find_directions(self, X, y, sample_weight):
+    @staticmethod
+    def _blocked_basis(directions, n_features):
+        """Orthonormal basis, as columns, of the span of the given directions."""
+        if directions is None:
+            return np.zeros((n_features, 0))
+        given = np.atleast_2d(np.asarray(directions, dtype=np.float64))
+        if given.ndim != 2 or given.shape[1] != n_features:
+            raise ValueError(f"initial_directions must have shape (n, {n_features}), "
+                             f"got {np.shape(directions)}")
+        if not np.isfinite(given).all():
+            raise ValueError("initial_directions must be finite")
+        left, singular, _ = np.linalg.svd(given.T, full_matrices=False)
+        if singular.min() <= 1e-8 * max(singular.max(), 1e-300):
+            raise ValueError("initial_directions must be linearly independent and non-zero")
+        if left.shape[1] >= n_features:
+            raise ValueError("initial_directions span the whole space: nothing is left to learn")
+        largest = np.argmax(np.abs(left), axis=0)             # sign convention, as for the directions
+        return left * np.sign(left[largest, np.arange(left.shape[1])])
+
+    def _find_directions(self, X, y, sample_weight, blocked):
         from sklearn.model_selection import StratifiedKFold
 
         if X.ndim != 2:
@@ -412,10 +469,11 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             return trainer
 
         everything = np.arange(len(X))
-        found = np.zeros((d, 0))
-        fold_found = [np.zeros((d, 0)) for _ in folds]
+        given = blocked.shape[1]                  # these come first in `found`, and stay out of the result
+        found = blocked
+        fold_found = [blocked for _ in folds]
         accuracies, p_values, relevances, spreads, weights, rounds = [], [], [], [], [], []
-        prototypes, omegas, predictions = [], [], []
+        prototypes, omegas, predictions, fallback = [], [], [], []
         fold_shares = [[] for _ in folds]         # per round: eigenvalue shares of the fold's directions
 
         def profile(omega):                       # diagonal of Lambda, trace 1
@@ -440,7 +498,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             accuracies.append(accuracy)
             p_values.append(p)
             predictions.append(predicted)
-            if p >= self.alpha and r > 0:
+            weak = self.min_accuracy is not None and accuracy <= self.min_accuracy
+            if (p >= self.alpha or weak) and r > 0:
                 break
             model = train(everything, found)
             prototypes.append(np.asarray(model.prototypes_))
@@ -451,16 +510,20 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             relevances.append(profile(omega))
             spreads.append(np.std(fold_profiles, axis=0, ddof=1) if len(fold_profiles) > 1 else np.full(d, np.nan))
             weights.extend(max(accuracy - chance, 0.0) * shares / shares.sum())
+            fallback.extend(shares / shares.sum())
             rounds.extend([r] * new.shape[1])
-            if p >= self.alpha:                           # first round: keep it, but say so
+            if p >= self.alpha or weak:                   # first round: keep it, but say so
+                reason = (f"not above min_accuracy = {self.min_accuracy}" if p < self.alpha
+                          else "not significantly better than chance")
                 warnings.warn(
-                    f"IRMA: the first round is not significantly better than chance "
+                    f"IRMA: the first round is {reason} "
                     f"(balanced accuracy {accuracy:.3f}, p = {p:.2f}); the directions "
                     "carry no reliable class information.", RuntimeWarning, stacklevel=3)
-                weights = list(shares)
                 break
 
         weights = np.asarray(weights)
+        if weights.sum() <= 0:                    # no kept round is above chance: nothing to weigh by
+            weights = np.asarray(fallback)
         weights = weights / weights.sum()
 
         # The same classifier in every fold, from that fold's directions, with
@@ -474,7 +537,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             if not any(excess):
                 excess = [1.0] * len(per_round)
             a = np.concatenate([e * s for e, s in zip(excess, per_round)])
-            a, v = a / a.sum(), v[:, :len(a)]
+            a, v = a / a.sum(), v[:, given:given + len(a)]
             over_folds.append((v ** 2) @ a)
             classifier._fixed_omega = jnp.asarray(v * np.sqrt(a), dtype=jnp.float32)
             classifier.fit(X[fit_idx], y[fit_idx], sample_weight=(
@@ -482,6 +545,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             predicted[held_out] = np.asarray(classifier.predict(X[held_out]))
         self.combined_accuracy_ = jnp.asarray(
             balanced_accuracy_chance_test(y, predicted)[0], dtype=jnp.float32)
+        self.blocked_directions_ = jnp.asarray(blocked.T, dtype=jnp.float32)
+        found = found[:, given:]
         self.relevances_ = jnp.asarray((found ** 2) @ weights, dtype=jnp.float32)
         self.relevances_std_ = jnp.asarray(
             np.std(over_folds, axis=0, ddof=1) if len(over_folds) > 1 else np.full(d, np.nan),
@@ -575,4 +640,4 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     def _get_hyperparams(self):
         return {**super()._get_hyperparams(), 'max_rounds': self.max_rounds,
                 'directions_per_round': self.directions_per_round,
-                'alpha': self.alpha, 'cv': self.cv}
+                'alpha': self.alpha, 'cv': self.cv, 'min_accuracy': self.min_accuracy}

@@ -126,6 +126,20 @@ class TestDirections:
         model = IRMA(max_rounds=10, alpha=0.999).fit(X, y)
         assert len(model.directions_) <= 3
 
+    def test_no_round_above_chance_still_gives_a_metric(self):
+        """All kept rounds at or below chance: equal weights, not a division by zero."""
+        rng = np.random.default_rng(11)
+        for _ in range(4):
+            X, y = rng.normal(size=(60, 4)).astype(np.float32), np.repeat([0, 1], 30)
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                model = IRMA(max_rounds=3, alpha=0.999999, max_iter=20).fit(X, y)
+            assert np.isfinite(np.asarray(model.direction_weights_)).all()
+            assert float(model.direction_weights_.sum()) == pytest.approx(1.0, abs=1e-5)
+            assert np.isfinite(np.asarray(model.lambda_matrix)).all()
+            assert np.isfinite(np.asarray(model.prototypes_)).all()
+            assert set(np.unique(np.asarray(model.predict(X)))) <= {0, 1}
+
     def test_relevance_rows_sum_to_one(self, fitted):
         rows = np.asarray(fitted[2].round_relevances_)
         assert (rows >= 0).all()
@@ -232,6 +246,138 @@ class TestMetric:
         model.fit(X, y, resume=True)
         np.testing.assert_array_equal(np.asarray(model.omega_), before)
         assert not np.allclose(np.asarray(model.prototypes_), prototypes)
+
+
+def _nuisance(n=300, seed=0):
+    """Feature 0 separates the classes best, feature 1 less well; the rest is noise."""
+    rng = np.random.default_rng(seed)
+    y = np.repeat([0, 1], n // 2)
+    X = rng.normal(size=(n, 5))
+    X[:, 0] += 4.0 * y
+    X[:, 1] += 2.0 * y
+    X = (X - X.mean(0)) / X.std(0)
+    return X.astype(np.float32), y
+
+
+@pytest.fixture(scope='module')
+def blocked():
+    X, y = _nuisance()
+    return X, y, IRMA(max_rounds=2, max_iter=100).fit(X, y, initial_directions=[[1, 0, 0, 0, 0]])
+
+
+class TestInitialDirections:
+    def test_without_them_the_best_feature_leads(self):
+        X, y = _nuisance()
+        assert int(np.argmax(np.asarray(IRMA(max_rounds=1, max_iter=100).fit(X, y).round_relevances_[0]))) == 0
+
+    def test_the_blocked_direction_is_never_used(self, blocked):
+        X, _, model = blocked
+        np.testing.assert_allclose(np.asarray(model.round_relevances_)[:, 0], 0, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(model.directions_)[:, 0], 0, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(model.lambda_matrix)[0], 0, atol=1e-6)
+        assert int(np.argmax(np.asarray(model.round_relevances_[0]))) == 1
+        np.testing.assert_allclose(np.asarray(model.blocked_directions_), [[1, 0, 0, 0, 0]], atol=1e-6)
+
+    def test_predictions_do_not_depend_on_it(self, blocked):
+        """Whatever happens along the blocked direction, the answers stay the same."""
+        X, _, model = blocked
+        changed = np.array(X)
+        changed[:, 0] = np.random.default_rng(1).normal(size=len(X)) * 50
+        for classifier in (model, model.round_model(1)):
+            np.testing.assert_array_equal(np.asarray(classifier.predict(changed)), np.asarray(classifier.predict(X)))
+        np.testing.assert_allclose(np.asarray(model.transform(changed)), np.asarray(model.transform(X)), atol=1e-3)
+
+    def test_the_span_counts_not_the_vectors(self):
+        X, y = _nuisance()
+        a = IRMA(max_rounds=1, max_iter=40).fit(X, y, initial_directions=[[1, 0, 0, 0, 0], [0, 0, 1, 0, 0]])
+        b = IRMA(max_rounds=1, max_iter=40).fit(X, y, initial_directions=[[3, 0, 0, 0, 0], [-2, 0, 5, 0, 0]])
+        np.testing.assert_allclose(np.asarray(a.round_relevances_), np.asarray(b.round_relevances_), atol=1e-6)
+        np.testing.assert_allclose(np.asarray(a.round_relevances_)[0, [0, 2]], 0, atol=1e-6)
+        np.testing.assert_allclose(np.asarray(a.blocked_directions_) @ np.asarray(b.directions_).T, 0, atol=1e-5)
+        basis = np.asarray(IRMA(max_rounds=1, max_iter=5).fit(
+            X, y, initial_directions=[[-2, 0, 0, 0, 0], [0, 0, -3, 0, 0]]).blocked_directions_)
+        np.testing.assert_allclose(np.sort(basis.max(axis=1)), 1, atol=1e-6)     # largest entry positive
+
+    def test_the_span_counts_for_oblique_directions_too(self):
+        X, y = _nuisance()
+        u, v = np.array([1.0, 0.5, -0.3, 0.2, 0.0]), np.array([0.0, 0.2, 1.0, -0.4, 0.3])
+        a = IRMA(max_rounds=2, max_iter=40).fit(X, y, initial_directions=[u, v])
+        b = IRMA(max_rounds=2, max_iter=40).fit(X, y, initial_directions=[7 * u - 3 * v, 0.01 * u + 2 * v])
+        np.testing.assert_allclose(np.asarray(a.round_relevances_), np.asarray(b.round_relevances_), atol=1e-4)
+        np.testing.assert_allclose(np.asarray(a.relevances_), np.asarray(b.relevances_), atol=1e-4)
+        np.testing.assert_allclose(np.asarray(a.round_accuracies_), np.asarray(b.round_accuracies_), atol=1e-6)
+        np.testing.assert_allclose(np.asarray(a.directions_) @ np.stack([u, v]).T, 0, atol=1e-5)
+
+    def test_rounds_end_when_the_rest_of_the_space_is_used(self):
+        X, y = _nuisance()
+        model = IRMA(max_rounds=10, alpha=0.999, max_iter=20).fit(X, y, initial_directions=np.eye(5)[:3])
+        assert len(model.directions_) <= 2
+        np.testing.assert_allclose(np.asarray(model.directions_)[:, :3], 0, atol=1e-6)
+
+    def test_directions_of_another_irma(self):
+        """Remove what tells two sites apart, then look for the classes."""
+        rng = np.random.default_rng(2)
+        site, y = np.tile([0, 1], 150), np.repeat([0, 1], 150)
+        X = rng.normal(size=(300, 5))
+        X[:, 0] += 3 * site                        # the device shifts feature 0
+        X[:, 1] += 2 * y
+        X = ((X - X.mean(0)) / X.std(0)).astype(np.float32)
+        sites = IRMA(max_rounds=1, max_iter=100).fit(X, site)
+        model = IRMA(max_rounds=1, max_iter=100).fit(X, y, initial_directions=sites.directions_)
+        assert abs(float(np.asarray(sites.directions_)[0] @ np.asarray(model.directions_)[0])) < 1e-5
+        assert balanced_accuracy_score_jax(site, sites.predict(X)) > 0.85
+        assert balanced_accuracy_score_jax(y, model.predict(X)) > 0.75
+
+    def test_saved_and_plotted(self, blocked, tmp_path):
+        X, y, model = blocked
+        path = str(tmp_path / 'irma.npz')
+        model.save(path)
+        np.testing.assert_allclose(np.asarray(IRMA.load(path).blocked_directions_),
+                                   np.asarray(model.blocked_directions_))
+        labels = [t.get_text() for t in plot_irma_directions(model, X, y).axes[0].texts if 'blocked' in t.get_text()]
+        assert labels[0] == 'blocked: 1 given'
+        assert labels[1:] == ['blocked: 1 given + direction 1'] * (len(model.directions_) - 1)
+
+    @pytest.mark.parametrize('directions, message', [
+        ([[1, 0, 0]], 'shape'), ([[0, 0, 0, 0, 0]], 'independent'),
+        ([[1, 0, 0, 0, 0], [2, 0, 0, 0, 0]], 'independent'), (np.eye(5), 'whole space'),
+        ([[np.nan, 0, 0, 0, 0]], 'finite')])
+    def test_invalid(self, directions, message):
+        X, y = _nuisance(n=60)
+        with pytest.raises(ValueError, match=message):
+            IRMA(max_iter=5).fit(X, y, initial_directions=directions)
+
+    def test_not_with_resume(self, blocked):
+        X, y, model = blocked
+        with pytest.raises(ValueError, match='resume'):
+            model.fit(X, y, resume=True, initial_directions=[[0, 1, 0, 0, 0]])
+
+
+class TestMinAccuracy:
+    def test_ends_the_rounds_earlier(self):
+        X, y = _blocks()
+        plain = IRMA(max_rounds=4, max_iter=500).fit(X, y)
+        second = float(plain.round_accuracies_[1])
+        assert len(plain.round_relevances_) >= 2
+        strict = IRMA(max_rounds=4, max_iter=500, min_accuracy=second + 0.01).fit(X, y)
+        assert len(strict.round_relevances_) == 1
+        np.testing.assert_allclose(np.asarray(strict.round_accuracies_), np.asarray(plain.round_accuracies_)[:2])
+        lenient = IRMA(max_rounds=4, max_iter=500, min_accuracy=second - 0.01).fit(X, y)
+        assert len(lenient.round_relevances_) == len(plain.round_relevances_)
+
+    def test_first_round_below_it_warns(self):
+        X, y = _blocks(n=200)
+        with pytest.warns(RuntimeWarning, match='not above min_accuracy'):
+            model = IRMA(max_iter=30, min_accuracy=0.999).fit(X, y)
+        assert len(model.round_relevances_) == 1
+
+    @pytest.mark.parametrize('value', [-0.1, 1.0, 1.5])
+    def test_invalid(self, value):
+        with pytest.raises(ValueError, match='min_accuracy'):
+            IRMA(min_accuracy=value)
+
+    def test_kept_by_clone(self):
+        assert clone(IRMA(min_accuracy=0.6)).min_accuracy == 0.6
 
 
 class TestRoundModel:

@@ -432,8 +432,9 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
 
     One row per direction, in the order of the rounds. Under the name of
     each round stands which directions were blocked in it, those of all
-    earlier rounds. A direction is blocked, not its features, so a feature
-    can be relevant again in a later round. The three panels:
+    earlier rounds and those given to ``fit``. A direction is blocked, not
+    its features, so a feature can be relevant again in a later round. The
+    three panels:
 
     - **Samples along the direction**: where the samples of each class lie.
       Up to three classes are drawn as distributions, more as mean and
@@ -530,6 +531,8 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
     shares = np.asarray(model.round_relevances_, dtype=float)           # (rounds, features)
     spread = np.asarray(model.round_relevances_std_, dtype=float)
+    given = getattr(model, "blocked_directions_", None)
+    given = 0 if given is None else len(given)          # None: saved by an earlier version
     first = np.array([np.argmax(rounds == r) for r in range(len(shares))])
     shown = np.sort(np.argsort(-shares.max(0))[:40 if n_features is None else n_features])
     shown = shown[np.lexsort((-shares[:, shown].max(0), shares[:, shown].argmax(0)))]
@@ -582,8 +585,9 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
         several = f" ({i - first[r] + 1})" if per_round[r] > 1 else ""
         ax.annotate(f"round {r + 1}{several}", (-3.7, i), xytext=(-8, 1), textcoords="offset points",
                     ha="right", va="bottom", fontsize=10, color=ink, annotation_clip=False)
-        blocked = ("nothing blocked" if r == 0 else "blocked: direction 1" if first[r] == 1
-                   else f"blocked: directions 1\u2013{first[r]}")
+        blocked = ([f"{given} given"] if given else []) + (
+            [] if r == 0 else ["direction 1"] if first[r] == 1 else [f"directions 1\u2013{first[r]}"])
+        blocked = "blocked: " + " + ".join(blocked) if blocked else "nothing blocked"
         ax.annotate(blocked, (-3.7, i), xytext=(-8, -3), textcoords="offset points",
                     ha="right", va="top", fontsize=7.5, color=muted, annotation_clip=False)
     ax.set_xlabel("position along the direction (s.d.)")

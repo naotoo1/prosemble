@@ -60,7 +60,7 @@ GMLVQ — Matrix Metric Learning
 ------------------------------
 
 Learns a full linear transformation :math:`\Omega` such that the distance
-is :math:`d(x, w) = \|\Omega(x - w)\|^2`. This captures feature
+is :math:`d(x, w) = \|\Omega^\top (x - w)\|^2`. This captures feature
 correlations.
 
 .. code-block:: python
@@ -76,7 +76,7 @@ correlations.
    model.fit(X_train, y_train)
 
    # Learned matrices
-   print(model.omega_matrix.shape)   # (latent_dim, n_features)
+   print(model.omega_matrix.shape)   # (n_features, latent_dim)
    print(model.lambda_matrix)        # Omega @ Omega^T — feature importance
 
    # Feature importance from diagonal

@@ -294,7 +294,12 @@ class TestPlot:
         model = IRMA(max_rounds=2, directions_per_round=2, max_iter=30).fit(X.astype(np.float32), y)
         fig = plot_irma_directions(model, X, y, n_features=7)
         assert self._rows(fig)[:2] == ['round 1 (1)', 'round 1 (2)']
-        assert len(fig.axes[1].get_xticks()) == 7
+        assert len(fig.axes[1].get_xticks()) == 8                    # 7 features and the sum of the rest
+        assert fig.axes[1].get_xticklabels()[-1].get_text() == '8 others'
+        for i in range(len(model.directions_)):                       # every row adds up
+            row = [int(t.get_text()) for t in fig.axes[1].texts if round(t.get_position()[1]) == i]
+            assert len(row) == 8
+            assert abs(sum(row) - 100) <= 4
         assert not fig.legends                                        # classes are named in the rows
 
     def test_invalid_input(self, fitted):

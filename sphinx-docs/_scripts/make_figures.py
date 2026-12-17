@@ -834,7 +834,7 @@ def irma():
     for theme, colours in (('light', ['#4f46e5', '#d97706']), ('dark', ['#818cf8', '#d28e05'])):
         _style(theme)
         fig = plot_irma_directions(model, X, data.target, feature_names=data.feature_names,
-                                   class_names=data.target_names, colours=colours)
+                                   class_names=data.target_names, n_features=12, colours=colours)
         _save(fig, 'irma-directions', theme)
 
 

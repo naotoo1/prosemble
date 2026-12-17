@@ -427,7 +427,7 @@ _CLASS_COLOURS = ('#4f46e5', '#d97706', '#0d9488')
 
 
 def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
-                         n_features=12, colours=None, figsize=None):
+                         n_features=None, colours=None, figsize=None):
     """Show every direction :class:`~prosemble.models.IRMA` found.
 
     One row per direction, in the order of the rounds, with three panels:
@@ -436,11 +436,11 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
       Up to three classes are drawn as distributions, more as mean and
       standard deviation, one line per class.
     - **What the direction is made of**: the share of each feature in the
-      direction (its squared weight; the shares of all features sum to
-      one). The colour grows with the square root of the share, and shares
-      of 10 % or more are written out. Features are ordered by the round in
-      which they matter most, so the strong cells run down the diagonal
-      when the rounds use different features. With two classes the colour
+      direction in percent (its squared weight). Each row sums to 100, up
+      to rounding; features that are not shown are added up in the last
+      column. The colour grows with the square root of the share. Features
+      are ordered by the round in which they matter most, so the strong
+      cells run down the diagonal when the rounds use different features. With two classes the colour
       is that of the class that higher values of the feature point to,
       given the other features of the direction: correlated features can
       have opposite colours.
@@ -460,9 +460,9 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     feature_names : list of str, optional
     class_names : list of str, optional
         In the order of the sorted labels.
-    n_features : int
+    n_features : int, optional
         Number of features to show: those with the largest share in any
-        direction.
+        direction. Default: all, up to 40.
     colours : list, optional
         One colour per class, for two or three classes.
     figsize : tuple, optional
@@ -508,14 +508,17 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     extra = 0.55 if stopped else 0.0
     height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
     shares = V ** 2
-    shown = np.sort(np.argsort(-shares.max(0))[:n_features])
+    shown = np.sort(np.argsort(-shares.max(0))[:40 if n_features is None else n_features])
     shown = shown[np.lexsort((-shares[:, shown].max(0), shares[:, shown].argmax(0)))]
+    rest = 1.0 - shares[:, shown].sum(1)
+    others = V.shape[1] - len(shown)
+    columns = len(shown) + (1.25 if others else 0)
     labels = 0.3 + 0.05 * max(len(features[j]) for j in shown)        # inches below the cells
     below, above = max(labels, 0.95 if n_classes <= 3 else 0.65), 0.55
     if figsize is None:
-        figsize = (5.6 + 0.42 * len(shown), height * (k + extra) + below + above)
+        figsize = (5.6 + 0.42 * columns, height * (k + extra) + below + above)
     fig = plt.figure(figsize=figsize)
-    grid = fig.add_gridspec(1, 3, width_ratios=[2.6, 0.42 * len(shown), 1.5],
+    grid = fig.add_gridspec(1, 3, width_ratios=[2.6, 0.42 * columns, 1.5],
                             wspace=0.06, left=0.11, right=0.97, top=1 - above / figsize[1],
                             bottom=below / figsize[1])
 
@@ -567,13 +570,18 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     for i in range(k):
         for j in range(len(shown)):
             cells.add_patch(plt.Rectangle((j - 0.47, i - 0.45), 0.94, 0.9, color=image[i, j], lw=0))
-            if shares[i, shown[j]] >= 0.10:
-                light = np.dot(image[i, j], [0.299, 0.587, 0.114]) < 0.55
-                cells.text(j, i, f"{100 * shares[i, shown[j]]:.0f}", ha="center", va="center",
-                           fontsize=8, color="#ffffff" if light else "#111827")
-    cells.set_xlim(-0.6, len(shown) - 0.4)
-    cells.set_xticks(range(len(shown)), [features[j] for j in shown], rotation=45, ha="right",
-                     rotation_mode="anchor", fontsize=8.5)
+            light = np.dot(image[i, j], [0.299, 0.587, 0.114]) < 0.55
+            cells.text(j, i, f"{100 * shares[i, shown[j]]:.0f}", ha="center", va="center",
+                       fontsize=8, color="#ffffff" if light else "#111827")
+        if others:                                  # a sum over features: no colour
+            cells.text(len(shown) + 0.25, i, f"{100 * rest[i]:.0f}", ha="center", va="center",
+                       fontsize=8, color=ink)
+    ticks, tick_labels = list(range(len(shown))), [features[j] for j in shown]
+    if others:
+        ticks.append(len(shown) + 0.25)
+        tick_labels.append(f"{others} other{'s' if others > 1 else ''}")
+    cells.set_xlim(-0.6, columns - 0.4)
+    cells.set_xticks(ticks, tick_labels, rotation=45, ha="right", rotation_mode="anchor", fontsize=8.5)
     cells.set_yticks([])
     cells.set_title("Share of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and len(shown) >= 10 else ""),
                     loc="left", fontsize=10, pad=8)

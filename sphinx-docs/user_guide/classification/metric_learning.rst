@@ -192,7 +192,7 @@ once:
    from prosemble.core import plot_irma_directions
 
    plot_irma_directions(model, X, y, feature_names=data.feature_names,
-                        class_names=data.target_names)
+                        class_names=data.target_names, n_features=12)
 
 .. figure:: /_static/figures/irma-directions-light.png
    :class: only-light pr-figure
@@ -201,7 +201,8 @@ once:
    :class: only-dark pr-figure
 
    One row per direction. Left: the samples along it. Middle: the features
-   it is made of, in the colour of the class that higher values point to.
+   it is made of, in the colour of the class that higher values point to;
+   each row sums to 100 %. Without ``n_features`` all features are shown.
    Right: the balanced accuracy of its round.
 
 In every row the two classes lie apart, and in every row other features do

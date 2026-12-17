@@ -42,8 +42,83 @@ each of ``cv`` folds and returns the score on each held-out fold:
    scores = cross_val_score(pipe, data.input_data, data.labels, cv=5)
    print(scores.mean())    # 0.970
 
-``scoring`` accepts ``'accuracy'`` or any callable
+``scoring`` accepts ``'accuracy'``, ``'balanced_accuracy'`` or any callable
 ``scorer(y_true, y_pred)``.
+
+Choosing the splits
+-------------------
+
+``cv`` decides which samples are held out. An integer gives a shuffled
+K-fold that does not look at the labels. For anything else pass a splitter:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Splitter
+     - Use it when
+   * - :class:`~model_selection.StratifiedKFold`
+     - classification: every fold keeps the class proportions. With few
+       samples or classes of unequal size a plain K-fold can leave a fold
+       with almost no sample of a class.
+   * - :class:`~model_selection.RepeatedStratifiedKFold`,
+       :class:`~model_selection.RepeatedKFold`
+     - the data set is small and the result should not depend on one
+       division into folds.
+   * - :class:`~model_selection.GroupKFold`
+     - several samples come from the same patient, device or site. A group
+       is never divided between training and test set.
+   * - :class:`~model_selection.TimeSeriesSplit`
+     - the samples are ordered in time: train on the past, test on what
+       follows.
+   * - :class:`~model_selection.LeaveOneOut`
+     - very few samples: every sample is the test set once.
+   * - :class:`~model_selection.KFold`
+     - regression or clustering, where there are no classes to balance.
+
+.. code-block:: python
+
+   from prosemble.core.model_selection import (
+       GroupKFold, RepeatedStratifiedKFold, StratifiedKFold)
+
+   X, y = data.input_data, data.labels
+
+   scores = cross_val_score(pipe, X, y, cv=StratifiedKFold(5))
+   print(scores.mean())    # 0.974
+
+   # 3 x 5 folds, each repeat with another shuffle
+   scores = cross_val_score(pipe, X, y, cv=RepeatedStratifiedKFold(5, 3))
+   print(scores.shape, scores.mean())    # (15,) 0.971
+
+   # patient[i] is the patient that sample i comes from
+   scores = cross_val_score(pipe, X, y, cv=GroupKFold(5), groups=patient)
+
+If the samples of a group are similar and the groups are divided, the model
+is tested on patients it has seen, and the score is too good for new
+patients. Groups that are passed to a splitter that would ignore them give
+an error, not a silently wrong score.
+
+The scores of a repeated cross-validation are not independent of each
+other, because every repeat uses the same samples. Their mean is a better
+estimate than that of one repeat; their standard deviation is not the
+standard error of that mean.
+
+``cv`` also accepts any object with a ``split(X, y, groups)`` method, such
+as the splitters of scikit-learn, and a list of ``(train, test)`` index
+pairs for splits that are fixed in advance. Pairs in which training and
+test set share a sample are rejected.
+
+:func:`~model_selection.cross_val_predict` returns, for every sample, the
+prediction of the model that was not trained on it. Use it for scores that
+need many samples at once, as with :class:`~model_selection.LeaveOneOut`:
+
+.. code-block:: python
+
+   from prosemble.core import balanced_accuracy_score_jax
+   from prosemble.core.model_selection import LeaveOneOut, cross_val_predict
+
+   predicted = cross_val_predict(pipe, X, y, cv=LeaveOneOut())
+   balanced_accuracy_score_jax(y, predicted)
 
 Hyperparameter search
 ---------------------
@@ -68,8 +143,45 @@ a pipeline step are addressed as ``step__parameter``:
    search.best_score_       # mean cross-validated accuracy of the best setting
    search.predict(X_new)    # uses the refitted best model
 
+``cv`` takes the same splitters, and ``fit`` takes ``groups``.
+
 :func:`~model_selection.clone` makes an unfitted copy of a model, optionally
 with new parameters: ``clone(model, lr=0.05)``.
+
+Nested cross-validation
+-----------------------
+
+``search.best_score_`` is not the accuracy to report. The setting was chosen
+because it scored highest on those folds, so the number is too good. On
+data whose labels have nothing to do with the features (40 samples, 30
+features, a search over 30 settings) the search reports an accuracy of 0.70
+on average where the truth is 0.50.
+
+:func:`~model_selection.nested_cross_val_score` keeps every test set away
+from the search. For each outer split the search runs on the training part
+only; its best model is then scored on the outer test set. On the same
+data it gives 0.50.
+
+.. code-block:: python
+
+   from prosemble.core.model_selection import nested_cross_val_score
+
+   result = nested_cross_val_score(
+       pipe,
+       {"model__n_prototypes_per_class": [1, 2],
+        "model__lr": [0.01, 0.05]},
+       X, y,
+       outer_cv=StratifiedKFold(5),    # measures the accuracy
+       inner_cv=StratifiedKFold(3),    # chooses the setting
+   )
+   result.scores.mean()     # 0.981: accuracy of the tuned model on new data
+   result.best_params       # the setting chosen in each outer split
+   result.inner_scores      # what each search reported
+
+The settings may differ between the outer splits. That is expected: the
+result is the accuracy of the whole procedure, search included. For the
+model to use afterwards, run :class:`~model_selection.GridSearchCV` once on
+all the data.
 
 Comparing models over many datasets
 -----------------------------------

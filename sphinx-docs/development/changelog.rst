@@ -24,6 +24,17 @@ Unreleased
   of all rounds combined with the accuracy of that classifier.
 * ``balanced_accuracy_score_jax``, and ``scoring='balanced_accuracy'`` in
   ``cross_val_score`` and ``GridSearchCV``.
+* Cross-validation schemes in ``prosemble.core.model_selection``:
+  ``StratifiedKFold``, ``KFold``, ``RepeatedKFold``,
+  ``RepeatedStratifiedKFold``, ``LeaveOneOut``, ``GroupKFold`` and
+  ``TimeSeriesSplit``. ``cv`` of ``cross_val_score`` and ``GridSearchCV``
+  accepts them, any object with a ``split`` method, or a list of index
+  pairs, and both take ``groups``. An integer ``cv`` gives the same folds
+  as before.
+* ``nested_cross_val_score``: the accuracy of a model whose hyperparameters
+  are tuned, with every test set kept away from the search.
+* ``cross_val_predict``: for every sample the prediction of a model that
+  was not trained on it.
 
 **Fixes**
 

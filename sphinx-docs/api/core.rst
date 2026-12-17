@@ -90,7 +90,7 @@ Pipelines and model selection
    * - :doc:`prosemble.core.pipeline <core/pipeline>`
      - JAX-native Pipeline and Transformers for prosemble.
    * - :doc:`prosemble.core.model_selection <core/model_selection>`
-     - JAX-native model selection: clone, cross_val_score, GridSearchCV.
+     - Splitters, cross-validation, grid search and nested cross-validation.
 
 Data handling and scaling
 -------------------------

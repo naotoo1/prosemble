@@ -225,9 +225,15 @@ once:
    numbers are standard deviations over the cross-validation folds. Without ``n_features`` all features are shown.
    Right: the balanced accuracy of its round.
 
-In every row the two classes lie apart, and in every row other features do
-the work. Read a column from top to bottom before calling a feature
+In every round the two classes lie apart, and in every round other features
+do the work. The last row combines the rounds (``relevances_``): it is the
+metric that ``model.predict`` uses. Read a column from top to bottom before calling a feature
 irrelevant: a zero in one row only means that this round did not need it.
+
+The combined relevances average the main direction of each round. With two
+classes this is nearly the average of the rows above. With more classes a
+round uses several directions, its row shows all of them, and the
+combination can differ from the average of the rows.
 
 ``model.transform(X)`` gives the coordinates of the samples along the
 directions, for other plots or as input of another classifier.

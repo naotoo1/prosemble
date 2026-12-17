@@ -263,6 +263,11 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
     round_omegas_ : array of shape (n_kept_rounds, n_features, n_features)
         Prototypes and map of the GMLVQ of each kept round; see
         :meth:`round_model`.
+    relevances_ : array of shape (n_features,)
+        Combined relevance of each feature over the rounds, the diagonal of
+        ``lambda_matrix``; sums to 1.
+    relevances_std_ : array of shape (n_features,)
+        Standard deviation over the folds, each with its own directions.
 
     References
     ----------
@@ -281,7 +286,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
 
     _ARRAYS = ('directions_', 'direction_weights_', 'direction_rounds_',
                'round_accuracies_', 'round_p_values_', 'round_relevances_',
-               'round_relevances_std_', 'round_prototypes_', 'round_omegas_')
+               'round_relevances_std_', 'round_prototypes_', 'round_omegas_',
+               'relevances_', 'relevances_std_')
 
     def __init__(self, max_rounds=10, directions_per_round=1, alpha=0.05, cv=5,
                  beta=10.0, n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -385,6 +391,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         fold_found = [np.zeros((d, 0)) for _ in folds]
         accuracies, p_values, relevances, spreads, weights, rounds = [], [], [], [], [], []
         prototypes, omegas = [], []
+        fold_shares = [[] for _ in folds]         # per round: eigenvalue shares of the fold's directions
 
         def profile(omega):                       # diagonal of Lambda, trace 1
             squares = np.sum(np.asarray(omega, dtype=np.float64) ** 2, axis=1)
@@ -401,7 +408,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
                 model = train(fit_idx, fold_found[i])
                 predicted[held_out] = np.asarray(model.predict(X[held_out]))
                 fold_profiles.append(profile(model.omega_))
-                new, _ = _leading_directions(model.omega_, fold_found[i], self.directions_per_round)
+                new, shares = _leading_directions(model.omega_, fold_found[i], self.directions_per_round)
+                fold_shares[i].append(shares / shares.sum())
                 fold_found[i] = np.concatenate([fold_found[i], new], axis=1)
             accuracy, p = balanced_accuracy_chance_test(y, predicted, n_folds=len(folds))
             accuracies.append(accuracy)
@@ -428,6 +436,18 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
 
         weights = np.asarray(weights)
         weights = weights / weights.sum()
+
+        def combined(directions, round_shares):   # diagonal of sum_i a_i v_i v_i^T
+            kept = round_shares[:len(relevances)]
+            a = np.concatenate([excess[r] * s for r, s in enumerate(kept)])
+            return (directions[:, :len(a)] ** 2) @ (a / a.sum())
+
+        excess = np.bincount(rounds, weights=weights)
+        over_folds = [combined(v, s) for v, s in zip(fold_found, fold_shares) if s]
+        self.relevances_ = jnp.asarray((found ** 2) @ weights, dtype=jnp.float32)
+        self.relevances_std_ = jnp.asarray(
+            np.std(over_folds, axis=0, ddof=1) if len(over_folds) > 1 else np.full(d, np.nan),
+            dtype=jnp.float32)
         self.directions_ = jnp.asarray(found.T, dtype=jnp.float32)
         self.direction_weights_ = jnp.asarray(weights, dtype=jnp.float32)
         self.direction_rounds_ = jnp.asarray(rounds, dtype=jnp.int32)

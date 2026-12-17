@@ -449,6 +449,10 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
       that the feature is irrelevant. With two classes the colour is that
       of the class that higher values of the feature point to, given the
       other features: correlated features can have opposite colours.
+      The last row, *combined*, is the metric ``model.predict`` uses
+      (IRMA-GLVQ): the directions of all rounds, weighted by the accuracy
+      of their round above chance, ``relevances_``. The weights of the
+      rounds are written next to it.
     - **Balanced accuracy** of the round that found the direction, with a
       line at chance: how much class information was left in that round. If
       the rounds ended because a round was at chance, it is the last,
@@ -510,7 +514,8 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
 
     stopped = len(accuracy) > rounds.max() + 1        # the last round was rejected
     per_round = np.bincount(rounds)
-    extra = 0.55 if stopped else 0.0
+    total = k + (0.75 if stopped else 0.2)             # position of the combined row
+    extra = total + 1 - k
     height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
     shares = np.asarray(model.round_relevances_, dtype=float)           # (rounds, features)
     spread = np.asarray(model.round_relevances_std_, dtype=float)
@@ -553,6 +558,14 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 ax.plot([z.mean() - z.std(), z.mean() + z.std()], [row, row], color=muted, lw=1.4, alpha=0.7)
                 ax.plot(z.mean(), row, "o", ms=4.5, color=ink)
                 ax.text(3.65, row, label, fontsize=6.5, va="center", ha="right", color=muted)
+    ax.annotate("combined", (-3.7, total), xytext=(-8, 1), textcoords="offset points", ha="right",
+                va="bottom", fontsize=10, color=ink, annotation_clip=False)
+    ax.annotate("IRMA-GLVQ", (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
+                va="top", fontsize=7.5, color=muted, annotation_clip=False)
+    round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
+    listed = ["  ".join(f"{w:.2f}" for w in round_weights[q:q + 6]) for q in range(0, len(round_weights), 6)]
+    ax.text(-3.6, total, "weight of each round\n" + "\n".join(listed), fontsize=7.5, color=muted,
+            va="center", linespacing=1.5)
     ax.set_xlim(-3.7, 3.7)
     ax.set_yticks([])
     for i, r in enumerate(rounds):                  # the round, and what it was not allowed to use
@@ -594,6 +607,19 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
         if others:                                  # a sum over features: no colour
             cells.text(len(shown) + 0.25, middle - 0.09, f"{100 * rest[i]:.1f}", ha="center", va="center",
                        fontsize=7.5, color=ink, gid="relevance")
+    both, both_std = np.asarray(model.relevances_, dtype=float), np.asarray(model.relevances_std_, dtype=float)
+    ramp = np.sqrt(np.minimum(both[shown] / shares[:, shown].max(), 1.0))[:, None]
+    paint = (1 - ramp) * neutral + ramp * (0.85 * np.array(mcolors.to_rgb(ink)) + 0.15 * surface)
+    for j in range(len(shown)):                     # no sign in a sum of directions: grey
+        cells.add_patch(plt.Rectangle((j - 0.47, total - 0.45), 0.94, 0.9, color=paint[j], lw=0))
+        on_cell = "#ffffff" if np.dot(paint[j], [0.299, 0.587, 0.114]) < 0.55 else "#111827"
+        cells.text(j, total - 0.09, f"{100 * both[shown[j]]:.1f}", ha="center", va="center",
+                   fontsize=7.5, color=on_cell, gid="combined")
+        cells.text(j, total + 0.2, f"\u00b1{100 * both_std[shown[j]]:.1f}", ha="center", va="center",
+                   fontsize=6, color=on_cell, gid="combined spread")
+    if others:
+        cells.text(len(shown) + 0.25, total - 0.09, f"{100 * (1 - both[shown].sum()):.1f}", ha="center",
+                   va="center", fontsize=7.5, color=ink, gid="combined")
     ticks, tick_labels = list(range(len(shown))), [features[j] for j in shown]
     if others:
         ticks.append(len(shown) + 0.25)
@@ -607,7 +633,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     # ---- accuracy of the rounds
     right = fig.add_subplot(grid[2])
     chance = 1.0 / n_classes
-    right.axvline(chance, color=muted, lw=1)
+    right.plot([chance, chance], [-0.5, k - 0.5 + (0.65 if stopped else 0)], color=muted, lw=1)
     for i, r in enumerate(rounds):
         right.plot([chance, accuracy[r]], [i, i], color=muted, lw=1.4, alpha=0.6, zorder=1)
         right.plot(accuracy[r], i, "o", ms=8, color=ink, zorder=2)
@@ -624,6 +650,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
 
     for a in (ax, cells, right):
         a.set_ylim(k - 0.5 + extra, -0.5)
+        a.axhline(total - 0.56, color=muted, lw=0.6, alpha=0.5)
         a.tick_params(length=0)
         a.grid(False)
         for side in a.spines.values():

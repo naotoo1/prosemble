@@ -156,6 +156,28 @@ class TestMetric:
         excess = np.asarray(model.round_accuracies_)[np.asarray(model.direction_rounds_)] - 0.5
         np.testing.assert_allclose(np.asarray(model.direction_weights_), excess / excess.sum(), rtol=1e-4)
 
+    @pytest.mark.parametrize('settings', [{}, {'directions_per_round': 2}, {'directions_per_round': 0.9}])
+    def test_combined_relevances(self, settings):
+        X, y = _blocks(n=200)
+        model = IRMA(max_rounds=2, max_iter=50, **settings).fit(X, y)
+        np.testing.assert_allclose(np.asarray(model.relevances_), np.diag(np.asarray(model.lambda_matrix)), atol=1e-6)
+        assert float(model.relevances_.sum()) == pytest.approx(1.0, abs=1e-5)
+        assert np.isfinite(np.asarray(model.relevances_std_)).all()
+
+    def test_combined_spread_of_one_round(self):
+        """With one round and one direction it is the spread of v^2 over the folds."""
+        from sklearn.model_selection import StratifiedKFold
+        from prosemble.models.irma import _projector, _RoundGMLVQ
+        X, y = _blocks(n=200)
+        model = IRMA(max_rounds=1, max_iter=50, random_seed=3).fit(X, y)
+        trainer = _RoundGMLVQ(max_iter=50, random_seed=3, prototypes_initializer='class_conditional_mean')
+        trainer._projector = _projector(np.zeros((6, 0)))
+        rows = []
+        for a, _ in StratifiedKFold(5, shuffle=True, random_state=3).split(X, y):
+            omega = np.asarray(trainer.fit(X[a], y[a]).omega_, dtype=float)
+            rows.append(np.linalg.eigh(omega @ omega.T)[1][:, -1] ** 2)
+        np.testing.assert_allclose(np.asarray(model.relevances_std_), np.std(rows, axis=0, ddof=1), atol=1e-6)
+
     def test_distance_is_euclidean_in_weighted_coordinates(self, fitted):
         X, _, model = fitted
         scale = jnp.sqrt(model.direction_weights_)
@@ -338,7 +360,7 @@ class TestPlot:
         samples, cells, accuracy = fig.axes
         assert self._rows(fig) == [f'round {i + 1}' for i in range(len(model.directions_))]
         assert self._blocked(fig)[:3] == ['nothing blocked', 'blocked: direction 1', 'blocked: directions 1\u20132'][:len(model.directions_)]
-        assert len(cells.patches) == model.directions_.size           # 6 features, all shown
+        assert len(cells.patches) == model.directions_.size + 6       # 6 features, all shown, and their combination
         rejected = len(model.round_accuracies_) > len(model.round_relevances_)
         assert any('stop' in t.get_text() for t in accuracy.texts) == rejected
         assert [t.get_text() for t in fig.legends[0].get_texts()] == ['a', 'b']
@@ -360,6 +382,17 @@ class TestPlot:
         for t in numbers:
             col, row = (int(round(v)) for v in t.get_position())
             assert float(t.get_text()) == pytest.approx(100 * share[row, int(names[col].split()[-1])], abs=0.0501)
+
+    def test_combined_row_is_the_metric_of_predict(self, fitted):
+        X, y, model = fitted
+        cells = plot_irma_directions(model, X, y).axes[1]
+        names = [label.get_text() for label in cells.get_xticklabels()]
+        diagonal = np.diag(np.asarray(model.lambda_matrix))
+        row = [t for t in cells.texts if t.get_gid() == 'combined']
+        assert len(row) == 6
+        for t in row:
+            feature = int(names[int(round(t.get_position()[0]))].split()[-1])
+            assert float(t.get_text()) == pytest.approx(100 * diagonal[feature], abs=0.0501)
 
     def test_many_classes_and_directions_per_round(self):
         rng = np.random.default_rng(0)

@@ -200,14 +200,14 @@ once:
 .. figure:: /_static/figures/irma-directions-dark.png
    :class: only-dark pr-figure
 
-   One row per direction. Left: the samples along it. Middle: the features
-   it is made of, in the colour of the class that higher values point to;
-   each row sums to 100 %. Without ``n_features`` all features are shown.
+   One row per direction. Left: the samples along it. Middle: the relevance
+   of the features in its round, in the colour of the class that higher
+   values point to; each row sums to 100 %. Without ``n_features`` all features are shown.
    Right: the balanced accuracy of its round.
 
 In every row the two classes lie apart, and in every row other features do
-the work. The shares in the figure are those of the direction itself; the
-table above shows the whole metric of the round.
+the work. Read a column from top to bottom before calling a feature
+irrelevant: a zero in one row only means that this round did not need it.
 
 ``model.transform(X)`` gives the coordinates of the samples along the
 directions, for other plots or as input of another classifier.

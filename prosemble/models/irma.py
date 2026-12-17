@@ -26,6 +26,8 @@ References
 .. [1] Lövdal, S., & Biehl, M. (2024). Iterated Relevance Matrix Analysis
        (IRMA) for the identification of class-discriminative subspaces.
        Neurocomputing, 577, 127367.
+.. [2] Nadeau, C., & Bengio, Y. (2003). Inference for the generalization
+       error. Machine Learning, 52, 239-281.
 """
 
 import warnings
@@ -37,7 +39,7 @@ from scipy import stats
 from prosemble.models.matrix_lvq import GMLVQ
 
 
-def balanced_accuracy_chance_test(y_true, y_pred):
+def balanced_accuracy_chance_test(y_true, y_pred, n_folds=None):
     """Balanced accuracy and a one-sided test against chance.
 
     The null hypothesis is that predictions and labels are unrelated. Under
@@ -54,9 +56,20 @@ def balanced_accuracy_chance_test(y_true, y_pred):
 
     and the p-value uses the normal approximation.
 
+    This holds for predictions on data the classifier was not trained on.
+    Predictions pooled over the folds of a cross-validation are not
+    independent, because the training sets overlap, and their balanced
+    accuracy varies more. With ``n_folds`` :math:`= K` the variance is
+    multiplied by :math:`1 + K / (K - 1)`, the correction of Nadeau and
+    Bengio (2003), :math:`1/K + n_{\\mathrm{test}} / n_{\\mathrm{train}}`
+    in place of :math:`1/K`. Without it the test rejects a true null
+    hypothesis about twice as often as it should.
+
     Parameters
     ----------
     y_true, y_pred : array-like of shape (n_samples,)
+    n_folds : int, optional
+        Number of folds, if the predictions come from a cross-validation.
 
     Returns
     -------
@@ -75,6 +88,8 @@ def balanced_accuracy_chance_test(y_true, y_pred):
     other = -(m / (N * C * n))
     variance = (np.sum(m[:, None] * n[None, :] * centred ** 2)
                 + (N - m.sum()) * np.sum(n * other ** 2)) / max(N - 1, 1)
+    if n_folds is not None:
+        variance *= 1 + n_folds / (n_folds - 1)
     if variance <= 0:                     # only one class predicted
         return score, 1.0
     return score, float(stats.norm.sf((score - 1.0 / C) / np.sqrt(variance)))
@@ -150,10 +165,10 @@ class IRMA(GMLVQ):
     The rounds end at the first one whose balanced accuracy is not
     significantly above chance :math:`1/C`
     (:func:`~prosemble.models.irma.balanced_accuracy_chance_test`).
-    Because the rounds are tested in order and the procedure stops at the
-    first failure, the probability of keeping any round without class
-    information stays near ``alpha`` without a correction for the number
-    of rounds. The stopping rule of [1]_ is qualitative (performance near
+    The test allows for the overlap of the training sets in a
+    cross-validation. Because the rounds are tested in order and the
+    procedure stops at the first failure, no correction for the number of
+    rounds is needed. The stopping rule of [1]_ is qualitative (performance near
     chance); the test is this implementation's version of it.
 
     **Classifier.** The directions are combined into one metric,
@@ -362,7 +377,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
                 predicted[held_out] = np.asarray(model.predict(X[held_out]))
                 new, _ = _leading_directions(model.omega_, fold_found[i], self.directions_per_round)
                 fold_found[i] = np.concatenate([fold_found[i], new], axis=1)
-            accuracy, p = balanced_accuracy_chance_test(y, predicted)
+            accuracy, p = balanced_accuracy_chance_test(y, predicted, n_folds=len(folds))
             accuracies.append(accuracy)
             p_values.append(p)
             if p >= self.alpha and r > 0:

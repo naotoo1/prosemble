@@ -57,6 +57,22 @@ class TestChanceTest:
              for _ in range(2000)]
         assert np.mean(np.array(p) < 0.05) == pytest.approx(0.05, abs=0.02)
 
+    def test_error_rate_under_cross_validation(self):
+        """Pooled predictions of overlapping training sets: too many rejections without n_folds."""
+        rng = np.random.default_rng(2)
+        y, folds = np.repeat([0, 1], 30), np.tile(np.arange(5), 12)
+        plain, corrected = [], []
+        for _ in range(1500):
+            X, pred = rng.normal(size=(60, 5)), np.empty(60, int)
+            for k in range(5):
+                a, b = folds != k, folds == k
+                means = np.stack([X[a & (y == c)].mean(0) for c in (0, 1)])
+                pred[b] = ((X[b][:, None] - means) ** 2).sum(-1).argmin(1)
+            plain.append(balanced_accuracy_chance_test(y, pred)[1] < 0.05)
+            corrected.append(balanced_accuracy_chance_test(y, pred, n_folds=5)[1] < 0.05)
+        assert np.mean(plain) > 0.065
+        assert np.mean(corrected) <= 0.05
+
     def test_one_predicted_class_is_chance(self):
         score, p = balanced_accuracy_chance_test([0, 0, 1, 1, 1], [1] * 5)
         assert score == 0.5
@@ -259,13 +275,18 @@ def test_onnx_export_predicts_the_same_labels(per_class, tmp_path):
 class TestPlot:
     @staticmethod
     def _rows(fig):
-        return [label.get_text() for label in fig.axes[0].get_yticklabels()]
+        return [t.get_text() for t in fig.axes[0].texts if t.get_text().startswith('round')]
+
+    @staticmethod
+    def _blocked(fig):
+        return [t.get_text() for t in fig.axes[0].texts if 'blocked' in t.get_text()]
 
     def test_one_row_per_direction_and_the_rejected_round(self, fitted):
         X, y, model = fitted
         fig = plot_irma_directions(model, X, y, class_names=['a', 'b'])
         samples, cells, accuracy = fig.axes
         assert self._rows(fig) == [f'round {i + 1}' for i in range(len(model.directions_))]
+        assert self._blocked(fig)[:3] == ['nothing blocked', 'blocked: direction 1', 'blocked: directions 1\u20132'][:len(model.directions_)]
         assert len(cells.patches) == model.directions_.size           # 6 features, all shown
         rejected = len(model.round_accuracies_) > len(model.round_relevances_)
         assert any('stop' in t.get_text() for t in accuracy.texts) == rejected
@@ -278,14 +299,15 @@ class TestPlot:
             first, second = (np.average(ln.get_xdata(), weights=0.44 - ln.get_ydata()) for ln in lines[:2])
             assert first < second
 
-    def test_shares_are_the_squared_weights(self, fitted):
+    def test_numbers_are_the_relevances_of_the_rounds(self, fitted):
         X, y, model = fitted
         cells = plot_irma_directions(model, X, y).axes[1]
         names = [label.get_text() for label in cells.get_xticklabels()]
-        share = np.asarray(model.directions_) ** 2
+        share = np.asarray(model.round_relevances_)
+        assert len(cells.texts) == share.size
         for t in cells.texts:
             col, row = (int(round(v)) for v in t.get_position())
-            assert int(t.get_text()) == round(100 * share[row, int(names[col].split()[-1])])
+            assert float(t.get_text()) == pytest.approx(100 * share[row, int(names[col].split()[-1])], abs=0.0501)
 
     def test_many_classes_and_directions_per_round(self):
         rng = np.random.default_rng(0)
@@ -294,12 +316,16 @@ class TestPlot:
         model = IRMA(max_rounds=2, directions_per_round=2, max_iter=30).fit(X.astype(np.float32), y)
         fig = plot_irma_directions(model, X, y, n_features=7)
         assert self._rows(fig)[:2] == ['round 1 (1)', 'round 1 (2)']
+        assert self._blocked(fig)[2:] == ['blocked: directions 1\u20132'] * 2
         assert len(fig.axes[1].get_xticks()) == 8                    # 7 features and the sum of the rest
         assert fig.axes[1].get_xticklabels()[-1].get_text() == '8 others'
-        for i in range(len(model.directions_)):                       # every row adds up
-            row = [int(t.get_text()) for t in fig.axes[1].texts if round(t.get_position()[1]) == i]
+        rows = {}
+        for t in fig.axes[1].texts:                                   # one row of numbers per round
+            rows.setdefault(t.get_position()[1], []).append(float(t.get_text()))
+        assert sorted(rows) == [0.5, 2.5]                             # centred on its two directions
+        for row in rows.values():
             assert len(row) == 8
-            assert abs(sum(row) - 100) <= 4
+            assert sum(row) == pytest.approx(100, abs=0.5)
         assert not fig.legends                                        # classes are named in the rows
 
     def test_invalid_input(self, fitted):

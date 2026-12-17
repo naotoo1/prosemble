@@ -430,20 +430,24 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                          n_features=None, colours=None, figsize=None):
     """Show every direction :class:`~prosemble.models.IRMA` found.
 
-    One row per direction, in the order of the rounds, with three panels:
+    One row per direction, in the order of the rounds. Under the name of
+    each round stands which directions were blocked in it, those of all
+    earlier rounds. A direction is blocked, not its features, so a feature
+    can be relevant again in a later round. The three panels:
 
     - **Samples along the direction**: where the samples of each class lie.
       Up to three classes are drawn as distributions, more as mean and
       standard deviation, one line per class.
-    - **What the direction is made of**: the share of each feature in the
-      direction in percent (its squared weight). Each row sums to 100, up
-      to rounding; features that are not shown are added up in the last
-      column. The colour grows with the square root of the share. Features
-      are ordered by the round in which they matter most, so the strong
-      cells run down the diagonal when the rounds use different features. With two classes the colour
-      is that of the class that higher values of the feature point to,
-      given the other features of the direction: correlated features can
-      have opposite colours.
+    - **Relevance of each feature** in the round, in percent: the diagonal
+      of its relevance matrix, ``round_relevances_``. Each row sums to 100,
+      up to rounding; features that are not shown are added up in the last
+      column. Features are ordered by the round in which they matter most,
+      so the strong cells run down the diagonal when the rounds use
+      different features. A feature with a low relevance in one round may
+      be strong in another: only a column that is low throughout suggests
+      that the feature is irrelevant. With two classes the colour is that
+      of the class that higher values of the feature point to, given the
+      other features: correlated features can have opposite colours.
     - **Balanced accuracy** of the round that found the direction, with a
       line at chance: how much class information was left in that round. If
       the rounds ended because a round was at chance, it is the last,
@@ -461,8 +465,8 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     class_names : list of str, optional
         In the order of the sorted labels.
     n_features : int, optional
-        Number of features to show: those with the largest share in any
-        direction. Default: all, up to 40.
+        Number of features to show: those with the largest relevance in any
+        round. Default: all, up to 40.
     colours : list, optional
         One colour per class, for two or three classes.
     figsize : tuple, optional
@@ -507,7 +511,8 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     per_round = np.bincount(rounds)
     extra = 0.55 if stopped else 0.0
     height = 0.78 if n_classes <= 3 else max(0.78, 0.15 * n_classes + 0.25)
-    shares = V ** 2
+    shares = np.asarray(model.round_relevances_, dtype=float)           # (rounds, features)
+    first = np.array([np.argmax(rounds == r) for r in range(len(shares))])
     shown = np.sort(np.argsort(-shares.max(0))[:40 if n_features is None else n_features])
     shown = shown[np.lexsort((-shares[:, shown].max(0), shares[:, shown].argmax(0)))]
     rest = 1.0 - shares[:, shown].sum(1)
@@ -516,10 +521,10 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     labels = 0.3 + 0.05 * max(len(features[j]) for j in shown)        # inches below the cells
     below, above = max(labels, 0.95 if n_classes <= 3 else 0.65), 0.55
     if figsize is None:
-        figsize = (5.6 + 0.42 * columns, height * (k + extra) + below + above)
+        figsize = (6.2 + 0.42 * columns, height * (k + extra) + below + above)
     fig = plt.figure(figsize=figsize)
     grid = fig.add_gridspec(1, 3, width_ratios=[2.6, 0.42 * columns, 1.5],
-                            wspace=0.06, left=0.11, right=0.97, top=1 - above / figsize[1],
+                            wspace=0.06, left=1.5 / figsize[0], right=1 - 0.3 / figsize[0], top=1 - above / figsize[1],
                             bottom=below / figsize[1])
 
     # ---- samples along each direction
@@ -547,35 +552,43 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 ax.plot(z.mean(), row, "o", ms=4.5, color=ink)
                 ax.text(3.65, row, label, fontsize=6.5, va="center", ha="right", color=muted)
     ax.set_xlim(-3.7, 3.7)
-    ax.set_yticks(range(k), [
-        f"round {r + 1}" if per_round[r] == 1 else f"round {r + 1} ({i - np.argmax(rounds == r) + 1})"
-        for i, r in enumerate(rounds)])
+    ax.set_yticks([])
+    for i, r in enumerate(rounds):                  # the round, and what it was not allowed to use
+        several = f" ({i - first[r] + 1})" if per_round[r] > 1 else ""
+        ax.annotate(f"round {r + 1}{several}", (-3.7, i), xytext=(-8, 1), textcoords="offset points",
+                    ha="right", va="bottom", fontsize=10, color=ink, annotation_clip=False)
+        blocked = ("nothing blocked" if r == 0 else "blocked: direction 1" if first[r] == 1
+                   else f"blocked: directions 1\u2013{first[r]}")
+        ax.annotate(blocked, (-3.7, i), xytext=(-8, -3), textcoords="offset points",
+                    ha="right", va="top", fontsize=7.5, color=muted, annotation_clip=False)
     ax.set_xlabel("position along the direction (s.d.)")
     ax.set_title("Samples along each direction", loc="left", fontsize=10, pad=8)
     if n_classes <= 3:
         handles = [plt.Rectangle((0, 0), 1, 1, color=c, alpha=0.75, lw=0) for c in colours[:n_classes]]
         fig.legend(handles, names, loc="upper left", ncol=n_classes, frameon=False, fontsize=9,
-                   bbox_to_anchor=(0.10, (below - 0.52) / figsize[1]), handlelength=1.0,
+                   bbox_to_anchor=(1.45 / figsize[0], (below - 0.52) / figsize[1]), handlelength=1.0,
                    handleheight=0.9, columnspacing=1.2, borderaxespad=0)
 
-    # ---- what the directions are made of
+    # ---- relevance of the features in each round
     cells = fig.add_subplot(grid[1])
     strength = np.sqrt(shares[:, shown] / shares[:, shown].max())[:, :, None]      # readable for small shares
     if n_classes == 2:
         poles = np.array([mcolors.to_rgb(c) for c in colours[:2]])
-        target = poles[(V[:, shown] > 0).astype(int)]
+        target = poles[(V[first][:, shown] > 0).astype(int)]
     else:
-        target = np.broadcast_to(np.array(mcolors.to_rgb(ink)) * 0.85 + 0.15 * surface, (k, len(shown), 3))
+        target = np.broadcast_to(np.array(mcolors.to_rgb(ink)) * 0.85 + 0.15 * surface, (len(shares), len(shown), 3))
     image = (1 - strength) * neutral + strength * target
-    for i in range(k):
+    for i in range(len(shares)):                    # one cell over all directions of the round
+        middle = first[i] + (per_round[i] - 1) / 2
         for j in range(len(shown)):
-            cells.add_patch(plt.Rectangle((j - 0.47, i - 0.45), 0.94, 0.9, color=image[i, j], lw=0))
+            cells.add_patch(plt.Rectangle((j - 0.47, first[i] - 0.45), 0.94, per_round[i] - 0.1,
+                                          color=image[i, j], lw=0))
             light = np.dot(image[i, j], [0.299, 0.587, 0.114]) < 0.55
-            cells.text(j, i, f"{100 * shares[i, shown[j]]:.0f}", ha="center", va="center",
-                       fontsize=8, color="#ffffff" if light else "#111827")
+            cells.text(j, middle, f"{100 * shares[i, shown[j]]:.1f}", ha="center", va="center",
+                       fontsize=7.5, color="#ffffff" if light else "#111827")
         if others:                                  # a sum over features: no colour
-            cells.text(len(shown) + 0.25, i, f"{100 * rest[i]:.0f}", ha="center", va="center",
-                       fontsize=8, color=ink)
+            cells.text(len(shown) + 0.25, middle, f"{100 * rest[i]:.1f}", ha="center", va="center",
+                       fontsize=7.5, color=ink)
     ticks, tick_labels = list(range(len(shown))), [features[j] for j in shown]
     if others:
         ticks.append(len(shown) + 0.25)
@@ -583,7 +596,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     cells.set_xlim(-0.6, columns - 0.4)
     cells.set_xticks(ticks, tick_labels, rotation=45, ha="right", rotation_mode="anchor", fontsize=8.5)
     cells.set_yticks([])
-    cells.set_title("Share of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and len(shown) >= 10 else ""),
+    cells.set_title("Relevance of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and len(shown) >= 10 else ""),
                     loc="left", fontsize=10, pad=8)
 
     # ---- accuracy of the rounds

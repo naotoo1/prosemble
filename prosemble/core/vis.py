@@ -437,7 +437,10 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
 
     - **Samples along the direction**: where the samples of each class lie.
       Up to three classes are drawn as distributions, more as mean and
-      standard deviation, one line per class.
+      standard deviation, one line per class. In the last row the axis is
+      the one on which the prototypes of the combined classifier lie
+      furthest apart; with two classes and one prototype each, its decision
+      depends on nothing else.
     - **Relevance of each feature** in the round, in percent: the diagonal
       of its relevance matrix, ``round_relevances_``. Each row sums to 100,
       up to rounding; features that are not shown are added up in the last
@@ -452,7 +455,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
       The last row, *combined*, is the metric ``model.predict`` uses
       (IRMA-GLVQ): the directions of all rounds, weighted by the accuracy
       of their round above chance, ``relevances_``. The weights of the
-      rounds are written next to it.
+      rounds are written on the right.
     - **Balanced accuracy** of the round that found the direction, with a
       line at chance: how much class information was left in that round. If
       the rounds ended because a round was at chance, it is the last,
@@ -498,12 +501,19 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
         raise ValueError(f"{len(features)} feature_names for {V.shape[1]} features")
     k, n_classes = len(V), len(classes)
 
-    Z = X @ V.T
+    # The combined metric is the Euclidean distance after x -> x V^T sqrt(a).
+    # IRMA-GLVQ compares distances to its prototypes there, so the axis on
+    # which the prototypes spread most shows how it separates the classes;
+    # for two prototypes their difference is all the decision depends on.
+    scale = V.T * np.sqrt(np.asarray(model.direction_weights_, dtype=float))
+    P = np.asarray(model.prototypes_, dtype=float) @ scale
+    axis = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][0]
+    Z = np.column_stack([X @ V.T, X @ scale @ axis])
     Z = (Z - Z.mean(0)) / np.maximum(Z.std(0), 1e-12)
     centres = np.stack([Z[y == c].mean(0) for c in classes])
     if n_classes == 2:                       # the sign is arbitrary: last class to the right
         flip = np.where(centres[1] < centres[0], -1.0, 1.0)
-        Z, centres, V = Z * flip, centres * flip, V * flip[:, None]
+        Z, centres, V = Z * flip, centres * flip, V * flip[:k, None]
 
     colours = list(colours or _CLASS_COLOURS)
     ink = plt.rcParams["text.color"]
@@ -537,8 +547,8 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     # ---- samples along each direction
     ax = fig.add_subplot(grid[0])
     span = np.linspace(-3.6, 3.6, 241)
-    for i in range(k):
-        base = i + 0.44
+    for i, y0 in enumerate([*range(k), total]):     # the last one is the combination
+        base = y0 + 0.44
         ax.axhline(base, color=muted, lw=0.6, alpha=0.5, zorder=0)
         if n_classes <= 3:
             curves = []
@@ -553,7 +563,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 ax.plot(span, base - v, color=colour, lw=1.8)
         else:
             for c, label in enumerate(names):
-                row = i - 0.38 + 0.76 * (c + 0.5) / n_classes
+                row = y0 - 0.38 + 0.76 * (c + 0.5) / n_classes
                 z = Z[y == classes[c], i]
                 ax.plot([z.mean() - z.std(), z.mean() + z.std()], [row, row], color=muted, lw=1.4, alpha=0.7)
                 ax.plot(z.mean(), row, "o", ms=4.5, color=ink)
@@ -562,10 +572,6 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 va="bottom", fontsize=10, color=ink, annotation_clip=False)
     ax.annotate("IRMA-GLVQ", (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
                 va="top", fontsize=7.5, color=muted, annotation_clip=False)
-    round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
-    listed = ["  ".join(f"{w:.2f}" for w in round_weights[q:q + 6]) for q in range(0, len(round_weights), 6)]
-    ax.text(-3.6, total, "weight of each round\n" + "\n".join(listed), fontsize=7.5, color=muted,
-            va="center", linespacing=1.5)
     ax.set_xlim(-3.7, 3.7)
     ax.set_yticks([])
     for i, r in enumerate(rounds):                  # the round, and what it was not allowed to use
@@ -643,6 +649,10 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
         right.plot(accuracy[-1], k - 0.1, "o", ms=8, mfc="none", mec=ink, mew=1.4, zorder=2)
         right.annotate("at chance, stop", (accuracy[-1], k - 0.1), xytext=(9, 0), textcoords="offset points",
                        va="center", fontsize=8.5, color=ink)
+    round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
+    listed = ["  ".join(f"{w:.2f}" for w in round_weights[q:q + 4]) for q in range(0, len(round_weights), 4)]
+    right.annotate("weight of each round\n" + "\n".join(listed), (0, total), xycoords=("axes fraction", "data"),
+                   fontsize=7.5, color=muted, va="center", linespacing=1.4)
     right.set_xlim(min(chance, accuracy.min()) - 0.06, 1.07)
     right.set_xticks([chance, 1.0], ["chance", "1"])
     right.set_yticks([])

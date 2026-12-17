@@ -383,6 +383,23 @@ class TestPlot:
             col, row = (int(round(v)) for v in t.get_position())
             assert float(t.get_text()) == pytest.approx(100 * share[row, int(names[col].split()[-1])], abs=0.0501)
 
+    def test_combined_axis_is_the_decision_of_predict(self):
+        """Two prototypes: the difference of the distances is linear along the plotted axis."""
+        X, y = _blocks(n=200)
+        model = IRMA(max_rounds=2, max_iter=50).fit(X, y)
+        d = np.asarray(model._compute_distances_for_rejection(jnp.asarray(X)), dtype=float)
+        scale = np.asarray(model.directions_, dtype=float).T * np.sqrt(np.asarray(model.direction_weights_, dtype=float))
+        W = np.asarray(model.prototypes_, dtype=float) @ scale
+        position = X @ scale @ (W[1] - W[0])
+        assert np.corrcoef(d[:, 0] - d[:, 1], position)[0, 1] == pytest.approx(1.0, abs=1e-5)
+        # and it is what the last pair of curves shows
+        lines = [ln for ln in plot_irma_directions(model, X, y).axes[0].lines if len(ln.get_xdata()) > 2]
+        z = (position - position.mean()) / position.std()
+        assert len(lines) == 2 * (len(model.directions_) + 1)
+        for c, ln in zip((0, 1), lines[-2:]):
+            height = ln.get_ydata().max() - ln.get_ydata()
+            assert np.average(ln.get_xdata(), weights=height) == pytest.approx(z[y == c].mean(), abs=0.03)
+
     def test_combined_row_is_the_metric_of_predict(self, fitted):
         X, y, model = fitted
         cells = plot_irma_directions(model, X, y).axes[1]

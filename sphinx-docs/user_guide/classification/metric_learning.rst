@@ -227,7 +227,8 @@ once:
 
 In every round the two classes lie apart, and in every round other features
 do the work. The last row combines the rounds (``relevances_``): it is the
-metric that ``model.predict`` uses. Read a column from top to bottom before calling a feature
+metric that ``model.predict`` uses. Its samples are drawn along the axis on
+which the prototypes of that classifier lie furthest apart. Read a column from top to bottom before calling a feature
 irrelevant: a zero in one row only means that this round did not need it.
 
 The combined relevances average the main direction of each round. With two

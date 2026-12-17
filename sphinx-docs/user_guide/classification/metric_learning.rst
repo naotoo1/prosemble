@@ -190,7 +190,10 @@ what a feature without class information looks like.
 
 **Report relevances with their uncertainty.** The standard deviations
 (``round_relevances_std_``) show how much a relevance changes when the model
-is trained on other parts of the data. They grow from round to round. Among
+is trained on other parts of the data. They grow from round to round. They
+are not confidence intervals: they come from a few folds, and because the
+folds share most of their training data they are rather too small than too
+large. For a publication, repeat the analysis on many random subsets. Among
 strongly correlated features a relevance can also move to another feature
 during training while the accuracy stays the same. With ``max_iter=1000``
 instead of 100 round 1 of this example is led by the worst radius (57 ± 14)
@@ -228,6 +231,20 @@ irrelevant: a zero in one row only means that this round did not need it.
 
 ``model.transform(X)`` gives the coordinates of the samples along the
 directions, for other plots or as input of another classifier.
+
+**Classify with one round.** ``round_model(r)`` returns the classifier of round
+:math:`r`, a :class:`GMLVQ` that was trained with the earlier directions
+blocked. It is useful when the features of a later round are easier to
+measure:
+
+.. code-block:: python
+
+   second = model.round_model(2)      # rounds are counted from 1, as in the plot
+   second.predict(X_new)
+   second.lambda_matrix               # its own relevance matrix
+
+Its accuracy is ``round_accuracies_[1]``. If you choose a round because this
+number is the highest, check it on separate data.
 
 **Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
 directions into one metric, weighted by how far the accuracy of their round

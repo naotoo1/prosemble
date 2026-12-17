@@ -177,6 +177,43 @@ class TestMetric:
         assert not np.allclose(np.asarray(model.prototypes_), prototypes)
 
 
+class TestRoundModel:
+    """round_model(r) is the GMLVQ that was trained in round r."""
+
+    @pytest.mark.parametrize('per_class', [1, 2])
+    def test_same_as_training_the_round_again(self, per_class):
+        from prosemble.models.irma import _projector, _RoundGMLVQ
+        rng = np.random.default_rng(0)
+        y = np.repeat(np.array([2, 5, 9]), 50)                        # labels are not 0..C-1
+        X = (rng.normal(size=(3, 6)) * 1.5)[np.repeat(np.arange(3), 50)] + rng.normal(size=(150, 6))
+        X = ((X - X.mean(0)) / X.std(0)).astype(np.float32)
+        model = IRMA(max_rounds=3, max_iter=40, n_prototypes_per_class=per_class).fit(X, y)
+        for r in range(1, len(model.round_omegas_) + 1):
+            trainer = _RoundGMLVQ(max_iter=40, n_prototypes_per_class=per_class,
+                                  prototypes_initializer=model.prototypes_initializer)
+            trainer._projector = _projector(np.asarray(model.directions_, dtype=float)[:r - 1].T)
+            again, stored = trainer.fit(X, y), model.round_model(r)
+            np.testing.assert_allclose(np.asarray(stored.prototypes_), np.asarray(again.prototypes_), atol=1e-4)
+            np.testing.assert_array_equal(np.asarray(stored.predict(X)), np.asarray(again.predict(X)))
+            np.testing.assert_allclose(np.diag(np.asarray(stored.lambda_matrix)),
+                                       np.asarray(model.round_relevances_[r - 1]), atol=1e-5)
+            blocked = np.asarray(model.directions_)[:r - 1]
+            np.testing.assert_allclose(blocked @ np.asarray(stored.omega_), 0, atol=1e-5)
+
+    def test_after_loading(self, fitted, tmp_path):
+        X, _, model = fitted
+        path = str(tmp_path / 'irma.npz')
+        model.save(path)
+        for m in (model, IRMA.load(path)):
+            np.testing.assert_array_equal(np.asarray(m.round_model(2).predict(X)),
+                                          np.asarray(model.round_model(2).predict(X)))
+
+    @pytest.mark.parametrize('number', [0, 99, -1, 1.0, True])
+    def test_invalid_number(self, fitted, number):
+        with pytest.raises(ValueError, match='rounds that were kept'):
+            fitted[2].round_model(number)
+
+
 class TestMultiClass:
     @pytest.fixture
     def data(self):

@@ -15,8 +15,9 @@ Unreleased
   that separate the classes round by round, each round a :class:`GMLVQ`
   that cannot use the earlier directions, until the accuracy is at chance.
   Shows which features carry class information beyond the dominant
-  direction, projects data on the directions (``transform``), and combines
-  them into one metric. With a benchmark against :class:`GMLVQ`.
+  direction, projects data on the directions (``transform``), returns the
+  classifier of any round (``round_model``), and combines the directions
+  into one metric. With a benchmark against :class:`GMLVQ`.
 * ``plot_irma_directions``: every direction in one figure, with the samples
   along it, the relevance of the features with its standard deviation over
   the cross-validation folds, and the accuracy of its round.

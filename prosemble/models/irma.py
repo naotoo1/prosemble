@@ -256,7 +256,13 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         cross-validation, each trained on a different part of the samples
         with its own directions: how far a relevance can be trusted. It
         grows with the rounds, because every round inherits the variation
-        of the directions removed before it.
+        of the directions removed before it. Not a confidence interval: the
+        folds are few and share most of their training data, which makes it
+        rather too small than too large.
+    round_prototypes_ : array of shape (n_kept_rounds, n_prototypes, n_features)
+    round_omegas_ : array of shape (n_kept_rounds, n_features, n_features)
+        Prototypes and map of the GMLVQ of each kept round; see
+        :meth:`round_model`.
 
     References
     ----------
@@ -275,7 +281,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
 
     _ARRAYS = ('directions_', 'direction_weights_', 'direction_rounds_',
                'round_accuracies_', 'round_p_values_', 'round_relevances_',
-               'round_relevances_std_')
+               'round_relevances_std_', 'round_prototypes_', 'round_omegas_')
 
     def __init__(self, max_rounds=10, directions_per_round=1, alpha=0.05, cv=5,
                  beta=10.0, n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -378,6 +384,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         found = np.zeros((d, 0))
         fold_found = [np.zeros((d, 0)) for _ in folds]
         accuracies, p_values, relevances, spreads, weights, rounds = [], [], [], [], [], []
+        prototypes, omegas = [], []
 
         def profile(omega):                       # diagonal of Lambda, trace 1
             squares = np.sum(np.asarray(omega, dtype=np.float64) ** 2, axis=1)
@@ -401,7 +408,10 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             p_values.append(p)
             if p >= self.alpha and r > 0:
                 break
-            omega = np.asarray(train(everything, found).omega_, dtype=np.float64)
+            model = train(everything, found)
+            prototypes.append(np.asarray(model.prototypes_))
+            omegas.append(np.asarray(model.omega_))
+            omega = np.asarray(model.omega_, dtype=np.float64)
             new, shares = _leading_directions(omega, found, self.directions_per_round)
             found = np.concatenate([found, new], axis=1)
             relevances.append(profile(omega))
@@ -425,6 +435,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         self.round_p_values_ = jnp.asarray(p_values, dtype=jnp.float32)
         self.round_relevances_ = jnp.asarray(np.stack(relevances), dtype=jnp.float32)
         self.round_relevances_std_ = jnp.asarray(np.stack(spreads), dtype=jnp.float32)
+        self.round_prototypes_ = jnp.asarray(np.stack(prototypes), dtype=jnp.float32)
+        self.round_omegas_ = jnp.asarray(np.stack(omegas), dtype=jnp.float32)
 
     def _init_state(self, X, y, key):
         state, params, proto_labels = super()._init_state(X, y, key)
@@ -439,6 +451,43 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             return super()._freeze(optimizer, params)
         finally:
             self.freeze_params = chosen
+
+    # ------------------------------------------------------------------
+    # One round as a classifier
+    # ------------------------------------------------------------------
+
+    def round_model(self, number):
+        """The classifier of one round, as a fitted :class:`GMLVQ`.
+
+        It was trained on all the data with the directions of the earlier
+        rounds blocked, so it classifies by what those rounds left out.
+        Use it when the features of a later round suit better, for
+        instance because they are easier to measure. Its accuracy is
+        ``round_accuracies_[number - 1]``, estimated by cross-validation.
+        Choosing the round with the highest of these makes that number
+        optimistic: check the chosen one on separate data.
+
+        Parameters
+        ----------
+        number : int
+            Round, counted from 1 as in
+            :func:`~prosemble.core.vis.plot_irma_directions`.
+
+        Returns
+        -------
+        GMLVQ
+        """
+        self._check_fitted()
+        kept = len(self.round_omegas_)
+        if isinstance(number, bool) or not isinstance(number, (int, np.integer)) or not 1 <= number <= kept:
+            raise ValueError(f"number must be an integer from 1 to {kept}, the rounds "
+                             f"that were kept; got {number!r}")
+        model = GMLVQ(**self._round_settings)
+        model._set_fitted_arrays({'prototypes_': self.round_prototypes_[number - 1],
+                                  'prototype_labels_': self.prototype_labels_,
+                                  'omega_': self.round_omegas_[number - 1]})
+        model._restore_metadata({**self._get_save_metadata(), 'n_iter_': None, 'loss_': None})
+        return model
 
     # ------------------------------------------------------------------
     # Projection

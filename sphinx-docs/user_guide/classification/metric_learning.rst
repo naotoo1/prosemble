@@ -104,6 +104,97 @@ regions of the feature space to use different metrics.
    )
    model.fit(X_train, y_train)
 
+.. _irma:
+
+IRMA — All Relevant Directions
+------------------------------
+
+:class:`GMLVQ` shows which features *it uses*. A feature with a low
+relevance may carry no class information, or it may be redundant with one
+the model already has; the relevance matrix does not tell the two apart.
+
+:class:`IRMA` (Lövdal & Biehl, 2024) does. It trains a GMLVQ, takes the
+leading eigenvector :math:`v_1` of its relevance matrix, and trains again
+with :math:`v_1` projected out of the metric after every update,
+
+.. math::
+
+   \Omega \leftarrow (I - v_1 v_1^\top)\, \Omega ,
+
+so that the next round has to find another direction. The rounds end when
+the cross-validated balanced accuracy is no longer significantly above
+chance.
+
+.. code-block:: python
+
+   import jax.numpy as jnp
+   from sklearn.datasets import load_breast_cancer
+   from prosemble.core.pipeline import StandardScaler
+   from prosemble.models import IRMA
+
+   data = load_breast_cancer()
+   X = StandardScaler().fit_transform(jnp.asarray(data.data, dtype=jnp.float32))
+   y = jnp.asarray(data.target)
+
+   model = IRMA(max_rounds=4).fit(X, y)
+   model.round_accuracies_       # [0.95 0.94 0.95 0.95]
+   model.round_relevances_       # (4, 30): one relevance profile per round
+
+The accuracy does not fall: after three directions have been removed the
+classes are still separated as well as at first. The profiles show by what:
+
+.. list-table:: Relevance of some features in each round
+   :header-rows: 1
+   :widths: 40 15 15 15 15
+
+   * - Feature
+     - Round 1
+     - Round 2
+     - Round 3
+     - Round 4
+   * - mean concavity
+     - **0.19**
+     - 0.02
+     - 0.09
+     - 0.05
+   * - area error
+     - 0.10
+     - **0.38**
+     - 0.02
+     - 0.00
+   * - worst radius
+     - 0.10
+     - 0.07
+     - **0.12**
+     - 0.01
+   * - worst compactness
+     - 0.02
+     - 0.01
+     - 0.03
+     - **0.15**
+   * - mean radius
+     - 0.002
+     - 0.01
+     - 0.01
+     - 0.09
+
+In a single GMLVQ (round 1) the mean radius of the nuclei looks irrelevant.
+It is not: in round 4 it is among the strongest features of a model that is
+as accurate as the first. Only features that stay low in every round, here
+mean smoothness and mean symmetry, can be called irrelevant, and only for
+the rounds that were run.
+
+``model.transform(X)`` gives the coordinates of the samples along the
+directions, for plots or as input of another classifier.
+
+**Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
+directions into one metric, weighted by how far the accuracy of their round
+is above chance, and trains prototypes with it. The further directions are
+mostly redundant, so they inform the reader rather than the classifier. On
+16 datasets (``benchmarks/irma``) the mean balanced accuracy is 0.795
+against 0.801 for GMLVQ with two classes, and 0.791 against 0.822 with
+more.
+
 GTLVQ — Tangent Distance
 ------------------------
 

@@ -1,0 +1,239 @@
+"""Tests for Iterated Relevance Matrix Analysis."""
+
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from prosemble.core.model_selection import GridSearchCV, clone, cross_val_score
+from prosemble.core.utils import balanced_accuracy_score_jax
+from prosemble.models import GMLVQ, IRMA
+from prosemble.models.irma import balanced_accuracy_chance_test
+
+
+def _blocks(n=400, d=6, seed=0, separation=2.5):
+    """Two classes and a feature that is informative but redundant.
+
+    Feature 1 is feature 0 plus noise. The best discriminant is feature 0
+    alone (the inverse covariance applied to the mean difference is
+    (1, 0)), yet feature 1 separates the classes by itself as well. The
+    other features are noise.
+    """
+    rng = np.random.default_rng(seed)
+    y = np.repeat([0, 1], n // 2)
+    X = rng.normal(size=(n, d))
+    X[:, 0] += separation * y
+    X[:, 1] = X[:, 0] + 0.7 * X[:, 1]
+    X = (X - X.mean(0)) / X.std(0)
+    return X.astype(np.float32), y
+
+
+@pytest.fixture(scope='module')
+def fitted():
+    X, y = _blocks()
+    return X, y, IRMA(max_rounds=4, max_iter=500).fit(X, y)
+
+
+class TestChanceTest:
+    def test_moments_match_permutations(self):
+        rng = np.random.default_rng(0)
+        y = np.repeat([0, 1, 2], [60, 25, 15])
+        pred = rng.choice(3, size=100, p=[0.6, 0.3, 0.1])
+        scores = [balanced_accuracy_chance_test(rng.permutation(y), pred)[0] for _ in range(4000)]
+        assert np.mean(scores) == pytest.approx(1 / 3, abs=0.005)
+        # the p-value of a score one empirical standard deviation above chance
+        target = np.mean(scores) + np.std(scores)
+        yy = min((rng.permutation(y) for _ in range(500)),
+                 key=lambda v: abs(balanced_accuracy_chance_test(v, pred)[0] - target))
+        assert balanced_accuracy_chance_test(yy, pred)[1] == pytest.approx(0.16, abs=0.03)
+
+    def test_rejects_at_the_nominal_rate(self):
+        rng = np.random.default_rng(1)
+        y = np.repeat([0, 1], [150, 50])
+        p = [balanced_accuracy_chance_test(y, rng.choice(2, size=200, p=[.7, .3]))[1]
+             for _ in range(2000)]
+        assert np.mean(np.array(p) < 0.05) == pytest.approx(0.05, abs=0.02)
+
+    def test_one_predicted_class_is_chance(self):
+        score, p = balanced_accuracy_chance_test([0, 0, 1, 1, 1], [1] * 5)
+        assert score == 0.5
+        assert p == 1.0
+
+    def test_perfect_predictions(self):
+        y = np.repeat([0, 1, 2], 20)
+        score, p = balanced_accuracy_chance_test(y, y)
+        assert score == 1.0
+        assert p < 1e-10
+
+
+class TestDirections:
+    def test_orthonormal(self, fitted):
+        V = np.asarray(fitted[2].directions_)
+        np.testing.assert_allclose(V @ V.T, np.eye(len(V)), atol=1e-5)
+
+    def test_finds_what_one_gmlvq_leaves_out(self, fitted):
+        model = fitted[2]
+        kept = np.asarray(model.round_p_values_) < model.alpha
+        assert kept[:2].all()
+        assert float(model.round_accuracies_[1]) > 0.7
+        first, second = np.asarray(model.round_relevances_)[:2]
+        assert first[0] > 0.6 and first[1] < 0.3             # looks irrelevant at first
+        assert np.argmax(second) == 1                        # and is found next
+
+    def test_stops_when_only_noise_is_left(self):
+        # With isotropic noise all class information lies in one direction.
+        rng = np.random.default_rng(3)
+        y = np.repeat([0, 1], 300)
+        X = rng.normal(size=(600, 5))
+        X[:, 0] += 3 * y
+        model = IRMA(max_iter=300).fit(X.astype(np.float32), y)
+        assert len(model.directions_) < 5
+        assert abs(float(model.directions_[0, 0])) > 0.95
+        assert float(model.direction_weights_[0]) == pytest.approx(
+            np.max(np.asarray(model.direction_weights_)))
+
+    def test_no_class_information_warns(self):
+        rng = np.random.default_rng(5)
+        X, y = rng.normal(size=(100, 4)).astype(np.float32), np.repeat([0, 1], 50)
+        with pytest.warns(RuntimeWarning, match='not significantly better than chance'):
+            model = IRMA(max_iter=30).fit(X, y)
+        assert len(model.round_accuracies_) == 1
+        assert float(model.direction_weights_.sum()) == pytest.approx(1.0)
+
+    def test_does_not_run_past_the_number_of_features(self):
+        X, y = _blocks(d=3)
+        model = IRMA(max_rounds=10, alpha=0.999).fit(X, y)
+        assert len(model.directions_) <= 3
+
+    def test_relevance_rows_sum_to_one(self, fitted):
+        rows = np.asarray(fitted[2].round_relevances_)
+        assert (rows >= 0).all()
+        np.testing.assert_allclose(rows.sum(1), 1.0, rtol=1e-5)
+
+
+class TestMetric:
+    def test_lambda_is_the_weighted_sum(self, fitted):
+        model = fitted[2]
+        V, a = np.asarray(model.directions_), np.asarray(model.direction_weights_)
+        np.testing.assert_allclose(np.asarray(model.lambda_matrix), V.T @ np.diag(a) @ V, atol=1e-5)
+        assert float(jnp.trace(model.lambda_matrix)) == pytest.approx(1.0, abs=1e-5)
+
+    def test_weights_are_proportional_to_the_excess_over_chance(self, fitted):
+        model = fitted[2]
+        excess = np.asarray(model.round_accuracies_)[np.asarray(model.direction_rounds_)] - 0.5
+        np.testing.assert_allclose(np.asarray(model.direction_weights_), excess / excess.sum(), rtol=1e-4)
+
+    def test_distance_is_euclidean_in_weighted_coordinates(self, fitted):
+        X, _, model = fitted
+        scale = jnp.sqrt(model.direction_weights_)
+        Z, W = model.transform(X[:20]) * scale, model.transform(model.prototypes_) * scale
+        expected = jnp.sum((Z[:, None] - W[None]) ** 2, axis=2)
+        np.testing.assert_allclose(np.asarray(model._compute_distances_for_rejection(jnp.asarray(X[:20]))),
+                                   np.asarray(expected), rtol=1e-3, atol=1e-5)
+
+    def test_predicts(self, fitted):
+        X, y, model = fitted
+        assert balanced_accuracy_score_jax(y, model.predict(X)) > 0.85
+
+    def test_resume_keeps_the_metric(self):
+        X, y = _blocks(n=200)
+        model = IRMA(max_rounds=2, max_iter=20).fit(X, y)
+        before, prototypes = np.asarray(model.omega_), np.asarray(model.prototypes_)
+        model.fit(X, y, resume=True)
+        np.testing.assert_array_equal(np.asarray(model.omega_), before)
+        assert not np.allclose(np.asarray(model.prototypes_), prototypes)
+
+
+class TestMultiClass:
+    @pytest.fixture
+    def data(self):
+        rng = np.random.default_rng(0)
+        centres = rng.normal(size=(4, 8)) * 2
+        y = np.repeat(np.array([2, 3, 5, 9]), 60)            # labels are not 0..C-1
+        X = centres[np.repeat(np.arange(4), 60)] + rng.normal(size=(240, 8))
+        return ((X - X.mean(0)) / X.std(0)).astype(np.float32), y
+
+    def test_several_directions_share_the_weight_of_their_round(self, data):
+        X, y = data
+        model = IRMA(max_rounds=2, directions_per_round=2).fit(X, y)
+        a, r = np.asarray(model.direction_weights_), np.asarray(model.direction_rounds_)
+        assert list(r[:2]) == [0, 0]
+        assert a[0] > a[1] > 0                               # by eigenvalue
+        assert set(np.unique(np.asarray(model.predict(X)))) <= {2, 3, 5, 9}
+        assert np.mean(np.asarray(model.predict(X)) == y) > 0.9
+
+    def test_share_of_the_trace(self, data):
+        X, y = data
+        few = IRMA(max_rounds=1, directions_per_round=0.3).fit(X, y)
+        many = IRMA(max_rounds=1, directions_per_round=0.99).fit(X, y)
+        assert len(few.directions_) < len(many.directions_)
+
+
+class TestInterface:
+    def test_save_and_load(self, fitted, tmp_path):
+        X, _, model = fitted
+        path = str(tmp_path / 'irma.npz')
+        model.save(path)
+        loaded = IRMA.load(path)
+        np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(model.predict(X)))
+        np.testing.assert_allclose(np.asarray(loaded.transform(X)), np.asarray(model.transform(X)))
+        np.testing.assert_allclose(np.asarray(loaded.round_relevances_), np.asarray(model.round_relevances_))
+        assert loaded.alpha == model.alpha
+
+    def test_clone_keeps_settings(self):
+        copy = clone(IRMA(max_rounds=3, alpha=0.01, cv=3, directions_per_round=0.9, lr=0.02))
+        assert (copy.max_rounds, copy.alpha, copy.cv, copy.directions_per_round, copy.lr) == (3, 0.01, 3, 0.9, 0.02)
+
+    def test_grid_search(self):
+        X, y = _blocks(n=120)
+        search = GridSearchCV(IRMA(max_iter=20, cv=2), {'max_rounds': [1, 2]}, cv=2,
+                              scoring='balanced_accuracy').fit(X, y)
+        assert search.best_params_['max_rounds'] in (1, 2)
+
+    def test_seed_changes_folds_not_directions(self):
+        X, y = _blocks(n=200)
+        a, b = (IRMA(max_rounds=1, random_seed=s).fit(X, y) for s in (0, 1))
+        np.testing.assert_allclose(np.asarray(a.directions_), np.asarray(b.directions_), atol=1e-5)
+
+    def test_weights_and_balanced_classes(self):
+        X, y = _blocks(n=200)
+        model = IRMA(max_rounds=1, max_iter=20, class_weight='balanced').fit(X, y)
+        assert model.directions_.shape == (1, 6)
+        model = IRMA(max_rounds=1, max_iter=20).fit(X, y, sample_weight=np.ones(len(y)))
+        assert model.directions_.shape == (1, 6)
+
+    def test_is_a_gmlvq(self, fitted):
+        assert isinstance(fitted[2], GMLVQ)
+
+    def test_fit_transform(self):
+        X, y = _blocks(n=120)
+        model = IRMA(max_rounds=2, max_iter=20)
+        Z = model.fit_transform(X, y)
+        np.testing.assert_allclose(np.asarray(Z), np.asarray(X @ np.asarray(model.directions_).T), atol=1e-4)
+
+    @pytest.mark.parametrize('settings', [
+        {'max_rounds': 0}, {'directions_per_round': 0}, {'directions_per_round': 1.5},
+        {'directions_per_round': True}, {'alpha': 0.0}, {'alpha': 1.0}, {'cv': 1}])
+    def test_invalid_settings(self, settings):
+        with pytest.raises(ValueError):
+            IRMA(**settings)
+
+    def test_needs_two_classes_and_two_samples(self):
+        X = np.random.default_rng(0).normal(size=(10, 3)).astype(np.float32)
+        with pytest.raises(ValueError, match='two classes'):
+            IRMA().fit(X, np.zeros(10, int))
+        with pytest.raises(ValueError, match='two samples'):
+            IRMA().fit(X, np.r_[np.zeros(9, int), 1])
+
+    def test_unfitted(self):
+        with pytest.raises(ValueError):
+            IRMA().transform(np.zeros((2, 3)))
+
+
+class TestBalancedAccuracy:
+    def test_counts_every_class_equally(self):
+        assert balanced_accuracy_score_jax(jnp.array([0, 0, 0, 1]), jnp.array([0, 0, 0, 0])) == 0.5
+
+    def test_as_a_scorer(self):
+        X, y = _blocks(n=200)
+        scores = cross_val_score(GMLVQ(max_iter=20), X, y, cv=2, scoring='balanced_accuracy')
+        assert ((scores >= 0) & (scores <= 1)).all()

@@ -9,6 +9,17 @@ details on GitHub.
 Unreleased
 ----------
 
+**New models and features**
+
+* :class:`IRMA`: Iterated Relevance Matrix Analysis. Finds the directions
+  that separate the classes round by round, each round a :class:`GMLVQ`
+  that cannot use the earlier directions, until the accuracy is at chance.
+  Shows which features carry class information beyond the dominant
+  direction, projects data on the directions (``transform``), and combines
+  them into one metric. With a benchmark against :class:`GMLVQ`.
+* ``balanced_accuracy_score_jax``, and ``scoring='balanced_accuracy'`` in
+  ``cross_val_score`` and ``GridSearchCV``.
+
 **Fixes**
 
 * ``predict_proba`` of :class:`RSLVQ`, :class:`SLVQ`, :class:`MRSLVQ`,

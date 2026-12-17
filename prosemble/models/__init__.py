@@ -39,6 +39,7 @@ try:
     from .slng import SLNG
     from .stng import STNG
     from .matrix_lvq import GMLVQ
+    from .irma import IRMA
     from .local_matrix_lvq import LGMLVQ
     from .tangent_lvq import GTLVQ
     from .crossentropy_lvq import CELVQ
@@ -154,7 +155,7 @@ try:
         # Supervised LVQ
         'GLVQ': GLVQ, 'GLVQ1': GLVQ1, 'GLVQ21': GLVQ21,
         'GRLVQ': GRLVQ, 'SNG': SNG, 'SRNG': SRNG, 'SMNG': SMNG, 'SCMNG': SCMNG, 'SLNG': SLNG, 'STNG': STNG,
-        'GMLVQ': GMLVQ, 'LGMLVQ': LGMLVQ,
+        'GMLVQ': GMLVQ, 'LGMLVQ': LGMLVQ, 'IRMA': IRMA,
         'GTLVQ': GTLVQ, 'CELVQ': CELVQ, 'CELVQ_NG': CELVQ_NG,
         'MCELVQ_NG': MCELVQ_NG, 'LCELVQ_NG': LCELVQ_NG, 'TCELVQ_NG': TCELVQ_NG,
         'LVQ1': LVQ1, 'LVQ21': LVQ21, 'MedianLVQ': MedianLVQ,
@@ -249,7 +250,7 @@ __all__ = [
     # Supervised LVQ family
     'GLVQ', 'GLVQ1', 'GLVQ21',
     'GRLVQ', 'SNG', 'SRNG', 'SMNG', 'SCMNG', 'SLNG', 'STNG',
-    'GMLVQ', 'LGMLVQ', 'GTLVQ',
+    'GMLVQ', 'LGMLVQ', 'GTLVQ', 'IRMA',
     'CELVQ', 'CELVQ_NG', 'MCELVQ_NG', 'LCELVQ_NG', 'TCELVQ_NG',
     'LVQ1', 'LVQ21', 'MedianLVQ',
     'SLVQ', 'RSLVQ', 'MRSLVQ', 'LMRSLVQ',

@@ -59,6 +59,10 @@ weigh the features:
    relevance = jnp.diag(model.lambda_matrix)   # one value per feature
    ranking = jnp.argsort(-relevance)           # most relevant first
 
+A low relevance means that the model does not use the feature, not that the
+feature is uninformative: it may be redundant with another one.
+:class:`IRMA` tells the two cases apart; see :ref:`irma`.
+
 The eigenvectors of :math:`\Lambda` with the largest eigenvalues span the
 directions the classifier uses. Projecting the data on the leading two
 gives a two-dimensional view of the classes as the model sees them.

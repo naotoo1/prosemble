@@ -38,6 +38,7 @@ User guide: :doc:`/user_guide/classification/metric_learning`
    GRLVQ
    GMLVQ
    LGMLVQ
+   IRMA
    GTLVQ
 
 Probabilistic classifiers

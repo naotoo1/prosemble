@@ -22,6 +22,22 @@ Unreleased
 * The documentation no longer describes the soft models with a metric or
   kernel bandwidth per prototype as Gaussian mixtures: their scores are not
   normalised densities, and they are discriminative classifiers.
+* ``lambda_matrix`` (and ``relevance_matrix`` of :class:`RiemannianSMNG`)
+  returns the matrix of the distance the model computes,
+  :math:`\Lambda = \Omega \Omega^T` for :math:`\Omega` of shape
+  (features, latent dimensions). It used to return
+  :math:`\Omega^T \Omega`, which is a different matrix unless
+  :math:`\Omega` is symmetric, and has the wrong shape when ``latent_dim``
+  is smaller than the number of features. Relevance profiles and
+  eigenvectors computed from it change; distances and predictions do not.
+  Affected: :class:`GMLVQ`, :class:`SMNG`, :class:`MCELVQ_NG`,
+  :class:`MRSLVQ`, :class:`MRSLVQ_NG`, :class:`SiameseGMLVQ`,
+  :class:`ImageGMLVQ`, :class:`WGMLVQ`, :class:`RiemannianSMNG`,
+  :class:`OCGMLVQ`, :class:`OCMRSLVQ`, :class:`SVQOCC_M` and the one-class
+  models derived from them.
+* ``plot_relevance_matrix`` plots the matrix of :class:`GMLVQ` and the other
+  matrix models; it looked for an attribute that no model has and drew an
+  empty figure.
 
 2.5.0 (2026-11-18)
 ------------------

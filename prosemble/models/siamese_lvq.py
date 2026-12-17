@@ -545,10 +545,10 @@ class SiameseGMLVQ(SupervisedPrototypeModel):
 
     @property
     def lambda_matrix(self):
-        """Return Lambda = Omega^T Omega in latent space."""
+        """Return Lambda = Omega Omega^T in latent space."""
         if self.omega_ is None:
             raise ValueError("Model not fitted.")
-        return self.omega_.T @ self.omega_
+        return self.omega_ @ self.omega_.T
 
     def _check_fitted(self):
         if self.prototypes_ is None or self.backbone_params_ is None:

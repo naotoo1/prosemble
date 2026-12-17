@@ -91,7 +91,7 @@ log-likelihood training with confidence-based rejection.
    )
    model.fit(X_train, y_train)
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
-   print(model.lambda_matrix)        # Omega^T @ Omega
+   print(model.lambda_matrix)        # Omega @ Omega^T
 
 **LMRSLVQ** — Local Matrix RSLVQ with per-prototype Omega matrices:
 

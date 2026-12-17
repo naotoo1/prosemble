@@ -96,7 +96,7 @@ is :math:`d(x, w) = \|\Omega(x - w)\|^2`. Captures feature correlations.
    model.fit(X, y)
 
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
-   print(model.lambda_matrix.shape)  # Omega^T @ Omega
+   print(model.lambda_matrix.shape)  # Omega @ Omega^T
 
 OCLGMLVQ — Local Metrics
 ------------------------
@@ -562,7 +562,7 @@ outlier=1):
 **Matrix-specific attributes** (M / LM variants):
 
 - ``model.omega_matrix`` — learned :math:`\Omega` projection
-- ``model.lambda_matrix`` — :math:`\Omega^T \Omega` (feature importance)
+- ``model.lambda_matrix`` — :math:`\Omega \Omega^T` (feature importance)
 - ``model.omegas_`` — per-prototype :math:`\Omega_k` (local variants)
 
 Time series

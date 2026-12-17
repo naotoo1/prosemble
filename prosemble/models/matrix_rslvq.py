@@ -7,7 +7,7 @@ MRSLVQ uses a single global :math:`\\Omega`; LMRSLVQ uses per-prototype
 
 .. math::
 
-    d(x, w_k) = (x - w_k)^T \\Omega^T \\Omega (x - w_k)
+    d(x, w_k) = (x - w_k)^T \\Omega \\Omega^T (x - w_k)
 
 Loss: :math:`-\\log(P(\\text{correct class}|x) / P(\\text{all}|x))` (RSLVQ objective).
 
@@ -76,9 +76,9 @@ class MRSLVQ(SupervisedPrototypeModel):
 
     .. math::
 
-        d(x, w) = (x - w)^T \\Omega^T \\Omega (x - w)
+        d(x, w) = (x - w)^T \\Omega \\Omega^T (x - w)
 
-    The relevance matrix :math:`\\Lambda = \\Omega^T \\Omega` captures feature
+    The relevance matrix :math:`\\Lambda = \\Omega \\Omega^T` captures feature
     correlations in the probabilistic framework.
 
     Parameters
@@ -259,10 +259,10 @@ class MRSLVQ(SupervisedPrototypeModel):
 
     @property
     def lambda_matrix(self):
-        """Return :math:`\\Lambda = \\Omega^T \\Omega` (relevance matrix)."""
+        """Return :math:`\\Lambda = \\Omega \\Omega^T` (relevance matrix)."""
         if self.omega_ is None:
             raise ValueError("Model not fitted.")
-        return self.omega_.T @ self.omega_
+        return self.omega_ @ self.omega_.T
 
     def predict(self, X):
         """Predict using learned :math:`\\Omega` distance."""
@@ -344,7 +344,7 @@ class LMRSLVQ(SupervisedPrototypeModel):
 
     .. math::
 
-        d(x, w_k) = (x - w_k)^T \\Omega_k^T \\Omega_k (x - w_k)
+        d(x, w_k) = (x - w_k)^T \\Omega_k \\Omega_k^T (x - w_k)
 
     Combined with the RSLVQ probabilistic loss for metric-adaptive
     soft classification with local relevance learning.
@@ -352,7 +352,7 @@ class LMRSLVQ(SupervisedPrototypeModel):
     The class posteriors of :meth:`predict_proba` are those the cost is
     the log-likelihood of. They are not the posteriors of a normalised
     Gaussian mixture: the component of prototype :math:`k` would need the
-    normalising term :math:`\\tfrac12 \\log\\det(\\Omega_k^T \\Omega_k)`, which
+    normalising term :math:`\\tfrac12 \\log\\det(\\Omega_k \\Omega_k^T)`, which
     differs between prototypes and is left out. The model is a
     discriminative classifier, and its scores are not log-densities.
 

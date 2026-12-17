@@ -4,7 +4,7 @@ Matrix RSLVQ with Neural Gas Cooperation (MRSLVQ_NG) example using Iris Data wit
 This example demonstrates:
 - RSLVQ probabilistic loss with NG neighborhood cooperation
 - Global Omega matrix for metric adaptation
-- Omega-projected distances: d(x, w) = (x-w)^T Omega^T Omega (x-w)
+- Omega-projected distances: d(x, w) = (x-w)^T Omega Omega^T (x-w)
 - Gamma decay during training
 """
 

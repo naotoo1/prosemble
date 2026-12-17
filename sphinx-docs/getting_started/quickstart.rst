@@ -81,10 +81,10 @@ says how much each feature counts in the distance:
    names = ["sepal length", "sepal width", "petal length", "petal width"]
    for name, r in zip(names, relevance):
        print(f"{name:13s} {float(r):.2f}")
-   # sepal length  0.10
-   # sepal width   0.21
-   # petal length  0.41
-   # petal width   0.28
+   # sepal length  0.05
+   # sepal width   0.01
+   # petal length  0.68
+   # petal width   0.26
 
 The petal measurements carry most of the decision, as is well known for
 this dataset. Training history is kept too:

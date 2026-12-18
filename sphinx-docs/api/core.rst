@@ -111,6 +111,8 @@ Persistence and export
 
    * - :doc:`prosemble.core.serialization <core/serialization>`
      - Unified save/load serialization for all prosemble model families.
+   * - :doc:`prosemble.core.reproducibility <core/reproducibility>`
+     - Fingerprints of parameters and data, the record of a run, comparison of two models.
    * - :doc:`prosemble.core.quantization <core/quantization>`
      - Shared mixins for model base classes.
    * - :doc:`prosemble.core.onnx_export <core/onnx_export>`
@@ -165,6 +167,7 @@ Utilities and protocols
    core/data
    core/distributed
    core/serialization
+   core/reproducibility
    core/quantization
    core/onnx_export
    core/callbacks

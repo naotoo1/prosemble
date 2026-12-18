@@ -11,6 +11,17 @@ Unreleased
 
 **New models and features**
 
+* Reproducibility tools in ``prosemble.core.reproducibility``:
+  ``model_fingerprint`` (SHA-256 of the fitted parameters: equal exactly
+  for bit-identical models), ``run_record`` and ``save_run_record``
+  (versions, platform, settings, seed and fingerprints of model, data and
+  splits as JSON), ``file_fingerprint`` to pin data files, and
+  ``compare_models`` for runs from different machines, which are rarely
+  bit-identical. With a guide page and a checklist for published results.
+* ``train_test_split_jax(..., stratify=True)`` keeps the class proportions
+  in the test set.
+* Saved models record the versions of prosemble, JAX and NumPy they were
+  produced with (``saved_with_`` after ``load``).
 * :class:`IRMA`: Iterated Relevance Matrix Analysis. Finds the directions
   that separate the classes round by round, each round a :class:`GMLVQ`
   that cannot use the earlier directions, until the accuracy is at chance.

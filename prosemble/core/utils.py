@@ -13,7 +13,8 @@ def train_test_split_jax(
     X: chex.Array,
     y: chex.Array | None = None,
     test_size: float = 0.2,
-    random_seed: int = 42
+    random_seed: int = 42,
+    stratify=None,
 ) -> tuple[chex.Array, ...]:
     """
     JAX-native train/test split.
@@ -28,6 +29,13 @@ def train_test_split_jax(
         Proportion of dataset for test set (0.0 to 1.0)
     random_seed : int, default=42
         Random seed for reproducibility
+    stratify : bool or array-like of shape (n_samples,), optional
+        Keep the class proportions in both parts: ``True`` uses ``y``, an
+        array gives the classes to balance. The test set then holds
+        ``test_size`` of every class, rounded down or up, and as many
+        samples in total as without ``stratify``. Use it for
+        classification, above all with few samples or classes of unequal
+        size. Default: a random split that does not look at the labels.
 
     Returns
     -------
@@ -39,17 +47,22 @@ def train_test_split_jax(
     >>> X = jnp.array([[1, 2], [3, 4], [5, 6], [7, 8]])
     >>> y = jnp.array([0, 1, 0, 1])
     >>> X_train, X_test, y_train, y_test = train_test_split_jax(X, y, test_size=0.5)
+    >>> X_train, X_test, y_train, y_test = train_test_split_jax(X, y, test_size=0.5, stratify=True)
     """
     n_samples = len(X)
     n_test = int(n_samples * test_size)
 
-    # Shuffle indices
-    key = jax.random.PRNGKey(random_seed)
-    indices = jax.random.permutation(key, n_samples)
+    if stratify is None or stratify is False:
+        # Shuffle indices
+        key = jax.random.PRNGKey(random_seed)
+        indices = jax.random.permutation(key, n_samples)
 
-    # Split indices
-    test_indices = indices[:n_test]
-    train_indices = indices[n_test:]
+        # Split indices
+        test_indices = indices[:n_test]
+        train_indices = indices[n_test:]
+    else:
+        train_indices, test_indices = _stratified_indices(
+            y if stratify is True else stratify, n_samples, n_test, test_size, random_seed)
 
     # Split data
     X_train = X[train_indices]
@@ -61,6 +74,44 @@ def train_test_split_jax(
         return X_train, X_test, y_train, y_test
     else:
         return X_train, X_test
+
+
+def _stratified_indices(labels, n_samples, n_test, test_size, random_seed):
+    """Shuffled train and test indices with ``test_size`` of every class in the test set."""
+    import warnings
+
+    import numpy as np
+
+    if labels is None:
+        raise ValueError("stratify=True needs y")
+    labels = np.asarray(labels)
+    if labels.ndim != 1 or len(labels) != n_samples:
+        raise ValueError(f"the labels to stratify by must have shape ({n_samples},), got {labels.shape}")
+    if not 0 < n_test < n_samples:
+        raise ValueError(f"test_size = {test_size} leaves {n_test} of {n_samples} samples for the "
+                         "test set; both parts need at least one")
+    values, codes = np.unique(labels, return_inverse=True)
+    counts = np.bincount(codes, minlength=len(values))
+    # Every class gets test_size of its samples rounded down; the samples
+    # still missing from n_test go to the classes that lost most by the
+    # rounding (largest remainders). Each class then has its share rounded
+    # down or up, and the total is n_test.
+    share = counts * (n_test / n_samples)
+    per_class = np.floor(share + 1e-9).astype(int)
+    by_remainder = np.argsort(-(share - per_class), kind='stable')
+    per_class[by_remainder[:n_test - per_class.sum()]] += 1
+    if (per_class == 0).any() or (per_class == counts).any():
+        missing = [str(v) for v in values[(per_class == 0) | (per_class == counts)].tolist()]
+        warnings.warn(f"With test_size = {test_size} the classes {missing} are missing from the "
+                      "test set or from the training set: they have too few samples.",
+                      UserWarning, stacklevel=3)
+    rng = np.random.default_rng(random_seed)
+    train, test = [], []
+    for c, n_c in enumerate(per_class):
+        members = rng.permutation(np.flatnonzero(codes == c))
+        test.append(members[:n_c])
+        train.append(members[n_c:])
+    return rng.permutation(np.concatenate(train)), rng.permutation(np.concatenate(test))
 
 
 def standardize(X: chex.Array, mean: chex.Array | None = None,

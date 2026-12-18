@@ -290,6 +290,34 @@ Unreleased
   ``dequantize()`` keeps the rounded numbers and only ends the quantized
   state. A quantized file no longer contains the state of the optimizer.
   Quantized files of earlier versions are read with their scale.
+* Fuzzy and possibilistic clustering, found by an audit of every update
+  rule against the objective it belongs to:
+
+  * FPCM raised the ratio of squared distances to ``2/(m-1)`` in its
+    membership update, which is the FCM rule for the fuzzifier
+    ``(m+1)/2``. A sample at squared distances 2.25 and 6.25 from two
+    centroids got memberships 0.885 and 0.115 instead of 0.735 and 0.265.
+    IPCM2 and KIPCM2 had the same doubled exponent.
+  * The membership update of IPCM and KIPCM had the typicality on the
+    wrong side of the fraction and did not minimise the objective of the
+    model (65.4 against 40.1 at the minimiser, on two well-separated
+    groups). It is now the minimiser,
+    ``u_ij ~ (t_ij^(m_p-1) d_ij^2)^(-1/(m_f-1))``.
+  * The compiled loop of FCM, PCM, FPCM, PFCM, AFCM, HCM and their
+    kernel forms ran ``max_iter`` steps whatever ``epsilon`` said, and
+    ``n_iter_`` was always ``max_iter``. It now ends where the Python
+    loop (used with callbacks, ``patience`` or ``restore_best``) ends, so
+    both give the same model.
+  * ``random_seed`` had no effect on PCM and PFCM with the default start
+    from FCM.
+  * In HCM and ``KMeansPlusPlus`` a cluster that lost all its samples had
+    its centroid moved to the origin. It keeps its centroid.
+  * ``KMeansPlusPlus()`` without a seed and ``BGPC(init='kmeans++')``
+    raised an error.
+  * ``FCM(init_method=...)`` was ignored. ``'kmeans++'`` now does what the
+    docstring says and an unknown name is refused. A second ``fit`` of the
+    same FCM object starts like the first.
+  * ``KPCM`` lost ``k`` when saved.
 
 **Documentation**
 

@@ -187,33 +187,10 @@ class BGPC:
         indices = jax.random.choice(key, n_samples, shape=(self.n_clusters,), replace=False)
         return X[indices]
 
-    @partial(jit, static_argnums=(0,))
     def _initialize_centroids_kmeanspp(self, X: chex.Array, key: chex.PRNGKey) -> chex.Array:
         """K-means++ initialization"""
-        n_samples = X.shape[0]
-
-        # First centroid: random
-        key, subkey = jax.random.split(key)
-        first_idx = jax.random.choice(subkey, n_samples)
-        centroids = X[first_idx:first_idx+1]
-
-        # Remaining centroids
-        def body_fn(i, state):
-            cents, k = state
-            # Compute distances to nearest centroid
-            D_sq = batch_squared_euclidean(X, cents)
-            min_distances = jnp.min(D_sq, axis=1)
-
-            # Sample proportional to squared distance
-            k, subk = jax.random.split(k)
-            probs = min_distances / jnp.sum(min_distances)
-            next_idx = jax.random.choice(subk, n_samples, p=probs)
-            new_cent = X[next_idx:next_idx+1]
-            cents = jnp.concatenate([cents, new_cent], axis=0)
-            return cents, k
-
-        centroids, _ = lax.fori_loop(0, self.n_clusters - 1, body_fn, (centroids, key))
-        return centroids
+        from prosemble.core.initializers import kmeans_plusplus_centroids
+        return kmeans_plusplus_centroids(X, self.n_clusters, key)
 
     def _initialize_centroids_fcm(self, X: chex.Array) -> chex.Array:
         """Initialize using FCM (requires importing FCM)"""

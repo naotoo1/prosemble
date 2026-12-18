@@ -48,7 +48,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
 
     .. math::
 
-        K(x, y) = \\exp\\left(-\\frac{\\|x - y\\|^2}{\\sigma^2}\\right)
+        K(x, y) = \\exp\\left(-\\frac{\\|x - y\\|^2}{2\\sigma^2}\\right)
 
     Kernel distance:
 
@@ -131,7 +131,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
     >>> labels = model.predict(X)
     """
 
-    _hyperparams = ('fuzzifier', 'sigma', 'init_method')
+    _hyperparams = ('fuzzifier', 'sigma', 'k', 'init_method')
     _fitted_array_names = ('T_', 'gamma_')
 
     def __init__(

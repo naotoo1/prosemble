@@ -144,7 +144,7 @@ class LVQ1(SupervisedPrototypeModel):
             raise ValueError(f"X must be 2D, got shape {X.shape}")
 
         # Record classes and encode labels to 0..n_classes-1
-        y = self._prepare_labels(y)
+        y = self._prepare_labels(y, X.shape[0])
 
         # Initialize prototypes
         key = self.key

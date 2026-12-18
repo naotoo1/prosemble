@@ -15,6 +15,61 @@ clustering models.
    that need Python control flow (validation data, patience, class or
    sample weights, EMA, lookahead) switch to a Python loop automatically.
 
+.. _training-input:
+
+Data a model refuses
+--------------------
+
+A model stops with a ``ValueError`` when it is given data it cannot use.
+It does not repair the data and does not go on with part of it, because
+the result would look like any other result.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - What is refused
+     - Where
+   * - NaN or infinite values in ``X``
+     - ``fit``, ``predict``, ``predict_proba``, ``transform`` and every
+       other method that takes ``X``; also the ``X`` of
+       ``validation_data``. All models.
+   * - Labels with a fractional part (``0.5``), labels that are NaN or not
+       numbers, labels that are not one per sample
+     - ``fit`` and every method that takes ``y``. Whole numbers stored as
+       floats (``1.0``) are accepted.
+   * - Labels of one class only
+     - ``fit`` of the classifiers. The one-class models are trained on one
+       label value and accept it.
+   * - Weights that are negative, NaN or infinite, that sum to zero, or
+       that are not one per sample
+     - ``sample_weight`` of ``fit``
+
+The message for ``X`` says how many values are affected and where the
+first one is:
+
+.. code-block:: python
+
+   import numpy as np
+   from prosemble.models import GLVQ
+
+   X = np.array([[0.1, 0.2], [np.nan, 0.4], [0.5, 0.6], [0.7, 0.8]])
+   y = np.array([0, 0, 1, 1])
+   GLVQ().fit(X, y)
+   # ValueError: X contains NaN or Inf values: 1 in total, the first at
+   # row 1, column 0. Remove or replace them before giving the data to
+   # the model.
+
+Missing values have to be handled before training, by dropping the rows
+or columns or by filling them in with values computed from the training
+data only. Labels that are strings or arbitrary numbers can be mapped to
+integers with ``numpy.unique(y, return_inverse=True)``.
+
+A function compiled with ``jax.jit`` or mapped with ``jax.vmap`` is not
+checked: inside a compiled function the values are not known when the
+check would run. Check the array before calling it, for example with
+:func:`~prosemble.core.input_checks.check_finite`.
+
 Training Loop Modes
 -------------------
 

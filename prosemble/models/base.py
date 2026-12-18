@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
+from prosemble.core.input_checks import InputCheckMixin
 from functools import partial
 from typing import Self
 
@@ -23,7 +24,8 @@ class NotFittedError(ValueError, RuntimeError):
     pass
 
 
-class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, QuantizationMixin, ABC):
+class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheckMixin,
+                          QuantizationMixin, ABC):
     """Base class providing shared boilerplate for clustering models.
 
     Provides common parameter handling, input validation, fitted-state

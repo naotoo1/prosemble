@@ -657,8 +657,11 @@ of the distance kernel matrix encourages spread:
 Sparse Relevance Regularization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For relevance learning models (GRLVQ), encourage sparsity in the
-learned relevance profile via proximal gradient operators:
+Proximal operators set small relevance weights to exactly zero after a
+gradient step. They act on the array they are given, so they belong to
+relevance weights that enter the distance directly. GRLVQ stores logits
+and passes them through a softmax; a logit of zero is not a relevance of
+zero, and the operators are not meant for those logits.
 
 .. code-block:: python
 
@@ -704,20 +707,27 @@ down-weighted or excluded.
    )
    weights = curriculum_weights(per_sample_loss, threshold, mode='soft')
 
-   # Or use the combined pipeline
+   # Or use the combined pipeline: the threshold is the quantile of the
+   # current losses that admits the wanted fraction of the samples
    weighted_loss = apply_curriculum_to_loss(
        per_sample_losses,
        iteration=50,
        max_iter=200,
-       init_threshold=0.3,
-       final_threshold=1.0,
+       init_percentile=0.3,  # start with the easiest 30 %
+       schedule='linear',
+       mode='soft',
    )
 
 Three weighting modes are available:
 
 - ``'hard'``: binary — include (weight=1) or exclude (weight=0)
-- ``'soft'``: smooth sigmoid transition at the threshold
-- ``'linear'``: linearly decrease weight from 1 to 0 as loss increases
+- ``'soft'``: weight 1 up to the threshold, exponential decay above it
+- ``'linear'``: weight 1 up to the threshold, then a linear fall to 0
+
+The fall above the threshold extends over ``|threshold|`` unless ``width``
+is given. A loss that can be negative, such as the GLVQ mu between -1 and
+1, has a threshold that passes through zero; give ``width`` there, for
+instance the spread of the current losses.
 
 Three scheduling strategies:
 

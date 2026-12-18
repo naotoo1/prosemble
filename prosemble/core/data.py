@@ -52,7 +52,9 @@ def padded_batches(
 
     Returns arrays of shape ``(n_batches, batch_size, ...)`` suitable for
     ``jax.lax.scan``.  If the data length is not divisible by
-    ``batch_size``, the last batch is padded by repeating initial samples.
+    ``batch_size``, the last batch is filled up with the first samples again,
+starting over as often as needed when ``batch_size`` is larger than the
+data.
 
     Parameters
     ----------
@@ -90,10 +92,10 @@ def padded_batches(
     padded_size = n_batches * batch_size
 
     if padded_size > n_samples:
-        pad_n = padded_size - n_samples
-        X = jnp.concatenate([X, X[:pad_n]], axis=0)
+        indices = jnp.arange(padded_size) % n_samples
+        X = X[indices]
         if y is not None:
-            y = jnp.concatenate([y, y[:pad_n]], axis=0)
+            y = y[indices]
 
     X_batches = X.reshape(n_batches, batch_size, *X.shape[1:])
     y_batches = y.reshape(n_batches, batch_size) if y is not None else None

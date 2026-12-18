@@ -27,7 +27,7 @@ References
 import jax.numpy as jnp
 
 
-def curriculum_weights(per_sample_loss, threshold, mode='hard'):
+def curriculum_weights(per_sample_loss, threshold, mode='hard', width=None):
     """Compute per-sample curriculum weights based on loss magnitude.
 
     Parameters
@@ -41,10 +41,16 @@ def curriculum_weights(per_sample_loss, threshold, mode='hard'):
         Weight assignment mode:
 
         - ``'hard'``: binary weights (0 or 1); a sample is either in or out.
-        - ``'soft'``: smooth exponential weighting,
-          ``w_i = exp(-loss_i / threshold)`` if ``loss_i > threshold``, else 1.
-        - ``'linear'``: linear ramp-down,
-          ``w_i = max(0, 1 - (loss_i - threshold) / threshold)``.
+        - ``'soft'``: weight 1 up to the threshold, exponential decay above,
+          ``w_i = exp(-max(loss_i - threshold, 0) / width)``.
+        - ``'linear'``: weight 1 up to the threshold, linear ramp-down above,
+          ``w_i = clip(1 - (loss_i - threshold) / width, 0, 1)``.
+    width : float, optional
+        Scale over which the weight falls off above the threshold in the
+        ``'soft'`` and ``'linear'`` modes. Default: ``|threshold|``. Give
+        it for losses that can be negative, such as the GLVQ mu, where
+        the threshold passes through zero and its size says nothing about
+        the spread of the losses.
 
     Returns
     -------
@@ -54,13 +60,14 @@ def curriculum_weights(per_sample_loss, threshold, mode='hard'):
     """
     if mode == 'hard':
         return jnp.where(per_sample_loss <= threshold, 1.0, 0.0)
-    elif mode == 'soft':
-        # Smooth transition: full weight below threshold, exponential decay above
-        excess = jnp.maximum(per_sample_loss - threshold, 0.0)
-        return jnp.exp(-excess / (threshold + 1e-10))
+    # The fall-off needs a positive scale: with the signed threshold a
+    # negative one turned the decay into growth.
+    scale = (jnp.abs(threshold) if width is None else width) + 1e-10
+    excess = jnp.maximum(per_sample_loss - threshold, 0.0)
+    if mode == 'soft':
+        return jnp.exp(-excess / scale)
     elif mode == 'linear':
-        # Linear ramp-down above threshold
-        return jnp.clip(1.0 - (per_sample_loss - threshold) / (threshold + 1e-10), 0.0, 1.0)
+        return jnp.clip(1.0 - excess / scale, 0.0, 1.0)
     else:
         raise ValueError(f"Unknown curriculum mode '{mode}'. Use 'hard', 'soft', or 'linear'.")
 
@@ -120,7 +127,7 @@ def curriculum_threshold(iteration, max_iter, init_threshold=0.3,
 
 def apply_curriculum_to_loss(per_sample_losses, iteration, max_iter,
                              init_percentile=0.3, schedule='linear',
-                             mode='soft'):
+                             mode='soft', width=None):
     """Full curriculum pipeline: compute threshold and weighted loss.
 
     Convenience function that combines threshold scheduling and weight
@@ -138,10 +145,14 @@ def apply_curriculum_to_loss(per_sample_losses, iteration, max_iter,
     init_percentile : float
         Initial fraction of samples to include (by loss quantile).
         Default: 0.3 (include the easiest 30% of samples initially).
-    schedule : str
-        Threshold growth schedule. Default: 'linear'.
+    schedule : {'linear', 'exponential', 'cosine'}
+        How the included fraction grows from ``init_percentile`` to 1,
+        as in :func:`curriculum_threshold`. Default: 'linear'.
     mode : str
         Weighting mode. Default: 'soft'.
+    width : float, optional
+        Scale of the fall-off above the threshold, passed to
+        :func:`curriculum_weights`. Default: the size of the threshold.
 
     Returns
     -------
@@ -153,16 +164,18 @@ def apply_curriculum_to_loss(per_sample_losses, iteration, max_iter,
     sorted_losses = jnp.sort(per_sample_losses)
     n = per_sample_losses.shape[0]
 
-    # Progress determines what fraction of samples to include
-    progress = jnp.clip(iteration / jnp.maximum(max_iter - 1, 1), 0.0, 1.0)
     # Start with init_percentile fraction, end with all samples
-    include_frac = init_percentile + (1.0 - init_percentile) * progress
+    include_frac = curriculum_threshold(
+        iteration, max_iter, init_threshold=init_percentile,
+        final_threshold=1.0, schedule=schedule,
+    )
 
     # Convert fraction to threshold via quantile
     idx = jnp.clip((include_frac * n).astype(jnp.int32), 0, n - 1)
     threshold = sorted_losses[idx]
 
-    weights = curriculum_weights(per_sample_losses, threshold, mode=mode)
+    weights = curriculum_weights(per_sample_losses, threshold, mode=mode,
+                                 width=width)
 
     # Weighted mean loss (avoid division by zero)
     total_weight = jnp.sum(weights)

@@ -272,7 +272,8 @@ def omega_distance_matrix(
     Use Cases:
         - Dimensionality reduction for distance computation
         - Learning relevance of features (omega learned from data)
-        - Mahalanobis-like distances (when :math:`\\Omega = L` where :math:`\\Sigma = LL^T`)
+        - Mahalanobis distance with covariance :math:`\\Sigma = LL^T`
+          (when :math:`\\Omega = L^{-T}`, so that :math:`\\Omega\\Omega^T = \\Sigma^{-1}`)
 
     Example:
         >>> X = jnp.array([[1, 2, 3], [4, 5, 6]])
@@ -312,8 +313,8 @@ def lomega_distance_matrix(
     """
     Compute distances using multiple projection matrices (Local Omega).
 
-    Formula: :math:`D_{ij} = \\sum_p \\|X_i \\Omega_p - Y_j \\Omega_p\\|^2`
-    where :math:`\\Omega_p` are multiple projection matrices (one per prototype or cluster).
+    Formula: :math:`D_{ij} = \\|(X_i - Y_j) \\Omega_j\\|^2`
+    where :math:`\\Omega_j` is the projection matrix of prototype (or cluster) :math:`j`.
 
     Args:
         X: Array of shape (n, d) - data points
@@ -322,7 +323,8 @@ def lomega_distance_matrix(
                 Each Y[j] has its own projection matrix omegas[j]
 
     Returns:
-        D: Array of shape (n, m) with aggregated projected distances
+        D: Array of shape (n, m) with squared distances, each measured
+           in the projection of its prototype
 
     Complexity:
         Time: O(nmdk)
@@ -942,7 +944,8 @@ def estimate_sigma(X: chex.Array, percentile: float = 50.0) -> float:
     r"""
     Estimate sigma for Gaussian kernel using pairwise distances.
 
-    Strategy: Use median (or other percentile) of pairwise distances.
+    Strategy: Use median (or other percentile) of the pairwise Euclidean
+    distances (not squared).
 
     Args:
         X: Data array of shape (n, d)
@@ -956,8 +959,10 @@ def estimate_sigma(X: chex.Array, percentile: float = 50.0) -> float:
         >>> sigma = estimate_sigma(X, percentile=50)
 
     Notes:
-        - Heuristic: :math:`\sigma = \text{median\_distance} / \sqrt{2 \cdot n_\text{clusters}}`
-        - For large datasets, use subsample to avoid O(n²) computation
+        - The value returned is the percentile itself; nothing is divided
+          by the number of clusters.
+        - With more than 1000 samples a fixed random subset of 1000 is
+          used, to avoid the O(n²) computation.
     """
     # For large datasets, subsample
     n = X.shape[0]
@@ -998,7 +1003,7 @@ def safe_divide(numerator: chex.Array, denominator: chex.Array, epsilon: float =
         >>> x = jnp.array([1.0, 2.0, 3.0])
         >>> y = jnp.array([2.0, 0.0, 1.0])
         >>> safe_divide(x, y)
-        Array([0.5, 2e+09, 3.0], dtype=float32)  # Avoids inf
+        Array([5.e-01, 2.e+10, 3.e+00], dtype=float32)  # Avoids inf
     """
     return numerator / (denominator + epsilon)
 

@@ -30,14 +30,20 @@ arrays, the settings of the model and the distance it was trained with.
 
 The file does not hold the settings that only steer the training:
 ``optimizer``, ``batch_size``, ``patience``, ``class_weight``,
-``freeze_params`` and ``callbacks``, nor the state of the optimizer. A
-loaded model predicts as the saved one did, but if you train it further
-it uses the defaults for these unless you set them again:
+``freeze_params`` and ``callbacks``. A loaded model predicts as the saved
+one did, but if you train it further it uses the defaults for these
+unless you set them again:
 
 .. code-block:: python
 
    loaded.set_params(optimizer='sgd', batch_size=32)
    loaded.fit(X_train, y_train, resume=True)
+
+For the supervised models the file also holds the state of the optimizer
+(the moment estimates of Adam, for example). ``fit(resume=True)``
+continues from it when it fits the optimizer of the loaded model, and
+starts the optimizer afresh when it does not, for instance after the
+optimizer was changed.
 
 The distance of a loaded model
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

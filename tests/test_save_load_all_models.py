@@ -31,7 +31,10 @@ def model_classes():
 
 
 def fitted(cls, n=48):
-    """A small fitted model of *cls* on data of the kind it is made for."""
+    """A small fitted model of *cls* on data of the kind it is made for.
+
+    Returns the model, the data and what ``fit`` was called with.
+    """
     rng = np.random.default_rng(0)
     name = cls.__name__
     accepted = set(cls._constructor_parameters()) if hasattr(cls, '_constructor_parameters') \
@@ -69,10 +72,11 @@ def fitted(cls, n=48):
     model = cls(**{key: value for key, value in settings.items() if key in accepted})
     supervised = issubclass(cls, SupervisedPrototypeModel) \
         or 'y' in inspect.signature(model.fit).parameters
+    fit_with = (X, y) if supervised else (X,)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        model.fit(*((X, y) if supervised else (X,)))
-    return model, X
+        model.fit(*fit_with)
+    return model, X, fit_with
 
 
 def _or_error(call):
@@ -89,10 +93,12 @@ def answers(model, X):
     """What a model says about ``X`` and about itself.
 
     The result of every public method that needs nothing but ``X``, every
-    property, and every fitted attribute (``name_``). A method that does
-    not take this ``X`` (one that expects points of the latent space, for
-    example) answers with its error, which has to be the same after
-    loading.
+    property, and every fitted attribute, public or private (``name_``,
+    ``_name_``): a model may compute with a private form of a parameter,
+    and whether a last-bit difference there reaches the predictions
+    depends on the machine. A method that does not take this ``X`` (one
+    that expects points of the latent space, for example) answers with
+    its error, which has to be the same after loading.
     """
     found = {}
     for name in dir(model):
@@ -113,7 +119,7 @@ def answers(model, X):
             continue
         found[f'{name}(X)'] = _or_error(lambda: method(X))
     for name, value in vars(model).items():
-        if name.endswith('_') and not name.startswith('_') and value is not None:
+        if name.endswith('_') and not name.startswith('__') and value is not None:
             found[name] = value
     return found
 
@@ -135,7 +141,7 @@ def same(a, b):
 
 @pytest.mark.parametrize('cls', model_classes(), ids=lambda cls: cls.__name__)
 def test_a_loaded_model_answers_like_the_saved_one(cls, tmp_path):
-    model, X = fitted(cls)
+    model, X, _ = fitted(cls)
     before = answers(model, X)
     assert before, 'nothing to compare'
     path = str(tmp_path / 'model.npz')
@@ -150,18 +156,30 @@ def test_a_loaded_model_answers_like_the_saved_one(cls, tmp_path):
     assert not isinstance(before['predict(X)'], str)
 
 
-def test_training_goes_on_after_load_as_it_would_have_in_memory(tmp_path):
-    # the network and the state of the optimizer are both in the file
-    model, X = fitted(LVQMLN)
-    y = np.arange(len(X)) % 3
+def resumable_classes():
+    return [cls for cls in model_classes()
+            if 'resume' in inspect.signature(cls.fit).parameters]
+
+
+@pytest.mark.parametrize('cls', resumable_classes(), ids=lambda cls: cls.__name__)
+def test_training_goes_on_after_load_as_it_would_have_in_memory(cls, tmp_path):
+    # what training continues from is in the file: the parameters, the
+    # network, the state of the optimizer, the decay of the neighbourhood
+    model, X, fit_with = fitted(cls)
     path = str(tmp_path / 'model.npz')
     model.save(path)
-    loaded = LVQMLN.load(path)
+    loaded = cls.load(path)
 
-    model.fit(X, y, resume=True)
-    loaded.fit(X, y, resume=True)
-    assert same(model.prototypes_, loaded.prototypes_)
-    assert same(model.backbone_params_, loaded.backbone_params_)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        model.fit(*fit_with, resume=True)
+        loaded.fit(*fit_with, resume=True)
+    in_memory, after_load = answers(model, X), answers(loaded, X)
+    after_load.pop('saved_with_', None)
+    assert sorted(after_load) == sorted(in_memory)
+    differing = [name for name in in_memory
+                 if not same(in_memory[name], after_load[name])]
+    assert not differing
 
 
 def _rewrite_metadata(path, change):
@@ -175,7 +193,7 @@ def _rewrite_metadata(path, change):
 
 def test_a_map_saved_with_its_number_of_prototypes_is_loaded(tmp_path):
     # as 2.5.0 wrote it: load stopped at a setting the constructor does not take
-    model, X = fitted(KohonenSOM)
+    model, X, _ = fitted(KohonenSOM)
     path = str(tmp_path / 'model.npz')
     model.save(path)
     _rewrite_metadata(path, lambda metadata, content:
@@ -186,7 +204,7 @@ def test_a_map_saved_with_its_number_of_prototypes_is_loaded(tmp_path):
 
 def test_a_file_without_the_network_is_refused_when_it_is_loaded(tmp_path):
     # as 2.5.0 wrote it: load returned a model that could not predict
-    model, _ = fitted(LVQMLN)
+    model, _, _ = fitted(LVQMLN)
     path = str(tmp_path / 'model.npz')
     model.save(path)
 
@@ -200,7 +218,7 @@ def test_a_file_without_the_network_is_refused_when_it_is_loaded(tmp_path):
 
 
 def test_settings_given_as_numpy_numbers_can_be_saved(tmp_path):
-    model, X = fitted(GLVQ)
+    model, X, _ = fitted(GLVQ)
     model.set_params(lr=np.float32(0.01), margin=np.float64(0.25))
     path = str(tmp_path / 'model.npz')
     model.save(path)

@@ -108,6 +108,39 @@ Unreleased
   with only one of them do not.
 * :class:`CBC` and :class:`ImageCBC` train with callbacks; they used to
   stop with a ``KeyError`` at the first epoch.
+* A copy of a model has the ``optimizer`` and the ``callbacks`` of the
+  original. ``get_params`` reported the defaults for both, so
+  ``cross_val_score``, ``cross_val_predict``, ``GridSearchCV``,
+  ``RandomizedSearchCV``, ``nested_cross_val_score`` and the temperature
+  calibration trained their copies with Adam and without callbacks,
+  whatever the model was given, and ``run_record`` wrote ``'adam'``.
+  Cross-validated scores of models with another optimizer change; models
+  with the default optimizer are not affected. The same holds for
+  ``n_classes`` and ``similarity_fn`` of :class:`CBC` and
+  :class:`ImageCBC`.
+* ``set_params`` changes the training. It used to set the attribute only,
+  while the optimizer and the random key had been built in the
+  constructor, so ``set_params(lr=...)``, ``set_params(optimizer=...)``
+  and ``set_params(random_seed=...)`` had no effect, and with them a grid
+  search over ``model__lr`` or ``model__random_seed`` of a
+  :class:`~prosemble.core.pipeline.Pipeline`: all candidates were trained
+  with the settings of the original. ``set_params`` now runs the
+  constructor again, keeps what was fitted and leaves the model unchanged
+  when a value is refused.
+* ``get_params`` lists the settings the constructor of the model takes.
+  For 65 classes it also listed settings of a parent class that the model
+  fixes itself (``n_prototypes_per_class`` of the one-class models,
+  ``distance_fn`` of the manifold models); ``clone`` stopped with a
+  ``TypeError`` for 14 of them (the one-class neural-gas models,
+  :class:`OCDKRSLVQ`, :class:`OCWRSLVQ`, :class:`OCRiemannianRSLVQ`), which
+  could therefore not be cross-validated.
+* ``clone`` refuses a name that is not a setting of the model. For models
+  whose constructor has no ``**kwargs``, such as :class:`GMLVQ`, a
+  misspelled name was dropped: a grid search over it trained equal models
+  and reported a best value of a setting that was never applied.
+* A name in ``freeze_params`` that the model does not train is an error
+  that lists the names it trains; it used to freeze nothing, without
+  notice.
 
 2.5.0 (2026-11-18)
 ------------------

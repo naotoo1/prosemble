@@ -35,7 +35,8 @@ def clone(estimator, **override_params):
     estimator : object
         Estimator with ``get_params()`` protocol.
     **override_params
-        Parameters to override in the clone.
+        Parameters to override in the clone. A name that is not a
+        parameter of the estimator is an error.
 
     Returns
     -------
@@ -58,6 +59,11 @@ def clone(estimator, **override_params):
         )
 
     params = estimator.get_params(deep=False)
+    unknown = sorted(set(override_params) - set(params))
+    if unknown:
+        raise ValueError(
+            f"{unknown} are not parameters of {type(estimator).__name__}. "
+            f"Valid parameters: {sorted(params)}")
     params.update(override_params)
 
     # Filter to params accepted by __init__ (including **kwargs)

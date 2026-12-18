@@ -240,6 +240,31 @@ Unreleased
   ``load`` could differ from the trained one in the last bit (about
   ``6e-8``). On some machines that reached the last digits of the scores.
   The file now holds the logarithm as well.
+* Quantized models predict correctly. A model loaded from a file written
+  with ``save(path, quantize='int8')``, or quantized in memory with
+  ``quantize('int8')``, computed with the stored 8-bit codes without their
+  scale: its predictions were wrong, with no error or warning (a
+  :class:`GLVQ` on iris went from 94 % to 33 % accuracy, every sample
+  assigned to one class). ``'float16'`` models computed in half precision,
+  where squared distances overflow for data with values in the thousands
+  (:class:`GLVQ` on the wine data: every distance infinite). ``'bfloat16'``
+  files could not be loaded at all, and :class:`ImageGLVQ`,
+  :class:`ImageGMLVQ` and :class:`ImageGTLVQ` raised a ``TypeError`` when
+  asked to predict after quantizing.
+
+  Quantizing is now a matter of storage only. The parameters of a
+  quantized model are float32 arrays holding the rounded numbers, and all
+  arithmetic is float32, so ``model.prototypes_.dtype`` is ``float32``
+  after ``quantize()`` where it used to be the small type. A model
+  quantized in memory predicts exactly like the model loaded from the
+  quantized file, for all 128 model classes. ``'int8'`` stores every
+  feature on its own scale between its smallest and its largest value,
+  instead of one scale around zero for the whole array, which lost the
+  small features next to large ones and everything when the data lay far
+  from the origin. ``'float16'`` refuses parameters it cannot hold.
+  ``dequantize()`` keeps the rounded numbers and only ends the quantized
+  state. A quantized file no longer contains the state of the optimizer.
+  Quantized files of earlier versions are read with their scale.
 
 2.5.0 (2026-11-18)
 ------------------

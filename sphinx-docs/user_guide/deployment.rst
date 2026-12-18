@@ -112,22 +112,85 @@ names in ``prosemble.core.distance``, ``prosemble.core.kernel`` and
 Model Quantization
 ------------------
 
-Reduce model size for deployment by quantizing prototypes and parameters
-when saving. The model in memory is unchanged; only the saved file is
-quantized:
+Quantizing stores the parameters of a model with fewer bits, which makes
+the file smaller. It is a matter of storage only. The parameters of a
+quantized model are float32 arrays that hold the rounded numbers, and
+every prediction is computed in float32:
 
 .. code-block:: python
 
    model.fit(X_train, y_train)
 
-   # Quantize to int8 on save (smallest file size)
    model.save('model_int8.npz', quantize='int8')
-
-   # Quantize to float16 on save (balanced)
    model.save('model_f16.npz', quantize='float16')
 
-   # Load quantized model
    loaded = GLVQ.load('model_int8.npz')
+   loaded.is_quantized                  # True
+   loaded.prototypes_.dtype             # float32
+   loaded.predict(X_test)
+
+``save`` does not change the model in memory. There are three formats:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 14 70
+
+   * - Format
+     - Bits
+     - What rounding can change
+   * - ``'int8'``
+     - 8
+     - Each number by at most ``(largest - smallest) / 510``, where
+       largest and smallest are taken per feature (per index of the last
+       axis of an array). The smallest and the largest value are kept
+       exactly.
+   * - ``'float16'``
+     - 16
+     - Each number by at most 0.05 % of its size (numbers below ``6e-5``
+       in size: by at most ``3e-8``). Numbers above 65504 in size cannot
+       be stored, and ``save`` raises a ``ValueError`` for them.
+   * - ``'bfloat16'``
+     - 16
+     - Each number by at most 0.4 % of its size.
+
+The error of the two float formats grows with the size of a number, that
+of ``'int8'`` with the spread of a feature. For prototypes far from the
+origin, such as temperatures in kelvin, ``'int8'`` therefore keeps more
+than its eight bits suggest, and ``'bfloat16'`` less.
+
+To see what a format costs before a file leaves your hands, quantize a
+copy in memory. It holds the numbers the file would hold and predicts
+exactly like the model loaded from that file:
+
+.. code-block:: python
+
+   import copy
+
+   rounded = copy.deepcopy(model).quantize('int8')
+   (rounded.predict(X_test) == model.predict(X_test)).mean()
+
+A :class:`~prosemble.models.GMLVQ` with ten prototypes on the 64 features
+of the scikit-learn digits data takes 52.6 kB as a full file, 10.2 kB as
+``'float16'`` and 8.0 kB as ``'int8'``; one or two of its 1797 predictions
+change.
+
+A quantized file is meant for predicting. It leaves out the state of the
+optimizer, which for Adam is twice the size of the parameters, so
+``fit(resume=True)`` on a model loaded from it starts the optimizer anew,
+and the model is an ordinary float32 model again once it has been trained
+further. The weights of the network of ``LVQMLN``, ``PLVQ``, the Siamese
+and the image models are not quantized; only their prototypes are.
+
+.. note::
+
+   In prosemble 2.5.0 and earlier a quantized model computed with the
+   stored codes themselves. A model loaded from an ``'int8'`` file, or
+   quantized in memory with ``quantize('int8')``, predicted from the codes
+   without their scale, and its predictions were wrong without any error.
+   ``'float16'`` models computed in half precision and gave infinite
+   distances for data with values in the thousands. ``'bfloat16'`` files
+   could not be loaded. Files written by those versions are read
+   correctly now.
 
 Export for Deployment
 ---------------------

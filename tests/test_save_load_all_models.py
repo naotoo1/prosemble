@@ -182,6 +182,33 @@ def test_training_goes_on_after_load_as_it_would_have_in_memory(cls, tmp_path):
     assert not differing
 
 
+@pytest.mark.parametrize('cls', model_classes(), ids=lambda cls: cls.__name__)
+def test_a_quantized_model_answers_and_its_file_gives_the_same_model(cls, tmp_path):
+    # int8 changes the parameters most of the three formats. The models
+    # are too small and too briefly trained to ask that the predictions
+    # stay; what has to hold for every class is that the rounded
+    # parameters are used the same way in memory and from a file.
+    model, X, _ = fitted(cls)
+    trained = answers(model, X)
+    path = str(tmp_path / 'model.npz')
+    model.save(path, quantize='int8')
+    loaded = cls.load(path)
+    model.quantize('int8')
+    in_memory, from_file = answers(model, X), answers(loaded, X)
+
+    assert in_memory['property quantized_dtype'] == 'int8'
+    became_errors = [name for name in in_memory
+                     if name != 'property quantized_dtype'
+                     and isinstance(in_memory[name], str)
+                     and not isinstance(trained[name], str)]
+    assert not became_errors
+    from_file.pop('saved_with_', None)
+    assert sorted(from_file) == sorted(in_memory)
+    differing = [name for name in in_memory
+                 if not same(in_memory[name], from_file[name])]
+    assert not differing
+
+
 def _rewrite_metadata(path, change):
     with np.load(path, allow_pickle=False) as stored:
         content = {name: stored[name] for name in stored.files}

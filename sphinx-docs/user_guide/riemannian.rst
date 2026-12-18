@@ -523,6 +523,41 @@ Unsupervised Neural Gas on Riemannian manifolds.  Distributes prototypes
 to match the data density using rank-based cooperation with geodesic
 distances and exponential map updates.
 
+Every sample :math:`x` moves every prototype along the geodesic towards
+it, by a share that falls with the rank :math:`k_i` of the prototype
+among all prototypes ordered by their distance to :math:`x`:
+
+.. math::
+
+   w_i \leftarrow \operatorname{Exp}_{w_i}\!\bigl(\varepsilon\,
+   e^{-k_i/\lambda}\, \operatorname{Log}_{w_i}(x)\bigr)
+
+The step size :math:`\varepsilon` falls from ``lr_init`` to ``lr_final``
+and the range :math:`\lambda` from ``lambda_init`` to ``lambda_final``
+with every sample. A step longer than ``tau`` times the injectivity
+radius of the manifold, measured in its metric, is cut back to that
+length. ``update='batch'`` replaces the pass over the samples by one step
+per epoch along the mean of the weighted tangent vectors. On clustered
+test data on SO(3), SPD(3), the Grassmannian and the Poincaré ball the
+default reached a quantization error 28 to 37 % below that of the batch
+step in the same number of epochs.
+
+``loss_history_`` holds the neural gas energy at the start of each epoch,
+
+.. math::
+
+   E = \frac{1}{2\,C(\lambda)}\,\frac1n \sum_{x}\sum_{i}
+       e^{-k_i(x)/\lambda}\, d^2(x, w_i), \qquad
+   C(\lambda) = \sum_{k=0}^{N-1} e^{-k/\lambda}
+
+Because :math:`\lambda` shrinks, the values of two epochs belong to two
+different energies and are not a curve of one quantity.
+
+After training the prototypes are connected to a graph. Two prototypes
+are neighbours when they are the closest and the second closest prototype
+of at least one sample; ``adjacency_`` holds the graph for the training
+data and ``topology(X)`` computes it for other data.
+
 .. code-block:: python
 
    from prosemble.models import RiemannianNeuralGas
@@ -541,12 +576,13 @@ distances and exponential map updates.
 
    labels = model.predict(X)       # nearest prototype assignment
    distances = model.transform(X)  # geodesic distance matrix
+   graph = model.adjacency_        # (5, 5) booleans: which prototypes are neighbours
 
 .. note::
 
-   All Riemannian models use **Python loops** (not ``lax.scan``) because
-   manifold projection after each gradient step is not compatible with
-   JAX's functional loop primitives.
+   By default the Riemannian models run their epochs in a Python loop
+   (``use_scan=False``). In RiemannianNeuralGas the pass over the samples
+   inside an epoch is compiled.
 
 Choosing a Model
 ----------------

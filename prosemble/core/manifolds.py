@@ -50,6 +50,19 @@ def logm_safe(A):
     return jsl.funm(A.astype(jnp.complex64), jnp.log).real
 
 
+def _eigenvalue_floor(eigvals, factor):
+    """Lower bound for the eigenvalues of an SPD matrix.
+
+    The bound is ``factor`` times the largest eigenvalue. The geometry of
+    SPD matrices does not depend on their scale (the distance between
+    ``c A`` and ``c B`` is that between ``A`` and ``B``), so a bound has to
+    scale with the matrix; a fixed number would act on small matrices only.
+    """
+    largest = jnp.max(eigvals, axis=-1, keepdims=True)
+    floor = jnp.maximum(factor * largest, jnp.finfo(eigvals.dtype).tiny)
+    return jax.lax.stop_gradient(floor)
+
+
 def sqrt_spd(A):
     """Matrix square root for symmetric positive definite matrices.
 
@@ -64,7 +77,7 @@ def sqrt_spd(A):
     A_sqrt : array of shape (n, n)
     """
     eigvals, eigvecs = jnp.linalg.eigh(A)
-    eigvals = jnp.maximum(eigvals, 1e-10)
+    eigvals = jnp.maximum(eigvals, _eigenvalue_floor(eigvals, 1e-10))
     return eigvecs @ jnp.diag(jnp.sqrt(eigvals)) @ eigvecs.T
 
 
@@ -82,7 +95,7 @@ def inv_sqrt_spd(A):
     A_inv_sqrt : array of shape (n, n)
     """
     eigvals, eigvecs = jnp.linalg.eigh(A)
-    eigvals = jnp.maximum(eigvals, 1e-10)
+    eigvals = jnp.maximum(eigvals, _eigenvalue_floor(eigvals, 1e-10))
     return eigvecs @ jnp.diag(1.0 / jnp.sqrt(eigvals)) @ eigvecs.T
 
 
@@ -107,10 +120,21 @@ class SO:
         self.point_shape = (n, n)
 
     def distance(self, R, S):
-        """Geodesic distance: d(R, S) = ||logm(R^T S)||_F / sqrt(2)."""
+        """Geodesic distance: d(R, S) = ||logm(R^T S)||_F / sqrt(2).
+
+        ``R^T S`` is a rotation with eigenvalues :math:`e^{\\pm i\\theta_j}`,
+        and the norm above equals :math:`\\sqrt{\\sum_j \\theta_j^2}` over its
+        rotation planes. The angles are read from the eigenvalues, which
+        also gives the length of a shortest geodesic for a rotation by
+        exactly 180 degrees in some plane (:math:`\\theta_j = \\pi`), where
+        the logarithm is not unique and :meth:`log_map` has no single
+        answer.
+        """
         RtS = R.T @ S
-        log_RtS = logm_safe(RtS)
-        return jnp.linalg.norm(log_RtS, 'fro') / jnp.sqrt(2.0)
+        triangular, _ = jsl.schur(RtS.astype(jnp.complex64), output='complex')
+        angles = jnp.angle(jnp.diagonal(triangular))
+        # every plane contributes the two eigenvalues exp(+-i theta)
+        return jnp.sqrt(jnp.sum(angles ** 2) / 2.0)
 
     def distance_squared(self, R, S):
         """Squared geodesic distance."""
@@ -239,10 +263,14 @@ class SPD:
         return sym & pos
 
     def project(self, A):
-        """Project to nearest SPD: symmetrize and clamp eigenvalues."""
+        """Project to nearest SPD: symmetrize and clamp eigenvalues.
+
+        Eigenvalues below ``1e-6`` times the largest one are raised to that
+        bound, so the result is the same at every scale of the matrix.
+        """
         A_sym = (A + A.T) / 2.0
         eigvals, eigvecs = jnp.linalg.eigh(A_sym)
-        eigvals = jnp.maximum(eigvals, 1e-6)
+        eigvals = jnp.maximum(eigvals, _eigenvalue_floor(eigvals, 1e-6))
         return eigvecs @ jnp.diag(eigvals) @ eigvecs.T
 
     def injectivity_radius(self, A):
@@ -484,11 +512,17 @@ class HyperbolicPoincare:
         x_sq = jnp.sum(x ** 2)
         y_sq = jnp.sum(y ** 2)
         denom = (1.0 - x_sq) * (1.0 - y_sq)
-        arg = 1.0 + 2.0 * diff_sq / (denom + self.eps)
-        # Stable arcosh with safe gradient: arcosh(z) = log(z + sqrt(z^2-1))
-        # Clamp arg >= 1 + eps to prevent gradient blow-up near z=1
-        arg = jnp.maximum(arg, 1.0 + 1e-6)
-        return jnp.arccosh(arg)
+        # Inside the ball the denominator is positive; the bound only
+        # keeps a point placed on the boundary from dividing by zero.
+        delta = 2.0 * diff_sq / jnp.maximum(denom, jnp.finfo(denom.dtype).tiny)
+        # arcosh(1 + delta) = log(1 + delta + sqrt(delta (delta + 2))),
+        # written so that a small delta is not lost against the 1 and
+        # d(x, x) = 0 exactly. The distance has a kink at x = y, like a
+        # norm; the derivative is set to zero there.
+        inside = delta * (delta + 2.0)
+        positive = inside > 0
+        root = jnp.where(positive, jnp.sqrt(jnp.where(positive, inside, 1.0)), 0.0)
+        return jnp.log1p(delta + root)
 
     def distance_squared(self, x, y):
         """Squared geodesic distance."""

@@ -48,6 +48,11 @@ continues from it when it fits the optimizer of the loaded model, and
 starts the optimizer afresh when it does not, for instance after the
 optimizer was changed.
 
+The models whose neighbourhood range shrinks during training (the
+neural-gas variants and the ``SVQOCC`` models) also store how far it has
+shrunk and by which factor it goes on, so training continued after
+``load`` runs like training continued in memory.
+
 The distance of a loaded model
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -137,6 +137,7 @@ def _find_function(reference, setting, class_name):
 #: Prefix, in the file, of fitted attributes that the hooks of a model class
 #: do not name: they are stored as they are found on the model.
 _FITTED_PREFIX = '__fitted__.'
+_PRIVATE_PREFIX = '__private__.'
 
 
 def _is_number(value):
@@ -282,6 +283,15 @@ class SerializationMixin:
     #: saved by their name and found again by ``load``.
     _saved_functions = ('distance_fn', 'similarity_fn')
 
+    #: Private attributes that belong to the state of a fitted model: how
+    #: far the neighbourhood range has decayed and by which factor it goes
+    #: on (training continues from there), and parameters a model computes
+    #: with in another form than its public attribute shows. They are
+    #: written as they are, for the models that have them, so that a loaded
+    #: model computes with the very numbers of the saved one.
+    _saved_private = ('_gamma_init_actual', '_gamma_decay',
+                      '_lambda_init_actual', '_lambda_decay', '_log_variances_')
+
     @classmethod
     def _pre_load_construct(cls, hyperparams: dict, metadata: dict) -> dict:
         """Modify *hyperparams* before model construction.
@@ -367,6 +377,19 @@ class SerializationMixin:
         metadata['fitted_scalars'] = scalars
         metadata['fitted_other_names'] = {key: kind for key, (_, kind) in others.items()}
 
+        # Private state, see _saved_private
+        private_scalars, private_arrays = {}, {}
+        for name in self._saved_private:
+            value = vars(self).get(name)
+            if _is_number(value):
+                private_scalars[name] = value.item() if isinstance(value, np.generic) else value
+            elif _is_numeric_array(value):
+                private_arrays[_PRIVATE_PREFIX + name] = (
+                    np.asarray(value), 'jax' if isinstance(value, jax.Array) else 'numpy')
+        metadata['private_scalars'] = private_scalars
+        metadata['private_array_names'] = {key: kind
+                                           for key, (_, kind) in private_arrays.items()}
+
         # int8 scale factors
         if self.quantized_dtype == 'int8' and hasattr(self, '_int8_scales'):
             for attr, scale in self._int8_scales.items():
@@ -379,6 +402,7 @@ class SerializationMixin:
         save_dict = {'__metadata__': np.array(json.dumps(metadata, default=_json_value))}
         save_dict.update(arrays)
         save_dict.update({key: value for key, (value, _) in others.items()})
+        save_dict.update({key: value for key, (value, _) in private_arrays.items()})
         np.savez_compressed(path, **save_dict)
 
         # Restore originals (no precision loss in memory)
@@ -472,6 +496,17 @@ class SerializationMixin:
                 key[len(_FITTED_PREFIX):].split('.')[0] for key in stored):
             if _fitted_name(name) and getattr(model, name, None) is None:
                 setattr(model, name, _tree_from_arrays(_FITTED_PREFIX + name, stored))
+
+        # Private state, after the hooks: they derive some of it from the
+        # public attributes, which gives it back to within rounding only.
+        for name, value in metadata.get('private_scalars', {}).items():
+            if name in model_cls._saved_private and _is_number(value):
+                setattr(model, name, value)
+        for key, kind in metadata.get('private_array_names', {}).items():
+            name = key[len(_PRIVATE_PREFIX):]
+            if key.startswith(_PRIVATE_PREFIX) and name in model_cls._saved_private:
+                setattr(model, name,
+                        jnp.asarray(data[key]) if kind == 'jax' else data[key])
 
         # Restore quantization state
         q_dtype = metadata.get('quantized_dtype')

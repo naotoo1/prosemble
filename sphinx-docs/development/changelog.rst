@@ -222,6 +222,24 @@ Unreleased
   Riemannian neural-gas models, ``best_loss_``, and ``loss_history_`` and
   ``n_iter_`` of :class:`OCAlignmentDensity`. ``save`` now writes every
   fitted attribute of a model, whether or not its class lists it.
+* Training can be continued after ``load`` for every model whose ``fit``
+  takes ``resume``. For the 48 models with a neighbourhood range that
+  shrinks during training (the supervised neural-gas variants such as
+  :class:`SRNG` and :class:`SMNG`, their one-class and Riemannian
+  relatives, and the five ``SVQOCC`` models), ``fit(resume=True)`` on a
+  loaded model stopped with an ``AttributeError``, because the factor by
+  which the range shrinks was not in the file. It is now, and training
+  continued after ``load`` gives the same parameters as training continued
+  in memory. A file of these models written by 2.5.0 or earlier can be
+  loaded to predict, but not to train further.
+* A loaded Wasserstein model (:class:`WGLVQ`, :class:`WGRLVQ`,
+  :class:`WGMLVQ`, :class:`WRSLVQ`, :class:`WMRSLVQ`, :class:`WLMRSLVQ`,
+  :class:`OCWRSLVQ`) computes with exactly the numbers of the saved one.
+  These models work with the logarithm of the prototype variances, the
+  file held the variances only, and the logarithm taken again after
+  ``load`` could differ from the trained one in the last bit (about
+  ``6e-8``). On some machines that reached the last digits of the scores.
+  The file now holds the logarithm as well.
 
 2.5.0 (2026-11-18)
 ------------------

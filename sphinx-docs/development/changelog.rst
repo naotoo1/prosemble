@@ -61,9 +61,19 @@ Unreleased
   from the search.
 * ``cross_val_predict``: for every sample the prediction of a model that
   was not trained on it.
+* ``confusion_matrix`` and ``evaluate`` in ``prosemble.core.evaluation``:
+  the confusion matrix for labels of any kind, with the row-normalised
+  matrix, recall, precision and F1 per class, accuracy and balanced
+  accuracy. Scores that would divide by zero are NaN.
+* ``plot_confusion_matrix``, ``plot_training_curves`` (training and
+  validation loss per epoch) and ``plot_relevances`` (feature relevances as
+  sorted bars for every model with a relevance vector or matrix).
 
 **Fixes**
 
+* ``confusion_matrix_jax`` raises an error for labels that are not integers
+  in ``[0, n_classes)``. It used to return a matrix of zeros for such
+  labels, for example for the classes 5, 7 and 9, without any notice.
 * ``predict_proba`` of :class:`RSLVQ`, :class:`SLVQ`, :class:`MRSLVQ`,
   :class:`LMRSLVQ`, :class:`RSLVQ_NG`, :class:`MRSLVQ_NG` and
   :class:`LMRSLVQ_NG` returns the class posteriors of the trained mixture.

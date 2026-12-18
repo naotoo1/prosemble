@@ -5,7 +5,8 @@ import pytest
 from scipy import stats
 
 from prosemble.core.evaluation import (
-    compare_to_reference, expected_calibration_error, friedman_test,
+    compare_to_reference, confusion_matrix, evaluate,
+    expected_calibration_error, friedman_test,
     holm_correction, nemenyi_critical_difference, rank_methods,
     selective_accuracy,
 )
@@ -138,3 +139,149 @@ class TestProbabilityMeasures:
         assert selective_accuracy(proba, y, 0.5) == pytest.approx(1.0)
         with pytest.raises(ValueError):
             selective_accuracy(proba, y, 0.0)
+
+
+class TestConfusionMatrix:
+
+    def test_hand_computed_example(self):
+        y_true = ['a', 'a', 'a', 'b', 'b', 'c']
+        y_pred = ['a', 'a', 'b', 'b', 'c', 'c']
+        cm = confusion_matrix(y_true, y_pred)
+        assert cm.labels.tolist() == ['a', 'b', 'c']
+        assert cm.matrix.tolist() == [[2, 1, 0], [0, 1, 1], [0, 0, 1]]
+        np.testing.assert_allclose(cm.normalized, [[2 / 3, 1 / 3, 0], [0, 0.5, 0.5], [0, 0, 1]])
+        np.testing.assert_allclose(cm.recall, [2 / 3, 0.5, 1])
+        np.testing.assert_allclose(cm.precision, [1, 0.5, 0.5])
+        np.testing.assert_allclose(cm.f1, [0.8, 0.5, 2 / 3])
+        assert cm.support.tolist() == [3, 2, 1] and cm.predicted.tolist() == [2, 2, 2]
+        assert cm.accuracy == pytest.approx(4 / 6)
+        assert cm.balanced_accuracy == pytest.approx((2 / 3 + 0.5 + 1) / 3)
+        assert cm.summary() == {'accuracy': cm.accuracy,
+                                'balanced_accuracy': cm.balanced_accuracy, 'n': 6}
+
+    @pytest.mark.parametrize('relabel', [
+        lambda y: y,                                   # 0 .. k-1
+        lambda y: 3 * y + 5,                           # integers that do not start at 0
+        lambda y: np.where(y == 0, -1, y),             # a negative label
+        lambda y: np.array(['n%02d' % v for v in y]),  # strings
+    ])
+    def test_matches_scikit_learn_for_any_kind_of_label(self, relabel):
+        from sklearn import metrics
+        rng = np.random.default_rng(0)
+        for k in (2, 3, 7):
+            for _ in range(10):
+                truth = rng.integers(0, k, 120)
+                guess = np.where(rng.random(120) < 0.6, truth, rng.integers(0, k, 120))
+                truth[:k], guess[:k] = np.arange(k), np.arange(k)   # every class occurs
+                a, b = relabel(truth), relabel(guess)
+                cm = confusion_matrix(a, b)
+                np.testing.assert_array_equal(cm.matrix, metrics.confusion_matrix(a, b))
+                np.testing.assert_allclose(cm.recall, metrics.recall_score(a, b, average=None))
+                np.testing.assert_allclose(cm.precision, metrics.precision_score(a, b, average=None))
+                np.testing.assert_allclose(cm.f1, metrics.f1_score(a, b, average=None))
+                assert cm.accuracy == pytest.approx(metrics.accuracy_score(a, b))
+                assert cm.balanced_accuracy == pytest.approx(metrics.balanced_accuracy_score(a, b))
+
+    def test_undefined_scores_are_nan_not_zero(self):
+        # class 2 has no samples and is predicted once; class 1 is never predicted
+        cm = confusion_matrix([0, 0, 1, 1], [0, 0, 0, 2], labels=[0, 1, 2])
+        assert cm.matrix.tolist() == [[2, 0, 0], [1, 0, 1], [0, 0, 0]]
+        np.testing.assert_array_equal(np.isnan(cm.recall), [False, False, True])
+        np.testing.assert_array_equal(np.isnan(cm.precision), [False, True, False])
+        np.testing.assert_array_equal(np.isnan(cm.normalized), [[False] * 3, [False] * 3, [True] * 3])
+        assert cm.precision[2] == 0.0 and cm.recall[1] == 0.0
+        # the mean recall runs over the two classes that have samples
+        assert cm.balanced_accuracy == pytest.approx((1.0 + 0.0) / 2)
+        absent = confusion_matrix([0, 0], [0, 0], labels=[0, 1])
+        assert np.isnan(absent.f1[1]) and absent.accuracy == 1.0
+
+    def test_labels_fix_the_order(self):
+        cm = confusion_matrix(['lo', 'hi', 'hi'], ['lo', 'lo', 'hi'],
+                              labels=['lo', 'hi'], class_names=['low', 'high'])
+        assert cm.matrix.tolist() == [[1, 0], [1, 1]]
+        assert cm.class_names == ('low', 'high')
+
+    @pytest.mark.parametrize('y_true, y_pred, kwargs', [
+        ([0, 1, 2], [0, 1, 1], {'labels': [0, 1]}),          # a sample would be dropped
+        ([0, 1], [0, 3], {'labels': [0, 1]}),
+        ([0, 1], ['0', '1'], {}),                            # 1 and '1' never match
+        ([0.0, np.nan], [0.0, 1.0], {}),
+        ([0, 1, 1], [0, 1], {}),
+        ([0, 1], [0, 1], {'labels': [0, 1, 1]}),
+        ([0, 1], [0, 1], {'class_names': ['only one']}),
+    ])
+    def test_inputs_that_would_give_wrong_counts_are_rejected(self, y_true, y_pred, kwargs):
+        with pytest.raises(ValueError):
+            confusion_matrix(y_true, y_pred, **kwargs)
+
+
+@pytest.fixture(scope='module')
+def flowers():
+    """Iris with the class labels 10, 20 and 30."""
+    from prosemble.datasets import load_iris_jax
+    data = load_iris_jax()
+    return np.asarray(data.input_data), 10 * (np.asarray(data.labels) + 1)
+
+
+class TestEvaluate:
+
+    def test_is_the_confusion_matrix_of_the_predictions(self, flowers):
+        from prosemble.models import GLVQ
+        X, names = flowers
+        model = GLVQ(n_prototypes_per_class=1, max_iter=30, random_seed=0).fit(X, names)
+        result = evaluate(model, X, names)
+        expected = confusion_matrix(names, np.asarray(model.predict(X)))
+        np.testing.assert_array_equal(result.matrix, expected.matrix)
+        assert result.labels.tolist() == [10, 20, 30]
+        assert result.n == 150 and 0.8 < result.accuracy <= 1.0
+
+    def test_keeps_a_class_that_is_absent_from_the_data(self, flowers):
+        from prosemble.models import GLVQ
+        X, names = flowers
+        model = GLVQ(n_prototypes_per_class=1, max_iter=30, random_seed=0).fit(X, names)
+        part = names != 10
+        result = evaluate(model, X[part], names[part])
+        assert result.labels.tolist() == [10, 20, 30]
+        assert result.support.tolist() == [0, 50, 50]
+        assert np.isnan(result.recall[0])
+        # the absent class does not pull the mean recall down
+        assert result.balanced_accuracy == pytest.approx(np.mean(result.recall[1:]))
+
+    def test_pipeline(self, flowers):
+        from prosemble.models import GLVQ
+        from prosemble.core.pipeline import Pipeline, StandardScaler
+        X, names = flowers
+        pipe = Pipeline([('scale', StandardScaler()),
+                         ('model', GLVQ(n_prototypes_per_class=1, max_iter=30, random_seed=0))])
+        pipe.fit(X, names)
+        result = evaluate(pipe, X, names)
+        assert result.accuracy == pytest.approx(np.mean(np.asarray(pipe.predict(X)) == names))
+
+
+class TestConfusionMatrixJax:
+    """The helper for labels 0 .. n-1 must not return zeros for other labels."""
+
+    def test_counts_and_jit(self):
+        import jax
+        from prosemble.core.utils import confusion_matrix_jax
+        rng = np.random.default_rng(1)
+        truth, guess = rng.integers(0, 4, 200), rng.integers(0, 4, 200)
+        expected = confusion_matrix(truth, guess, labels=[0, 1, 2, 3]).matrix
+        np.testing.assert_array_equal(np.asarray(confusion_matrix_jax(truth, guess, 4)), expected)
+        np.testing.assert_array_equal(
+            np.asarray(confusion_matrix_jax(truth.astype(np.float32), guess.astype(np.float32), 4)),
+            expected)
+        jitted = jax.jit(lambda a, b: confusion_matrix_jax(a, b, 4))
+        np.testing.assert_array_equal(np.asarray(jitted(truth, guess)), expected)
+
+    @pytest.mark.parametrize('y_true, y_pred', [
+        ([5, 7, 9], [5, 7, 9]),
+        ([0, 1, 2], [0, 1, 3]),
+        ([-1, 1], [1, 1]),
+        (['a', 'b'], ['a', 'b']),
+        ([0.5, 1.0], [0.0, 1.0]),
+    ])
+    def test_labels_outside_the_range_are_an_error(self, y_true, y_pred):
+        from prosemble.core.utils import confusion_matrix_jax
+        with pytest.raises(ValueError, match='evaluation.confusion_matrix'):
+            confusion_matrix_jax(np.asarray(y_true), np.asarray(y_pred), 3)

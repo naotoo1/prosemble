@@ -192,6 +192,18 @@ validation loss:
    # model.prototypes_ now holds the best params from training
    print(f"Best validation loss: {model.best_loss_}")
 
+The losses of every epoch are in ``model.loss_history_`` and
+``model.val_loss_history_``.
+:func:`~prosemble.core.vis.plot_training_curves` draws both and marks the
+epoch with the lowest validation loss. A validation loss that rises while
+the training loss still falls is the sign of overfitting:
+
+.. code-block:: python
+
+   from prosemble.core.vis import plot_training_curves
+
+   fig = plot_training_curves(model)
+
 Patience-Based Early Stopping
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

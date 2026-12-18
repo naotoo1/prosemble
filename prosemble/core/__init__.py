@@ -16,6 +16,7 @@ from .vis import (
     plot_decision_boundary_2d, plot_prototype_trajectory, plot_relevance_matrix,
     plot_irma_directions,
     plot_lvq_summary,
+    plot_confusion_matrix, plot_training_curves, plot_relevances,
     plot_neural_gas,
 )
 
@@ -86,6 +87,7 @@ __all__ = _distance_all + [
     'plot_som_loss', 'plot_som_summary',
     'plot_decision_boundary_2d', 'plot_prototype_trajectory', 'plot_relevance_matrix', 'plot_irma_directions',
     'plot_lvq_summary',
+    'plot_confusion_matrix', 'plot_training_curves', 'plot_relevances',
     'plot_neural_gas',
     'MetadataCollectorMixin',
     'QuantizationMixin',

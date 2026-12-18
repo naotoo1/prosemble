@@ -59,6 +59,22 @@ weigh the features:
    relevance = jnp.diag(model.lambda_matrix)   # one value per feature
    ranking = jnp.argsort(-relevance)           # most relevant first
 
+:func:`~prosemble.core.vis.plot_relevances` draws these values as bars,
+the most relevant feature on top, each as its share of the total. It works
+for every model with one relevance per feature (``relevances_`` or the
+diagonal of ``lambda_matrix``); ``top=10`` keeps the ten largest.
+:func:`~prosemble.core.vis.plot_relevance_matrix` shows the whole matrix
+with its off-diagonal entries.
+
+.. code-block:: python
+
+   from prosemble.core.vis import plot_relevances
+
+   fig = plot_relevances(model, feature_names=feature_names, top=10)
+
+Relevances compare features only when the features are on the same scale:
+standardise the data before training.
+
 A low relevance means that the model does not use the feature, not that the
 feature is uninformative: it may be redundant with another one.
 :class:`IRMA` tells the two cases apart; see :ref:`irma`.

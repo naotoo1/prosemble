@@ -81,8 +81,9 @@ entire training loop into a single XLA program. This eliminates Python
 loop overhead and is the fastest option.
 
 Set ``use_scan=False`` to switch to a Python loop. The Python loop is
-also used automatically with callbacks, patience-based early stopping or
-validation monitoring, which the compiled loop does not implement.
+also used automatically with callbacks, sample weights, validation data,
+``patience``, ``restore_best``, ``ema_decay`` or ``lookahead``, which the
+compiled loop does not implement.
 
 .. code-block:: python
 
@@ -118,8 +119,11 @@ Python loop when callbacks, patience, or ``restore_best`` are enabled.
 Mini-Batch Training
 ~~~~~~~~~~~~~~~~~~~
 
-For large datasets, supervised models support mini-batch training.
-Each iteration samples a random batch from the training data:
+For large datasets, supervised models support mini-batch training. With
+``batch_size`` an iteration is an epoch: the training data are shuffled
+and passed through once in batches of that size, with one update per
+batch. ``max_iter`` counts epochs, so the model below passes over the data
+200 times:
 
 .. code-block:: python
 
@@ -237,7 +241,7 @@ validation loss:
        max_iter=200,
        lr=0.01,
        restore_best=True,
-       use_scan=False,      # required for validation monitoring
+       use_scan=False,      # optional: validation data select the Python loop anyway
    )
    model.fit(
        X_train, y_train,
@@ -459,7 +463,7 @@ every *k* steps. This improves generalization and reduces variance:
            'sync_period': 6,         # sync slow weights every 6 steps
            'slow_step_size': 0.5,    # interpolation factor
        },
-       use_scan=False,               # required for lookahead
+       use_scan=False,               # optional: lookahead selects the Python loop anyway
    )
    model.fit(X_train, y_train)
 

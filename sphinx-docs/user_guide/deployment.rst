@@ -3,7 +3,8 @@ Saving and deployment
 
 A fitted model can be saved and loaded, quantized to a smaller file,
 exported as a compiled JAX function, or exported to ONNX to run without
-JAX or Prosemble.
+JAX or Prosemble. :doc:`/tutorials/reproducible_model` takes one model
+through saving, loading and the three storage formats.
 
 Checkpointing and Resume
 ------------------------

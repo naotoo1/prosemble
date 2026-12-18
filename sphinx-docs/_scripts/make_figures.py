@@ -838,6 +838,245 @@ def irma():
         _save(fig, 'irma-directions', theme)
 
 
+# ------------------------------- tutorial: features a single model leaves out
+def directions():
+    from sklearn.datasets import load_wine
+    from prosemble.core import plot_irma_directions
+    from prosemble.core.pipeline import StandardScaler
+    from prosemble.models import IRMA
+
+    data = load_wine()
+    names = [n.replace('od280/od315_of_diluted_wines', 'OD280/OD315').replace('_', ' ')
+             for n in data.feature_names]
+    X = StandardScaler().fit_transform(jnp.asarray(data.data, dtype=jnp.float32))
+    y = jnp.asarray(data.target)
+
+    model = IRMA(max_rounds=6, random_seed=0).fit(X, y)
+    accuracies = np.asarray(model.round_accuracies_)
+    kept = np.asarray(model.round_relevances_).shape[0]
+    print('  balanced accuracy of the rounds', np.round(accuracies, 3))
+    print('  p-values of the rounds', ' '.join(f'{float(p):.2g}' for p in model.round_p_values_))
+    print('  kept rounds', kept, '| directions', np.asarray(model.directions_).shape,
+          '| weights', np.round(np.asarray(model.direction_weights_), 3))
+    rounds = 100 * np.asarray(model.round_relevances_)
+    spread = 100 * np.asarray(model.round_relevances_std_)
+    for r in range(kept):
+        top = np.argsort(-rounds[r])[:4]
+        print(f'  round {r + 1}:', ', '.join(f'{names[i]} {rounds[r, i]:.1f} ± {spread[r, i]:.1f}' for i in top))
+    combined = np.asarray(model.relevances_)
+    combined = combined / combined.sum()
+    one = rounds[0] / 100                     # round 1: a GMLVQ with nothing blocked
+    first = model.round_model(1)
+    lam = np.asarray(first.lambda_matrix)
+    print('  round_model(1): largest difference between diag(Lambda)/trace and round_relevances_[0]',
+          f'{np.abs(np.diag(lam) / np.trace(lam) - one).max():.2g};',
+          f'training accuracy {float(jnp.mean(first.predict(X) == y)):.3f}')
+    eig = np.sort(np.linalg.eigvalsh(lam))[::-1] / np.trace(lam)
+    print('  round 1: eigenvalue shares of Lambda', np.round(eig[:4], 3))
+    print('  features below 2 % in round 1:', ', '.join(
+        f'{names[i]} {100 * one[i]:.1f} -> {100 * combined[i]:.1f}' for i in np.argsort(one) if one[i] < 0.02))
+    for i in np.argsort(-combined):
+        print(f'  all rounds {names[i]:20s} {100 * combined[i]:5.1f} %  (round 1 {100 * one[i]:5.1f} %, '
+              f'largest in a round {rounds[:, i].max():5.1f} % in round {int(rounds[:, i].argmax()) + 1})')
+    print(f'  combined balanced accuracy {float(model.combined_accuracy_):.3f}')
+    print(f'  training accuracy of the IRMA classifier {float(jnp.mean(model.predict(X) == y)):.3f}')
+    second = model.round_model(2)
+    print(f'  round_model(2) training accuracy {float(jnp.mean(second.predict(X) == y)):.3f}')
+    print('  transform', np.asarray(model.transform(X)).shape)
+    # does a feature that round 1 ignores separate the cultivars on its own?
+    from prosemble.core.model_selection import StratifiedKFold, cross_val_score
+    from prosemble.models import GLVQ
+    for i in np.argsort(one)[:4]:
+        scores = np.asarray(cross_val_score(
+            GLVQ(n_prototypes_per_class=1, max_iter=100, lr=0.01, random_seed=0), X[:, [int(i)]], y,
+            cv=StratifiedKFold(5, random_seed=0), scoring='balanced_accuracy'))
+        print(f'  GLVQ on {names[i]} alone: balanced accuracy {scores.mean():.3f} ± {scores.std(ddof=1):.3f} '
+              f'over {len(scores)} folds (chance 0.333)')
+    free = IRMA(max_rounds=X.shape[1], random_seed=0).fit(X, y)
+    print('  without the limit: balanced accuracy of the rounds', np.round(np.asarray(free.round_accuracies_), 3))
+    print('  without the limit: p-values', ' '.join(f'{float(p):.2g}' for p in free.round_p_values_))
+    print('  without the limit: directions kept', np.asarray(free.directions_).shape[0],
+          f'| combined balanced accuracy {float(free.combined_accuracy_):.3f}')
+
+    order = np.argsort(combined)
+    for theme in THEMES:
+        t = _style(theme)
+        fig, ax = plt.subplots(figsize=(7.4, 4.6))
+        at = np.arange(len(order))
+        ax.barh(at + 0.2, 100 * one[order], height=0.38, color=t['classes'][0], label='round 1: one GMLVQ')
+        ax.barh(at - 0.2, 100 * combined[order], height=0.38, color=t['classes'][2],
+                label=f'all {kept} rounds of IRMA')
+        ax.set_yticks(at, [names[i] for i in order])
+        ax.tick_params(axis='y', length=0)
+        ax.set_xlabel('relevance (%)')
+        ax.set_title('What one model uses, and what is there')
+        ax.legend(loc='lower right', fontsize=9)
+        fig.tight_layout()
+        _save(fig, 'tutorial-directions', theme)
+    for theme, colours in (('light', THEMES['light']['classes'][:3]), ('dark', THEMES['dark']['classes'][:3])):
+        _style(theme)
+        fig = plot_irma_directions(model, X, y, feature_names=names,
+                                   class_names=['cultivar 1', 'cultivar 2', 'cultivar 3'],
+                                   colours=colours)
+        _save(fig, 'tutorial-directions-rounds', theme)
+
+
+# ------------------------------------ tutorial: evaluating and comparing models
+def _digits():
+    from sklearn.datasets import load_digits
+    from prosemble.core.utils import train_test_split_jax
+
+    digits = load_digits()
+    X = jnp.asarray(digits.data / 16.0, dtype=jnp.float32)      # pixels from 0 to 1
+    y = jnp.asarray(digits.target)
+    return (X, y) + tuple(train_test_split_jax(X, y, test_size=0.3, random_seed=0, stratify=y))
+
+
+def evaluation():
+    import tempfile
+    from prosemble.core import AccuracyHistory, Study, plot_confusion_matrix, plot_training_curves
+    from prosemble.core.evaluation import evaluate
+    from prosemble.core.model_selection import RepeatedStratifiedKFold
+    from prosemble.core.utils import train_test_split_jax
+    from prosemble.models import GLVQ, GMLVQ
+
+    X, y, X_train, X_test, y_train, y_test = _digits()
+    X_fit, X_val, y_fit, y_val = train_test_split_jax(
+        X_train, y_train, test_size=0.25, random_seed=0, stratify=y_train)
+    print('  samples: fit', len(X_fit), 'validation', len(X_val), 'test', len(X_test))
+
+    history = AccuracyHistory(X_fit, y_fit, validation_data=(X_val, y_val))
+    model = GMLVQ(n_prototypes_per_class=1, max_iter=150, lr=0.01, random_seed=0,
+                  callbacks=[history])
+    model.fit(X_fit, y_fit, validation_data=(X_val, y_val))
+    val = np.asarray(history.val_accuracy_)
+    best = int(np.argmax(val))
+    print(f'  epochs {model.n_iter_}; training accuracy at the end {history.accuracy_[-1]:.3f}, '
+          f'validation {val[-1]:.3f}; highest validation {val[best]:.3f} at epoch {history.epochs_[best]}')
+    for epoch in (1, 10, 25, 50, 100, 150):
+        if epoch <= len(val):
+            print(f'    epoch {epoch}: training {history.accuracy_[epoch - 1]:.3f}, validation {val[epoch - 1]:.3f}')
+
+    train_acc, val_loss = np.asarray(history.accuracy_), np.asarray(model.val_loss_history_)
+    print(f'  from epoch 50 on: training accuracy {train_acc[49:].min():.3f} to {train_acc[49:].max():.3f}, '
+          f'validation {val[49:].min():.3f} to {val[49:].max():.3f}')
+    low = int(np.argmin(val_loss))
+    print(f'  validation loss: lowest {val_loss[low]:.4f} at epoch {low + 1}, last {val_loss[-1]:.4f}, '
+          f'at epoch 50 {val_loss[49]:.4f}; largest rise between two epochs after epoch 50 '
+          f'{np.diff(val_loss[49:]).max():.2g}')
+    print('  omega', np.asarray(model.omega_).shape, '| prototypes', np.asarray(model.prototypes_).shape)
+    result = evaluate(model, X_test, y_test)
+    print('  ', result.summary())
+    print('  test images per digit', np.asarray(result.matrix).sum(axis=1))
+    print('  recall', np.round(np.asarray(result.recall), 3))
+    print('  precision', np.round(np.asarray(result.precision), 3))
+    counts = np.asarray(result.matrix)
+    off = counts - np.diag(np.diag(counts))
+    for flat in np.argsort(-off, axis=None)[:5]:
+        i, j = np.unravel_index(flat, off.shape)
+        print(f'  {off[i, j]} digits {i} predicted as {j} (of {counts[i].sum()})')
+    print('  errors', int(off.sum()), 'of', int(counts.sum()))
+
+    with tempfile.TemporaryDirectory() as folder:
+        study = Study('digits', folder, datasets={'digits': (np.asarray(X), np.asarray(y))},
+                      models={'glvq': GLVQ(n_prototypes_per_class=1, max_iter=150, lr=0.01),
+                              'gmlvq': GMLVQ(n_prototypes_per_class=1, max_iter=150, lr=0.01)},
+                      cv=RepeatedStratifiedKFold(5, 2, random_seed=0), seeds=[0])
+        print('  study', study.run(max_runs=6))
+        print('  study', study.run())
+        print('  study', study.run())
+        for score in ('accuracy', 'balanced_accuracy'):
+            table = study.score_table(score)
+            print(f'  {score}', table.models, np.round(np.asarray(table.table), 4))
+        print('  compare', study.compare('digits', 'gmlvq', 'glvq', 'balanced_accuracy'))
+
+    for theme in THEMES:
+        _style(theme)
+        fig = plot_training_curves(model, history=history)
+        _save(fig, 'tutorial-evaluation-curves', theme)
+        fig = plot_confusion_matrix(result, normalized=True)
+        _save(fig, 'tutorial-evaluation', theme)
+
+
+# ------------------------------------------- tutorial: a model you can hand on
+def storage():
+    import copy
+    import os
+    import tempfile
+    from prosemble.core import compare_models, model_fingerprint, run_record
+    from prosemble.core.distance import manhattan_distance_matrix
+    from prosemble.models import GLVQ, GMLVQ
+
+    X, y, X_train, X_test, y_train, y_test = _digits()
+    model = GMLVQ(n_prototypes_per_class=1, max_iter=150, lr=0.01, random_seed=0).fit(X_train, y_train)
+    reference = np.asarray(model.predict(X_test))
+    accuracy = float(np.mean(reference == np.asarray(y_test)))
+    print(f'  test accuracy {accuracy:.4f} on {len(X_test)} digits')
+    record = run_record(model, X_train, y_train, extra={'test_accuracy': accuracy})
+    print('  record entries', sorted(record), '| model fingerprint', model_fingerprint(model)[:12])
+
+    sizes, changed, accuracies, moved = {}, {}, {}, {}
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, 'digits.npz')
+        model.save(path)
+        loaded = GMLVQ.load(path)
+        same = compare_models(model, loaded, X_test)
+        print(f'  loaded: identical {same.identical}, largest difference {same.max_difference}, '
+              f'agreement {same.agreement}; saved with {loaded.saved_with_}')
+        sizes['full'] = os.path.getsize(path)
+        changed['full'], accuracies['full'] = 0, accuracy
+        print(f'  epochs before {loaded.n_iter_}', end='')
+        loaded.fit(X_train, y_train, resume=True)
+        print(f', after fit(resume=True) {loaded.n_iter_}; test accuracy '
+              f'{float(np.mean(np.asarray(loaded.predict(X_test)) == np.asarray(y_test))):.4f}')
+        for dtype in ('float16', 'bfloat16', 'int8'):
+            rounded = copy.deepcopy(model).quantize(dtype)
+            predicted = np.asarray(rounded.predict(X_test))
+            model.save(path, quantize=dtype)
+            from_file = GMLVQ.load(path)
+            assert np.array_equal(np.asarray(from_file.predict(X_test)), predicted)
+            sizes[dtype] = os.path.getsize(path)
+            changed[dtype] = int(np.sum(predicted != reference))
+            accuracies[dtype] = float(np.mean(predicted == np.asarray(y_test)))
+            far = compare_models(model, rounded, X_test)
+            moved[dtype] = float(far.max_difference)
+            print(f'  {dtype}: {sizes[dtype]} bytes, {changed[dtype]} of {len(reference)} predictions changed, '
+                  f'accuracy {accuracies[dtype]:.4f}, largest parameter difference {far.max_difference:.2g}, '
+                  f'dtype in memory {rounded.prototypes_.dtype}, quantized {from_file.is_quantized}')
+        print('  full file', sizes['full'], 'bytes')
+
+        city = GLVQ(n_prototypes_per_class=1, max_iter=100, lr=0.01, random_seed=0,
+                    distance_fn=manhattan_distance_matrix).fit(X_train, y_train)
+        city.save(path)
+        back = GLVQ.load(path)
+        print('  distance kept:', back.distance_fn is manhattan_distance_matrix,
+              '| predictions equal:', bool(np.array_equal(np.asarray(back.predict(X_test)),
+                                                           np.asarray(city.predict(X_test)))))
+
+    order = ['full', 'float16', 'bfloat16', 'int8']
+    for theme in THEMES:
+        t = _style(theme)
+        fig, (a, b) = plt.subplots(1, 2, figsize=(9.2, 3.4))
+        a.bar(order, [sizes[k] / 1000 for k in order], color=t['classes'][0], width=0.6)
+        for i, k in enumerate(order):
+            a.text(i, sizes[k] / 1000, f'{sizes[k] / 1000:.1f}', ha='center', va='bottom', fontsize=9.5)
+        a.set_ylabel('file size (kB)')
+        a.set_title('What the file takes')
+        formats = order[1:]
+        b.bar(formats, [moved[k] for k in formats], color=t['classes'][0], width=0.6)
+        for i, k in enumerate(formats):
+            b.text(i, moved[k], f'{moved[k]:.4f}', ha='center', va='bottom', fontsize=9.5)
+        b.set_ylabel('largest change of a parameter')
+        b.set_ylim(0, 1.25 * max(moved.values()))
+        b.set_xlabel('predictions changed on the %d test digits: %s'
+                     % (len(reference), ', '.join(str(changed[k]) for k in formats)), labelpad=8)
+        b.set_title('What the rounding changes')
+        for ax in (a, b):
+            ax.tick_params(axis='x', length=0)
+        fig.tight_layout(w_pad=3)
+        _save(fig, 'tutorial-storage', theme)
+
+
 # ------------------------------------------------- gallery thumbnails (crops)
 def thumbnails():
     """One panel of each multi-panel tutorial figure, for the gallery."""
@@ -846,7 +1085,8 @@ def thumbnails():
     crops = {'tutorial-wine': (0.545, 1.0), 'tutorial-calibration': (0.0, 0.5),
              'tutorial-topology': (0.0, 0.5), 'tutorial-timeseries': (0.0, 0.265),
              'tutorial-rotations': (0.03, 0.42), 'tutorial-subspaces': (0.0, 0.42),
-             'tutorial-hyperbolic': (0.5, 1.0)}
+             'tutorial-hyperbolic': (0.5, 1.0), 'tutorial-evaluation-curves': (0.5, 1.0),
+             'tutorial-storage': (0.0, 0.5)}
     for name, (a, b) in crops.items():
         for theme in THEMES:
             img = Image.open(OUT / f'{name}-{theme}.png')
@@ -858,7 +1098,8 @@ def thumbnails():
 FIGURES = {'hero': hero, 'wine': wine, 'calibration': calibration, 'anomaly': anomaly,
            'clustering': clustering, 'topology': topology, 'timeseries': timeseries,
            'covariance': covariance, 'subspaces': subspaces, 'rotations': rotations,
-           'hyperbolic': hyperbolic, 'irma': irma, 'thumbnails': thumbnails}
+           'hyperbolic': hyperbolic, 'irma': irma, 'directions': directions,
+           'evaluation': evaluation, 'storage': storage, 'thumbnails': thumbnails}
 
 if __name__ == '__main__':
     for name in sys.argv[1:] or FIGURES:

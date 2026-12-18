@@ -1,4 +1,10 @@
-"""Shared mixins for model base classes."""
+"""Mixins shared by the model base classes.
+
+:class:`MetadataCollectorMixin` gives every model its settings interface
+(``get_params``, ``set_params``). :class:`QuantizationMixin` stores the
+parameters of a fitted model with fewer bits (``quantize``,
+``save(path, quantize=...)``).
+"""
 
 import inspect
 

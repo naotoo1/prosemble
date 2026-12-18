@@ -24,6 +24,10 @@ Classification
      - :class:`GMLVQ`
      - :class:`GRLVQ` (one weight per feature), :class:`LGMLVQ` (local
        metrics)
+   * - To know every feature that carries class information, also those a
+       single model does not need
+     - :class:`IRMA`
+     - Classify with :class:`GMLVQ`; :class:`IRMA` is for the analysis
    * - Probabilities you can trust, or to reject uncertain samples
      - :class:`DKLMRSLVQ`, calibrated
      - :class:`WLMRSLVQ`, :class:`RSLVQ`
@@ -108,5 +112,15 @@ Settings that matter
   time for fit; check ``loss_history_`` to see whether training has
   converged.
 * **Tune on held-out data.** Use
-  :class:`~prosemble.core.model_selection.GridSearchCV`; see
+  :class:`~prosemble.core.model_selection.GridSearchCV` or
+  :class:`~prosemble.core.model_selection.RandomizedSearchCV`, and report
+  the accuracy of the tuned model from
+  :func:`~prosemble.core.model_selection.nested_cross_val_score`; see
   :doc:`/user_guide/model_selection`.
+* **Look past the accuracy.**
+  :func:`~prosemble.core.evaluation.evaluate` gives the confusion matrix
+  with recall and precision per class, which shows what an accuracy hides.
+* **Compare models on the same splits.** A
+  :class:`~prosemble.core.study.Study` trains every candidate on identical
+  folds, keeps the runs on disk and tests a difference with the overlap of
+  the folds taken into account; see :doc:`/user_guide/studies`.

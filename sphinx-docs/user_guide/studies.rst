@@ -10,6 +10,8 @@ switched off in between. A :class:`Study` organises such a comparison. It
 writes every run to disk when the run has finished, trains only what is
 missing when it is called again, and refuses to continue when the design
 is no longer the one the stored runs were made with.
+:doc:`/tutorials/evaluating_classifiers` ends with a small study of two
+models on one dataset.
 
 A first study
 -------------

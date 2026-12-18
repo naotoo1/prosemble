@@ -6,7 +6,7 @@ Reproducibility
 A result is reproducible if someone else, or you a year later, can obtain it
 again and can tell why a repeat differs when it does. This page describes
 what prosemble guarantees, what it cannot guarantee, and what to keep with
-a result.
+a result. :doc:`/tutorials/reproducible_model` applies it to one model.
 
 What repeats exactly
 --------------------

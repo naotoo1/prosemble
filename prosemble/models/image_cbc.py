@@ -183,6 +183,7 @@ class ImageCBC(SupervisedPrototypeModel):
         self.kernel_sizes = kernel_sizes or [3, 3]
         self.latent_dim = latent_dim
         self.n_components = n_components
+        self.n_classes = n_classes
         self._n_classes = n_classes
         self.sigma = sigma
         self.activation = activation

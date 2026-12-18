@@ -5,7 +5,7 @@ import pytest
 from scipy import stats
 
 from prosemble.core.evaluation import (
-    compare_to_reference, confusion_matrix, evaluate,
+    compare_to_reference, confusion_matrix, corrected_resampled_ttest, evaluate,
     expected_calibration_error, friedman_test,
     holm_correction, nemenyi_critical_difference, rank_methods,
     selective_accuracy,
@@ -285,3 +285,56 @@ class TestConfusionMatrixJax:
         from prosemble.core.utils import confusion_matrix_jax
         with pytest.raises(ValueError, match='evaluation.confusion_matrix'):
             confusion_matrix_jax(np.asarray(y_true), np.asarray(y_pred), 3)
+
+
+# ---------------------------------------------------------------------------
+# Corrected resampled t-test
+# ---------------------------------------------------------------------------
+
+class TestCorrectedResampledTTest:
+    a = np.array([0.95, 0.93, 0.96, 0.94, 0.95])
+    b = np.array([0.93, 0.92, 0.95, 0.94, 0.92])
+
+    def test_value_by_hand(self):
+        # d = (.02, .01, .01, 0, .03): mean 0.014, variance 0.00013
+        result = corrected_resampled_ttest(self.a, self.b, n_train=80, n_test=20)
+        std_error = np.sqrt((1 / 5 + 20 / 80) * 0.00013)
+        assert result.mean_difference == pytest.approx(0.014)
+        assert result.std_error == pytest.approx(std_error)
+        assert result.statistic == pytest.approx(0.014 / std_error)
+        assert result.df == 4
+        assert result.p_value == pytest.approx(2 * stats.t.sf(0.014 / std_error, 4))
+
+    def test_is_the_paired_t_test_with_a_larger_variance(self):
+        paired = stats.ttest_rel(self.a, self.b)
+        result = corrected_resampled_ttest(self.a, self.b, n_train=80, n_test=20)
+        shrink = np.sqrt((1 / 5) / (1 / 5 + 20 / 80))
+        assert result.statistic == pytest.approx(paired.statistic * shrink)
+        assert result.p_value > paired.pvalue
+        # the correction vanishes with the share of test samples
+        nearly = corrected_resampled_ttest(self.a, self.b, n_train=1e12, n_test=1)
+        assert nearly.statistic == pytest.approx(paired.statistic)
+        assert nearly.p_value == pytest.approx(paired.pvalue)
+
+    def test_sign_follows_the_order_of_the_classifiers(self):
+        forward = corrected_resampled_ttest(self.a, self.b, 80, 20)
+        backward = corrected_resampled_ttest(self.b, self.a, 80, 20)
+        assert backward.statistic == pytest.approx(-forward.statistic)
+        assert backward.p_value == pytest.approx(forward.p_value)
+
+    def test_equal_differences_have_no_variance(self):
+        same = corrected_resampled_ttest(self.a, self.a, 80, 20)
+        assert (same.statistic, same.p_value) == (0.0, 1.0)
+        exact = np.array([0.25, 0.5, 0.75])          # 0.25 can be added without rounding
+        shifted = corrected_resampled_ttest(exact + 0.25, exact, 80, 20)
+        assert (shifted.statistic, shifted.p_value) == (np.inf, 0.0)
+
+    @pytest.mark.parametrize('a, b, n_train, n_test, message', [
+        ([0.9, 0.8], [0.9], 80, 20, 'equal length'),
+        ([0.9], [0.8], 80, 20, 'at least two splits'),
+        ([0.9, np.nan], [0.8, 0.7], 80, 20, 'NaN'),
+        ([0.9, 0.8], [0.8, 0.7], 0, 20, 'must be positive'),
+    ])
+    def test_unusable_input_is_refused(self, a, b, n_train, n_test, message):
+        with pytest.raises(ValueError, match=message):
+            corrected_resampled_ttest(a, b, n_train, n_test)

@@ -8,8 +8,12 @@ JAX or Prosemble.
 Checkpointing and Resume
 ------------------------
 
-Save and load models for persistence. All fitted parameters, optimizer
-state, and hyperparameters are preserved:
+``save`` writes a fitted model to one ``.npz`` file and ``load`` builds it
+again. The file holds everything the predictions depend on: the fitted
+arrays, the settings of the model and the distance it was trained with.
+This holds for every model class. For the models with a network
+(``LVQMLN``, ``PLVQ``, the Siamese and the image models) the weights of
+the network are in the file as well.
 
 .. code-block:: python
 
@@ -27,25 +31,166 @@ state, and hyperparameters are preserved:
    # Resume training from checkpoint
    loaded.fit(X_train, y_train, resume=True)
 
+The file does not hold the settings that only steer the training:
+``optimizer``, ``batch_size``, ``patience``, ``class_weight``,
+``freeze_params`` and ``callbacks``. A loaded model predicts as the saved
+one did, but if you train it further it uses the defaults for these
+unless you set them again:
+
+.. code-block:: python
+
+   loaded.set_params(optimizer='sgd', batch_size=32)
+   loaded.fit(X_train, y_train, resume=True)
+
+For the supervised models the file also holds the state of the optimizer
+(the moment estimates of Adam, for example). ``fit(resume=True)``
+continues from it when it fits the optimizer of the loaded model, and
+starts the optimizer afresh when it does not, for instance after the
+optimizer was changed.
+
+The models whose neighbourhood range shrinks during training (the
+neural-gas variants and the ``SVQOCC`` models) also store how far it has
+shrunk and by which factor it goes on, so training continued after
+``load`` runs like training continued in memory.
+
+The distance of a loaded model
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A model trained with another distance than the default one keeps it:
+
+.. code-block:: python
+
+   from prosemble.core.distance import manhattan_distance_matrix
+
+   model = GLVQ(n_prototypes_per_class=2, distance_fn=manhattan_distance_matrix)
+   model.fit(X_train, y_train)
+   model.save('manhattan.npz')
+
+   loaded = GLVQ.load('manhattan.npz')
+   loaded.distance_fn is manhattan_distance_matrix      # True
+
+This works for the distance, kernel and similarity functions that come
+with prosemble, also when they are wrapped in ``functools.partial`` with
+numbers or strings as arguments. The file stores their name, not their
+code.
+
+A distance you wrote yourself is not stored. ``save`` warns about it, and
+``load`` stops with an error until you hand the function over:
+
+.. code-block:: python
+
+   def scaled_manhattan(X, W):
+       return 0.5 * manhattan_distance_matrix(X, W)
+
+   model = GLVQ(n_prototypes_per_class=2, distance_fn=scaled_manhattan)
+   model.fit(X_train, y_train)
+   model.save('scaled.npz')            # UserWarning: give it again on load
+
+   GLVQ.load('scaled.npz')             # ValueError
+   loaded = GLVQ.load('scaled.npz', distance_fn=scaled_manhattan)
+
+The reason is safety: a model file you received from somebody else must
+not be able to make Python import and run code. ``load`` only looks up
+names in ``prosemble.core.distance``, ``prosemble.core.kernel`` and
+``prosemble.core.similarities``.
+
+.. note::
+
+   Files written by prosemble 2.5.0 and earlier do not name the distance.
+   They are loaded with the default distance, as those versions did. If
+   such a model was trained with another distance, its predictions after
+   loading are not those of the trained model unless you pass the
+   distance: ``GLVQ.load(path, distance_fn=manhattan_distance_matrix)``.
+
+.. note::
+
+   Files of ``LVQMLN``, ``PLVQ``, the Siamese and the image models written
+   by prosemble 2.5.0 and earlier do not contain the network. They cannot
+   be restored, and ``load`` stops with an error that says so. Train such
+   a model again and save it with a current version.
+
 Model Quantization
 ------------------
 
-Reduce model size for deployment by quantizing prototypes and parameters
-when saving. The model in memory is unchanged; only the saved file is
-quantized:
+Quantizing stores the parameters of a model with fewer bits, which makes
+the file smaller. It is a matter of storage only. The parameters of a
+quantized model are float32 arrays that hold the rounded numbers, and
+every prediction is computed in float32:
 
 .. code-block:: python
 
    model.fit(X_train, y_train)
 
-   # Quantize to int8 on save (smallest file size)
    model.save('model_int8.npz', quantize='int8')
-
-   # Quantize to float16 on save (balanced)
    model.save('model_f16.npz', quantize='float16')
 
-   # Load quantized model
    loaded = GLVQ.load('model_int8.npz')
+   loaded.is_quantized                  # True
+   loaded.prototypes_.dtype             # float32
+   loaded.predict(X_test)
+
+``save`` does not change the model in memory. There are three formats:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 14 70
+
+   * - Format
+     - Bits
+     - What rounding can change
+   * - ``'int8'``
+     - 8
+     - Each number by at most ``(largest - smallest) / 510``, where
+       largest and smallest are taken per feature (per index of the last
+       axis of an array). The smallest and the largest value are kept
+       exactly.
+   * - ``'float16'``
+     - 16
+     - Each number by at most 0.05 % of its size (numbers below ``6e-5``
+       in size: by at most ``3e-8``). Numbers above 65504 in size cannot
+       be stored, and ``save`` raises a ``ValueError`` for them.
+   * - ``'bfloat16'``
+     - 16
+     - Each number by at most 0.4 % of its size.
+
+The error of the two float formats grows with the size of a number, that
+of ``'int8'`` with the spread of a feature. For prototypes far from the
+origin, such as temperatures in kelvin, ``'int8'`` therefore keeps more
+than its eight bits suggest, and ``'bfloat16'`` less.
+
+To see what a format costs before a file leaves your hands, quantize a
+copy in memory. It holds the numbers the file would hold and predicts
+exactly like the model loaded from that file:
+
+.. code-block:: python
+
+   import copy
+
+   rounded = copy.deepcopy(model).quantize('int8')
+   (rounded.predict(X_test) == model.predict(X_test)).mean()
+
+A :class:`~prosemble.models.GMLVQ` with ten prototypes on the 64 features
+of the scikit-learn digits data takes 52.6 kB as a full file, 10.2 kB as
+``'float16'`` and 8.0 kB as ``'int8'``; one or two of its 1797 predictions
+change.
+
+A quantized file is meant for predicting. It leaves out the state of the
+optimizer, which for Adam is twice the size of the parameters, so
+``fit(resume=True)`` on a model loaded from it starts the optimizer anew,
+and the model is an ordinary float32 model again once it has been trained
+further. The weights of the network of ``LVQMLN``, ``PLVQ``, the Siamese
+and the image models are not quantized; only their prototypes are.
+
+.. note::
+
+   In prosemble 2.5.0 and earlier a quantized model computed with the
+   stored codes themselves. A model loaded from an ``'int8'`` file, or
+   quantized in memory with ``quantize('int8')``, predicted from the codes
+   without their scale, and its predictions were wrong without any error.
+   ``'float16'`` models computed in half precision and gave infinite
+   distances for data with values in the thousands. ``'bfloat16'`` files
+   could not be loaded. Files written by those versions are read
+   correctly now.
 
 Export for Deployment
 ---------------------

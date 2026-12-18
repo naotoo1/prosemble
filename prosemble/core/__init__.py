@@ -40,6 +40,7 @@ from .model_selection import (
     KFold, StratifiedKFold, RepeatedKFold, RepeatedStratifiedKFold,
     LeaveOneOut, GroupKFold, TimeSeriesSplit,
 )
+from .study import Study, StudyChangedError
 from .reproducibility import (
     fingerprint_arrays, model_fingerprint, data_fingerprint, file_fingerprint,
     split_fingerprint, run_record, save_run_record, load_run_record,
@@ -123,6 +124,7 @@ __all__ = _distance_all + [
     'fingerprint_arrays', 'model_fingerprint', 'data_fingerprint', 'file_fingerprint',
     'split_fingerprint', 'run_record', 'save_run_record', 'load_run_record',
     'compare_models', 'ModelComparison',
+    'Study', 'StudyChangedError',
     # Data loading utilities
     'shuffle_arrays', 'padded_batches', 'batched_iterator',
     # Distributed training

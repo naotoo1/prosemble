@@ -11,6 +11,25 @@ Unreleased
 
 **New models and features**
 
+* :class:`~prosemble.core.study.Study` trains every model on every
+  dataset, fold and seed, writes each run to disk when it has finished
+  and trains only the missing runs when called again, so a comparison
+  survives an interruption and can be extended by models, datasets or
+  seeds. All models and seeds get the same folds. Each run carries a
+  signature over the settings of its model, the fingerprint of its data,
+  its fold and its seed; a finished run with another signature stops the
+  study with the names and values of what changed
+  (``StudyChangedError``) and nothing is overwritten. One study can be
+  run by several processes at once. Runs keep their predictions, their warnings,
+  the epochs trained and the time taken; ``score_table`` gives the mean
+  per dataset and model, ``compare`` tests two models on one dataset. See
+  :doc:`/user_guide/studies`.
+* ``corrected_resampled_ttest`` in ``prosemble.core.evaluation``: the t-test
+  of Nadeau and Bengio for the scores of two classifiers on the same
+  cross-validation folds. The ordinary paired t-test treats the folds as
+  independent; in a simulation without a true difference it reported one
+  in 55.6 % of the cases for ten times repeated 10-fold cross-validation,
+  the corrected test in 4.2 %.
 * Reproducibility tools in ``prosemble.core.reproducibility``:
   ``model_fingerprint`` (SHA-256 of the fitted parameters: equal exactly
   for bit-identical models), ``run_record`` and ``save_run_record``
@@ -108,6 +127,144 @@ Unreleased
   with only one of them do not.
 * :class:`CBC` and :class:`ImageCBC` train with callbacks; they used to
   stop with a ``KeyError`` at the first epoch.
+* A copy of a model has the ``optimizer`` and the ``callbacks`` of the
+  original. ``get_params`` reported the defaults for both, so
+  ``cross_val_score``, ``cross_val_predict``, ``GridSearchCV``,
+  ``RandomizedSearchCV``, ``nested_cross_val_score`` and the temperature
+  calibration trained their copies with Adam and without callbacks,
+  whatever the model was given, and ``run_record`` wrote ``'adam'``.
+  Cross-validated scores of models with another optimizer change; models
+  with the default optimizer are not affected. The same holds for
+  ``n_classes`` and ``similarity_fn`` of :class:`CBC` and
+  :class:`ImageCBC`.
+* ``set_params`` changes the training. It used to set the attribute only,
+  while the optimizer and the random key had been built in the
+  constructor, so ``set_params(lr=...)``, ``set_params(optimizer=...)``
+  and ``set_params(random_seed=...)`` had no effect, and with them a grid
+  search over ``model__lr`` or ``model__random_seed`` of a
+  :class:`~prosemble.core.pipeline.Pipeline`: all candidates were trained
+  with the settings of the original. ``set_params`` now runs the
+  constructor again, keeps what was fitted and leaves the model unchanged
+  when a value is refused.
+* ``get_params`` lists the settings the constructor of the model takes.
+  For 65 classes it also listed settings of a parent class that the model
+  fixes itself (``n_prototypes_per_class`` of the one-class models,
+  ``distance_fn`` of the manifold models); ``clone`` stopped with a
+  ``TypeError`` for 14 of them (the one-class neural-gas models,
+  :class:`OCDKRSLVQ`, :class:`OCWRSLVQ`, :class:`OCRiemannianRSLVQ`), which
+  could therefore not be cross-validated.
+* ``clone`` refuses a name that is not a setting of the model. For models
+  whose constructor has no ``**kwargs``, such as :class:`GMLVQ`, a
+  misspelled name was dropped: a grid search over it trained equal models
+  and reported a best value of a setting that was never applied.
+* A name in ``freeze_params`` that the model does not train is an error
+  that lists the names it trains; it used to freeze nothing, without
+  notice.
+
+* Data a model cannot use raises a ``ValueError`` that says what
+  is wrong, in every model. It used to be accepted:
+
+  - NaN or infinite values in ``X``, in ``fit``, ``predict``,
+    ``predict_proba``, ``transform`` and every other method that takes
+    ``X``, and in ``validation_data``. ``predict`` returned class 0 for
+    such a row. ``fit`` of the supervised models warned that the training
+    diverged and returned a model all the same; :class:`NeuralGas`,
+    :class:`GrowingNeuralGas`, :class:`KohonenSOM`, :class:`HCM` and
+    :class:`KFCM` returned centres that were NaN, without notice. The
+    message gives the number of such values and the position of the first.
+  - Labels with a fractional part, such as 0.5. They were cut off, so a
+    ``y`` with six values was trained as three classes. Labels that are
+    NaN, that are not numbers, or that are not one per sample are refused
+    as well. Whole numbers stored as floats are accepted as before.
+  - A ``y`` with one class for a classifier, which trained to a loss of
+    -1 with nothing to separate. The one-class models take a single
+    label value as before.
+  - ``sample_weight`` with negative, NaN or infinite values, with a sum of
+    zero, or of another length than ``X``.
+
+* A loaded model computes the distance it was trained with. ``save`` did
+  not store ``distance_fn``, so ``load`` built the model with the default
+  distance: a :class:`GLVQ` trained with the Manhattan distance on the
+  wine data predicted another class for 3 of 178 samples after loading,
+  without notice. This held for every model with a ``distance_fn``, the
+  clustering models included, and for ``similarity_fn`` of :class:`CBC`.
+  The distance, kernel and similarity functions of prosemble are now
+  stored by name, also inside a ``functools.partial``. A function of your
+  own is not stored: ``save`` warns, and ``load`` stops until it is given,
+  ``Model.load(path, distance_fn=...)``. Loading a file does not import
+  code from outside prosemble.
+
+  Files written by 2.5.0 and earlier do not name the distance. They load
+  as before, with the default distance; for a model that was trained with
+  another one, give it to ``load``.
+
+* Every model can be saved and loaded, and the loaded model has all that
+  the trained one had. This failed, each time with an error, for:
+
+  - :class:`LVQMLN`, :class:`PLVQ`, :class:`SiameseGLVQ`,
+    :class:`SiameseGMLVQ`, :class:`SiameseGTLVQ`, :class:`ImageGLVQ`,
+    :class:`ImageGMLVQ`, :class:`ImageGTLVQ` and :class:`ImageCBC`: the
+    weights of their network were not written to the file, so a loaded
+    model raised ``NotFittedError`` at the first prediction. They are now
+    in the file, and training continued after ``load`` gives the same
+    parameters as training continued in memory. A file of these models
+    written by 2.5.0 or earlier cannot be restored; ``load`` says so
+    instead of returning a model that cannot predict.
+  - :class:`KohonenSOM`, :class:`HeskesSOM`, :class:`DKKohonenSOM` and
+    :class:`DKHeskesSOM`: ``load`` stopped with a ``TypeError``. Their
+    files from earlier versions can be loaded now.
+  - :class:`GrowingNeuralGas`: ``save`` stopped with a ``TypeError``. The
+    same happened to any model that was given a NumPy number as a
+    setting, such as ``lr=np.float32(0.01)``.
+
+  Fitted attributes that were absent after ``load`` are restored:
+  ``history_`` of eleven fuzzy clustering models, ``gamma_`` of the
+  Riemannian neural-gas models, ``best_loss_``, and ``loss_history_`` and
+  ``n_iter_`` of :class:`OCAlignmentDensity`. ``save`` now writes every
+  fitted attribute of a model, whether or not its class lists it.
+* Training can be continued after ``load`` for every model whose ``fit``
+  takes ``resume``. For the 48 models with a neighbourhood range that
+  shrinks during training (the supervised neural-gas variants such as
+  :class:`SRNG` and :class:`SMNG`, their one-class and Riemannian
+  relatives, and the five ``SVQOCC`` models), ``fit(resume=True)`` on a
+  loaded model stopped with an ``AttributeError``, because the factor by
+  which the range shrinks was not in the file. It is now, and training
+  continued after ``load`` gives the same parameters as training continued
+  in memory. A file of these models written by 2.5.0 or earlier can be
+  loaded to predict, but not to train further.
+* A loaded Wasserstein model (:class:`WGLVQ`, :class:`WGRLVQ`,
+  :class:`WGMLVQ`, :class:`WRSLVQ`, :class:`WMRSLVQ`, :class:`WLMRSLVQ`,
+  :class:`OCWRSLVQ`) computes with exactly the numbers of the saved one.
+  These models work with the logarithm of the prototype variances, the
+  file held the variances only, and the logarithm taken again after
+  ``load`` could differ from the trained one in the last bit (about
+  ``6e-8``). On some machines that reached the last digits of the scores.
+  The file now holds the logarithm as well.
+* Quantized models predict correctly. A model loaded from a file written
+  with ``save(path, quantize='int8')``, or quantized in memory with
+  ``quantize('int8')``, computed with the stored 8-bit codes without their
+  scale: its predictions were wrong, with no error or warning (a
+  :class:`GLVQ` on iris went from 94 % to 33 % accuracy, every sample
+  assigned to one class). ``'float16'`` models computed in half precision,
+  where squared distances overflow for data with values in the thousands
+  (:class:`GLVQ` on the wine data: every distance infinite). ``'bfloat16'``
+  files could not be loaded at all, and :class:`ImageGLVQ`,
+  :class:`ImageGMLVQ` and :class:`ImageGTLVQ` raised a ``TypeError`` when
+  asked to predict after quantizing.
+
+  Quantizing is now a matter of storage only. The parameters of a
+  quantized model are float32 arrays holding the rounded numbers, and all
+  arithmetic is float32, so ``model.prototypes_.dtype`` is ``float32``
+  after ``quantize()`` where it used to be the small type. A model
+  quantized in memory predicts exactly like the model loaded from the
+  quantized file, for all 128 model classes. ``'int8'`` stores every
+  feature on its own scale between its smallest and its largest value,
+  instead of one scale around zero for the whole array, which lost the
+  small features next to large ones and everything when the data lay far
+  from the origin. ``'float16'`` refuses parameters it cannot hold.
+  ``dequantize()`` keeps the rounded numbers and only ends the quantized
+  state. A quantized file no longer contains the state of the optimizer.
+  Quantized files of earlier versions are read with their scale.
 
 2.5.0 (2026-11-18)
 ------------------

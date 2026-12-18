@@ -101,6 +101,8 @@ Data handling and scaling
 
    * - :doc:`prosemble.core.data <core/data>`
      - Data loading and batching utilities for prosemble.
+   * - :doc:`prosemble.core.input_checks <core/input_checks>`
+     - Checks that stop NaN values, labels that are not integers and invalid weights.
    * - :doc:`prosemble.core.distributed <core/distributed>`
      - Distributed training utilities for multi-device data parallelism.
 
@@ -114,6 +116,8 @@ Persistence and export
      - Unified save/load serialization for all prosemble model families.
    * - :doc:`prosemble.core.reproducibility <core/reproducibility>`
      - Fingerprints of parameters and data, the record of a run, comparison of two models.
+   * - :doc:`prosemble.core.study <core/study>`
+     - Many training runs kept on disk, continued after an interruption and compared.
    * - :doc:`prosemble.core.quantization <core/quantization>`
      - Shared mixins for model base classes.
    * - :doc:`prosemble.core.onnx_export <core/onnx_export>`
@@ -166,9 +170,11 @@ Utilities and protocols
    core/pipeline
    core/model_selection
    core/data
+   core/input_checks
    core/distributed
    core/serialization
    core/reproducibility
+   core/study
    core/quantization
    core/onnx_export
    core/callbacks

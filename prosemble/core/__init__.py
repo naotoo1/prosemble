@@ -8,7 +8,7 @@ from .kernel import *
 from .utils import *
 from .initializers import *
 from .visualizer import LiveVisualizer
-from .callbacks import Callback, VisualizationCallback
+from .callbacks import Callback, VisualizationCallback, AccuracyHistory
 from .quantization import MetadataCollectorMixin, QuantizationMixin
 from .vis import (
     plot_umatrix, plot_hit_map, plot_component_planes, plot_som_grid,
@@ -81,6 +81,7 @@ __all__ = _distance_all + [
     'LiveVisualizer',
     'Callback',
     'VisualizationCallback',
+    'AccuracyHistory',
     # Visualization
     'plot_umatrix', 'plot_hit_map', 'plot_component_planes', 'plot_som_grid',
     'plot_som_loss', 'plot_som_summary',

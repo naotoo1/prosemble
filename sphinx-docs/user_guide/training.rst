@@ -25,9 +25,9 @@ By default, supervised models use ``jax.lax.scan`` which compiles the
 entire training loop into a single XLA program. This eliminates Python
 loop overhead and is the fastest option.
 
-Set ``use_scan=False`` to switch to a Python loop, which is required
-when using callbacks, patience-based early stopping, or validation
-monitoring.
+Set ``use_scan=False`` to switch to a Python loop. The Python loop is
+also used automatically with callbacks, patience-based early stopping or
+validation monitoring, which the compiled loop does not implement.
 
 .. code-block:: python
 
@@ -669,8 +669,7 @@ Three scheduling strategies:
 Training Callbacks
 ------------------
 
-Monitor training with callbacks. Training history is automatically
-tracked for all models:
+The loss of every epoch is recorded for all models:
 
 .. code-block:: python
 
@@ -680,7 +679,77 @@ tracked for all models:
    from prosemble.models import FCM
 
    fcm = FCM(n_clusters=3).fit(X_train)
-   print(fcm.objective_history_)       # clustering models
+   print(fcm.get_objective_history())  # clustering models
+
+A callback is an object that is called after every epoch. Pass a list of
+them as ``callbacks``; subclass :class:`~prosemble.core.callbacks.Callback`
+to write your own. A callback only observes: the model ends with the same
+parameters as without it in the same training loop.
+
+Accuracy per epoch
+~~~~~~~~~~~~~~~~~~
+
+The loss is what training minimises, the accuracy is usually what matters.
+:class:`~prosemble.core.callbacks.AccuracyHistory` records the accuracy and
+the balanced accuracy after every epoch, on the training data and on
+held-out data:
+
+.. code-block:: python
+
+   from prosemble.core import AccuracyHistory
+   from prosemble.models import GMLVQ
+
+   history = AccuracyHistory(X_train, y_train, validation_data=(X_val, y_val))
+   model = GMLVQ(n_prototypes_per_class=1, max_iter=100, lr=0.01,
+                 callbacks=[history])
+   model.fit(X_train, y_train)
+
+   history.epochs_                 # [1, 2, ..., 100]
+   history.accuracy_               # training accuracy after each epoch
+   history.val_accuracy_           # 0.729 after epoch 1, 0.924 after 10, 0.965 after 100
+   history.val_balanced_accuracy_  # 0.641, 0.897, 0.952
+
+The numbers are for the breast cancer data, standardised, with 30 % held
+out. The highest validation accuracy, 0.971, is reached in epoch 58:
+
+.. code-block:: python
+
+   import numpy as np
+
+   best = int(np.argmax(history.val_accuracy_))
+   history.epochs_[best], history.val_accuracy_[best]     # (58, 0.971)
+
+Do not report that highest value as the accuracy of the model: an epoch
+chosen on the validation data needs other data for its estimate.
+
+:func:`~prosemble.core.vis.plot_training_curves` draws the history next to
+the loss, and marks the epoch with the highest validation accuracy:
+
+.. code-block:: python
+
+   from prosemble.core.vis import plot_training_curves
+
+   fig = plot_training_curves(model, history=history)
+   fig = plot_training_curves(model, history=history, metric="balanced_accuracy")
+
+What to know:
+
+* The values belong to the parameters after the update of the epoch, like
+  ``val_loss_history_``. With ``ema_decay`` or ``lookahead`` the fitted
+  model holds averaged parameters and with ``restore_best`` the best ones,
+  so its accuracy can differ from the last recorded value.
+* Recording needs the Python loop. In the example above training took
+  0.8 s in the Python loop against 0.15 s in the compiled loop; the
+  predictions for the history added about a tenth to the Python loop.
+  ``every=10`` records every tenth epoch only.
+* With ``batch_size``, the Python loop and the compiled loop draw their
+  mini-batches differently, so a model trained with a callback is not
+  identical to one trained without. Both are valid mini-batch training.
+  Without ``batch_size`` the two loops agree to rounding.
+* It works with the supervised prototype models that train by gradient
+  steps. :class:`~prosemble.models.LVQ1`, :class:`~prosemble.models.LVQ21`
+  and :class:`~prosemble.models.MedianLVQ` do not report their epochs to
+  callbacks; reading the history then raises an error.
 
 Custom Gradient Rules
 ---------------------

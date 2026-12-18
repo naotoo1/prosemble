@@ -897,8 +897,35 @@ def plot_confusion_matrix(result, *, normalized=False, figsize=None, ax=None):
     return fig
 
 
-def plot_training_curves(model, *, figsize=(7, 4), ax=None):
-    """Plot the loss of every epoch, with the validation loss if there is one.
+def _curve_panel(ax, train, validation, ylabel, best, best_label):
+    """Draw a training and a validation curve; mark the best validation point.
+
+    ``train`` and ``validation`` are ``(epochs, values)`` pairs; the second
+    may be None.
+    """
+    ax.plot(train[0], train[1], color=_CLASS_COLOURS[0], linewidth=2,
+            label="Training")
+    if validation is not None and len(validation[1]):
+        epochs, values = np.asarray(validation[0]), np.asarray(validation[1], dtype=float)
+        ax.plot(epochs, values, color=_CLASS_COLOURS[1], linewidth=2,
+                linestyle="--", label="Validation")
+        if np.any(np.isfinite(values)):
+            at = int(np.nanargmin(values) if best == "lowest" else np.nanargmax(values))
+            ax.plot([epochs[at]], [values[at]], "o", markersize=8,
+                    color=_CLASS_COLOURS[1], markeredgecolor="white",
+                    markeredgewidth=2,
+                    label=f"{best_label} (epoch {epochs[at]})")
+        ax.legend(frameon=False)
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel(ylabel)
+    ax.grid(True, alpha=0.3)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+
+
+def plot_training_curves(model, *, history=None, metric="accuracy",
+                         figsize=None, ax=None):
+    """Plot the loss of every epoch, and the accuracy if it was recorded.
 
     Parameters
     ----------
@@ -906,8 +933,17 @@ def plot_training_curves(model, *, figsize=(7, 4), ax=None):
         A model with ``loss_history_``. When it was fitted with
         ``validation_data``, ``val_loss_history_`` is drawn as a second,
         dashed line and its lowest point is marked.
-    figsize : tuple
+    history : AccuracyHistory, optional
+        The callback the model was fitted with. Adds a second panel with
+        the accuracy per epoch on the training data and, when the callback
+        has validation data, on the validation data, with its highest
+        point marked.
+    metric : {'accuracy', 'balanced_accuracy'}, default='accuracy'
+        Which of the two recorded scores the second panel shows.
+    figsize : tuple, optional
     ax : matplotlib.axes.Axes, optional
+        Axes for the loss. Not allowed together with ``history``, which
+        needs two panels.
 
     Returns
     -------
@@ -915,39 +951,44 @@ def plot_training_curves(model, *, figsize=(7, 4), ax=None):
 
     Notes
     -----
-    The two curves are offset by one update: the training loss of an epoch
-    is measured before (full batch) or during (mini-batches) the update of
-    that epoch, the validation loss after it.
+    The curves are offset by one update: the training loss of an epoch is
+    measured before (full batch) or during (mini-batches) the update of
+    that epoch; the validation loss and both accuracies after it.
+
+    When several epochs share the lowest validation loss or the highest
+    validation accuracy, the first of them is marked.
     """
-    history = getattr(model, "loss_history_", None)
-    if history is None or np.size(history) == 0:
+    losses = getattr(model, "loss_history_", None)
+    if losses is None or np.size(losses) == 0:
         raise ValueError(
             f"{type(model).__name__} has no loss history (loss_history_). "
             "Call .fit() first.")
-    history = np.asarray(history, dtype=float).ravel()
+    losses = np.asarray(losses, dtype=float).ravel()
     validation = getattr(model, "val_loss_history_", None)
     if validation is not None:
         validation = np.asarray(validation, dtype=float).ravel()
+        validation = (np.arange(1, len(validation) + 1), validation)
 
-    fig, ax = _get_ax(ax, figsize)
-    ax.plot(range(1, len(history) + 1), history, color=_CLASS_COLOURS[0],
-            linewidth=2, label="Training")
-    if validation is not None and validation.size:
-        epochs = np.arange(1, len(validation) + 1)
-        ax.plot(epochs, validation, color=_CLASS_COLOURS[1], linewidth=2,
-                linestyle="--", label="Validation")
-        if np.any(np.isfinite(validation)):
-            best = int(np.nanargmin(validation))
-            ax.plot([epochs[best]], [validation[best]], "o", markersize=8,
-                    color=_CLASS_COLOURS[1], markeredgecolor="white",
-                    markeredgewidth=2,
-                    label=f"Lowest validation loss (epoch {epochs[best]})")
-        ax.legend(frameon=False)
-    ax.set_xlabel("Epoch")
-    ax.set_ylabel("Loss")
-    ax.grid(True, alpha=0.3)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
+    if history is None:
+        fig, loss_ax = _get_ax(ax, figsize or (7, 4))
+    else:
+        if metric not in ("accuracy", "balanced_accuracy"):
+            raise ValueError(
+                f"metric must be 'accuracy' or 'balanced_accuracy', got {metric!r}")
+        if ax is not None:
+            raise ValueError("ax cannot be combined with history: two panels are drawn")
+        fig, (loss_ax, score_ax) = plt.subplots(1, 2, figsize=figsize or (12, 4))
+
+    _curve_panel(loss_ax, (np.arange(1, len(losses) + 1), losses), validation,
+                 "Loss", "lowest", "Lowest validation loss")
+    if history is not None:
+        epochs = history.epochs_
+        held_out = getattr(history, "val_" + metric + "_")
+        name = "Accuracy" if metric == "accuracy" else "Balanced accuracy"
+        _curve_panel(score_ax, (epochs, getattr(history, metric + "_")),
+                     (epochs, held_out) if len(held_out) else None,
+                     name, "highest", f"Highest validation {name.lower()}")
+        fig.tight_layout()
     return fig
 
 

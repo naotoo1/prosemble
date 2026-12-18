@@ -43,6 +43,10 @@ Unreleased
   (``benchmarks/irma/robustness.py``).
 * ``balanced_accuracy_score_jax``, and ``scoring='balanced_accuracy'`` in
   ``cross_val_score`` and ``GridSearchCV``.
+* ``AccuracyHistory``: a callback that records the accuracy and the
+  balanced accuracy after every epoch, on the training data and on
+  validation data, for the supervised prototype models.
+  ``plot_training_curves(model, history=...)`` draws it next to the loss.
 * Cross-validation schemes in ``prosemble.core.model_selection``:
   ``StratifiedKFold``, ``KFold``, ``RepeatedKFold``,
   ``RepeatedStratifiedKFold``, ``LeaveOneOut``, ``GroupKFold`` and
@@ -98,6 +102,12 @@ Unreleased
 * ``plot_relevance_matrix`` plots the matrix of :class:`GMLVQ` and the other
   matrix models; it looked for an attribute that no model has and drew an
   empty figure.
+* ``batch_size`` is used when ``callbacks`` are given. A supervised model
+  with a callback used to train on the full batch whatever ``batch_size``
+  said, without notice. Models trained with both options change; models
+  with only one of them do not.
+* :class:`CBC` and :class:`ImageCBC` train with callbacks; they used to
+  stop with a ``KeyError`` at the first epoch.
 
 2.5.0 (2026-11-18)
 ------------------

@@ -11,5 +11,6 @@
 .. autosummary::
    :toctree: ../generated/
 
+   AccuracyHistory
    Callback
    VisualizationCallback

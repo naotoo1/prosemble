@@ -22,6 +22,14 @@ Unreleased
   along it, the relevance of the features with its standard deviation over
   the cross-validation folds, the accuracy of its round, and the relevances
   of all rounds combined with the accuracy of that classifier.
+* ``IRMA.fit(..., initial_directions=...)`` blocks given directions from
+  the first round on, for example a known device or site effect, and
+  ``IRMA(min_accuracy=...)`` also ends the rounds when the accuracy of a
+  round is not above a chosen value. ``blocked_directions_`` holds what was
+  blocked.
+* Benchmark of :class:`GLVQ`, :class:`GMLVQ` and :class:`IRMA` on test data
+  with noisy, missing or corrupted features
+  (``benchmarks/irma/robustness.py``).
 * ``balanced_accuracy_score_jax``, and ``scoring='balanced_accuracy'`` in
   ``cross_val_score`` and ``GridSearchCV``.
 

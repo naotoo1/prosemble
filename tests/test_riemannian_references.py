@@ -1,0 +1,296 @@
+"""Riemannian neural gas and the manifolds against the equations they follow.
+
+Every reference value is computed here in float64 numpy from the printed
+formula, independently of the library.
+
+[RNG]  Schwarz, Psenickova, Villmann, Rohrbein (2026). Topology-Preserving
+       Prototype Learning on Riemannian Manifolds. ESANN 2026.
+[NG]   Martinetz, Berkovich, Schulten (1993). "Neural-gas" network for vector
+       quantization and its application to time-series prediction.
+       IEEE Trans. Neural Networks 4(4), 558-569.
+[TRN]  Martinetz, Schulten (1994). Topology representing networks.
+       Neural Networks 7(3), 507-522.
+[Lee]  Lee (2018). Introduction to Riemannian Manifolds, 2nd ed. Springer.
+[LBP]  Le Brigant, Puechmorel (2019). Quantization and clustering on
+       Riemannian manifolds with an application to air traffic analysis.
+       J. Multivariate Analysis 173, 685-703.
+"""
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from prosemble.core.manifolds import (
+    SO, SPD, Grassmannian, HyperbolicPoincare, inv_sqrt_spd, sqrt_spd,
+)
+from prosemble.models import RiemannianNeuralGas
+
+
+def f32(a):
+    return jnp.asarray(a, dtype=jnp.float32)
+
+
+def random_rotation(rng, n):
+    q, r = np.linalg.qr(rng.normal(size=(n, n)))
+    q = q * np.sign(np.diag(r))
+    q[:, 0] *= np.linalg.det(q)
+    return q
+
+
+def plane_rotations(angles):
+    n = 2 * len(angles)
+    rotation = np.zeros((n, n))
+    for j, a in enumerate(angles):
+        rotation[2 * j:2 * j + 2, 2 * j:2 * j + 2] = [
+            [np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+    return rotation
+
+
+# --------------------------------------------------------------------------
+# Poincare ball: [Lee], distance in the ball model of radius 1
+# --------------------------------------------------------------------------
+
+def poincare_distance(p, q):
+    return np.arccosh(1 + 2 * ((p - q) ** 2).sum()
+                      / ((1 - (p ** 2).sum()) * (1 - (q ** 2).sum())))
+
+
+@pytest.mark.parametrize('radius', [0.1, 0.5, 0.9, 0.99, 0.999])
+def test_poincare_distance_is_the_ball_model_distance(radius):
+    p = np.array([radius, 0.0])
+    q = np.array([-0.6 * radius, 0.8 * radius])
+    got = HyperbolicPoincare(2).distance(f32(p), f32(q))
+    np.testing.assert_allclose(got, poincare_distance(p, q), rtol=2e-4)
+
+
+def test_poincare_distance_of_a_point_to_itself_is_zero():
+    manifold = HyperbolicPoincare(3)
+    for point in ([0.0, 0.0, 0.0], [0.3, -0.2, 0.5], [0.99, 0.0, 0.0]):
+        assert float(manifold.distance(f32(point), f32(point))) == 0.0
+
+
+def test_poincare_squared_distance_has_the_gradient_of_the_formula():
+    manifold = HyperbolicPoincare(2)
+    q = np.array([-0.2, 0.9])
+    for p in (np.array([0.3, 0.2]), np.array([0.9, 0.3]), q + np.array([1e-4, 0.0])):
+        steps = (np.array([1e-6, 0.0]), np.array([0.0, 1e-6]))
+        expected = [(poincare_distance(p + h, q) ** 2
+                     - poincare_distance(p - h, q) ** 2) / 2e-6 for h in steps]
+        got = jax.grad(lambda x: manifold.distance_squared(x, f32(q)))(f32(p))
+        np.testing.assert_allclose(got, expected, rtol=2e-3, atol=1e-5)
+    at_itself = jax.grad(lambda x: manifold.distance_squared(x, f32(q)))(f32(q))
+    np.testing.assert_array_equal(at_itself, 0.0)
+
+
+# --------------------------------------------------------------------------
+# SO(n): [Lee], geodesics of a bi-invariant metric are one-parameter
+# subgroups, so the distance is the norm of the generator: the root of the
+# sum of the squared rotation angles
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize('angles', [
+    (0.3, 1.1), (1e-3, 0.0), (3.0, 2.5), (np.pi, 0.7), (np.pi, np.pi)])
+def test_rotation_distance_is_the_norm_of_the_rotation_angles(angles):
+    rng = np.random.default_rng(0)
+    frame = random_rotation(rng, 4)
+    got = SO(4).distance(f32(frame), f32(frame @ plane_rotations(angles)))
+    np.testing.assert_allclose(got, np.sqrt(np.sum(np.square(angles))), rtol=2e-5)
+
+
+def test_rotation_distance_of_random_pairs():
+    rng = np.random.default_rng(1)
+    for n in (3, 4, 5):
+        for _ in range(20):
+            a, b = random_rotation(rng, n), random_rotation(rng, n)
+            angles = np.angle(np.linalg.eigvals(a.T @ b))
+            np.testing.assert_allclose(
+                SO(n).distance(f32(a), f32(b)),
+                np.sqrt(np.sum(angles ** 2) / 2), atol=5e-6)
+
+
+# --------------------------------------------------------------------------
+# SPD: [LBP] eq. (12). The distance does not change when both matrices are
+# multiplied by the same number, so no step may depend on their scale.
+# --------------------------------------------------------------------------
+
+def spd_distance(a, b):
+    w, v = np.linalg.eigh(a)
+    a_isqrt = v @ np.diag(w ** -0.5) @ v.T
+    return np.sqrt(np.sum(np.log(np.linalg.eigvalsh(a_isqrt @ b @ a_isqrt)) ** 2))
+
+
+@pytest.mark.parametrize('scale', [1.0, 1e-6, 1e-12, 1e-16, 1e6])
+def test_spd_distance_does_not_depend_on_the_scale(scale):
+    rng = np.random.default_rng(2)
+    l1, l2 = rng.normal(size=(3, 3)), rng.normal(size=(3, 3))
+    a, b = l1 @ l1.T + np.eye(3), l2 @ l2.T + np.eye(3)
+    got = SPD(3).distance(f32(scale * a), f32(scale * b))
+    np.testing.assert_allclose(got, spd_distance(a, b), rtol=1e-4)
+
+
+@pytest.mark.parametrize('scale', [1e-8, 1e-3, 1.0, 1e4])
+def test_spd_projection_and_roots_scale_with_the_matrix(scale):
+    manifold = SPD(3)
+    matrix = np.diag([3.0, 1.0, 0.2])
+    np.testing.assert_allclose(
+        manifold.project(f32(scale * matrix)), scale * matrix, rtol=1e-5)
+    np.testing.assert_allclose(
+        sqrt_spd(f32(scale * matrix)), np.sqrt(scale) * np.sqrt(matrix), rtol=1e-5)
+    np.testing.assert_allclose(
+        inv_sqrt_spd(f32(scale * matrix)),
+        np.diag(np.diag(matrix) ** -0.5) / np.sqrt(scale), rtol=1e-5)
+
+
+def test_spd_bounds_are_unchanged_for_well_conditioned_matrices_at_scale_one():
+    """Largest eigenvalue 1: the bounds are the former fixed numbers."""
+    matrix = f32(np.diag([1.0, 1e-3, 1e-9]))
+    np.testing.assert_allclose(
+        np.diag(SPD(3).project(matrix)), [1.0, 1e-3, 1e-6], rtol=1e-5)
+
+
+# --------------------------------------------------------------------------
+# Riemannian neural gas
+# --------------------------------------------------------------------------
+
+def test_energy_is_the_neural_gas_energy():
+    """[NG] eq. (8), [RNG] eq. (5): E = 1/(2 C) mean_x sum_i h(k_i) d_i^2 with
+    C = sum_{k=0}^{N-1} h(k) and h(k) = exp(-k / lambda)."""
+    rng = np.random.default_rng(3)
+    squared = rng.uniform(0.1, 4.0, size=(7, 5))
+    for lam in (0.3, 2.5):
+        ranks = np.argsort(np.argsort(squared, axis=1), axis=1)
+        h = np.exp(-ranks / lam)
+        expected = (h * squared).sum(1).mean() / (2 * np.exp(-np.arange(5) / lam).sum())
+        got_h = RiemannianNeuralGas._neighbourhood(f32(squared), lam)
+        np.testing.assert_allclose(got_h, h, rtol=1e-5)
+        np.testing.assert_allclose(
+            RiemannianNeuralGas._energy(got_h, f32(squared), lam), expected, rtol=1e-5)
+
+
+def test_step_is_bounded_in_the_metric_of_the_manifold():
+    """[RNG] eq. (7): v <- v min(1, tau inj(w) / ||v||_w). On SO(n) the
+    norm of the metric is the Frobenius norm divided by sqrt(2), so a step
+    by the angle 2.5 (Frobenius norm 3.54) is below tau * pi = 2.83 and is
+    taken in full; a step by the angle 3.0 is cut back to 2.83."""
+    manifold = SO(3)
+    model = RiemannianNeuralGas(manifold, n_prototypes=1, tau=0.9)
+    start = f32(np.eye(3))
+    for angle, expected in ((2.5, 2.5), (3.0, 0.9 * np.pi)):
+        tangent = f32([[0.0, -angle, 0.0], [angle, 0.0, 0.0], [0.0, 0.0, 0.0]])
+        moved = model._apply_updates(start[None], tangent[None], 1.0)[0]
+        np.testing.assert_allclose(manifold.distance(start, moved), expected, rtol=1e-4)
+
+
+def test_online_update_is_the_neural_gas_rule_for_every_sample():
+    """[RNG] eq. (6): w_i <- Exp_{w_i}(eps h(k_i) Log_{w_i}(x)), once per
+    sample, with eps and lambda decaying with every step as in [NG]."""
+    manifold = SPD(2)
+    rng = np.random.default_rng(4)
+    X = np.array([np.diag(rng.uniform(0.5, 3.0, size=2)) for _ in range(5)], np.float32)
+    prototypes = X[[0, 3]].astype(np.float64)
+    model = RiemannianNeuralGas(manifold, n_prototypes=2, lr_init=0.4,
+                                lr_final=0.05, lambda_final=0.1, update='online')
+    order = np.array([2, 4, 1, 0, 3])
+    got = model._online_epoch(f32(prototypes), f32(X), jnp.asarray(order),
+                              jnp.asarray(0), 5, 1.0)
+
+    # diagonal SPD matrices: d^2 = sum log^2(x/w), geodesic w^(1-s) x^s
+    for step, index in enumerate(order):
+        frac = step / 4
+        lr = 0.4 * (0.05 / 0.4) ** frac
+        lam = 1.0 * (0.1 / 1.0) ** frac
+        x = np.diag(X[index]).astype(np.float64)
+        squared = [np.sum(np.log(x / np.diag(w)) ** 2) for w in prototypes]
+        ranks = np.argsort(np.argsort(squared))
+        for i in range(2):
+            s = lr * np.exp(-ranks[i] / lam)
+            w = np.diag(prototypes[i])
+            prototypes[i] = np.diag(w ** (1 - s) * x ** s)
+    np.testing.assert_allclose(got, prototypes, rtol=2e-4, atol=1e-6)
+
+
+def test_topology_connects_the_closest_and_second_closest_prototype():
+    """[TRN] steps (i) to (iv), [RNG] eq. (3), (4), with geodesic distances.
+    On SPD(1) the distance is |log a - log b|: prototypes at exp(0), exp(1),
+    exp(2), exp(5) and samples between the first three."""
+    model = RiemannianNeuralGas(SPD(1), n_prototypes=4)
+    model.prototypes_ = f32(np.exp([0.0, 1.0, 2.0, 5.0]).reshape(4, 1, 1))
+    samples = f32(np.exp([0.1, 0.4, 0.9, 1.2, 1.8]).reshape(5, 1, 1))
+    expected = np.zeros((4, 4), dtype=bool)
+    expected[0, 1] = expected[1, 0] = expected[1, 2] = expected[2, 1] = True
+    np.testing.assert_array_equal(model.topology(samples), expected)
+
+
+@pytest.mark.parametrize('update', ['batch', 'online'])
+def test_neural_gas_on_the_poincare_ball(update):
+    """Points of the ball are vectors, not matrices."""
+    rng = np.random.default_rng(5)
+    centres = np.array([[0.5, 0.0], [-0.4, 0.4], [0.0, -0.6]])
+    X = np.concatenate([c + 0.05 * rng.normal(size=(30, 2)) for c in centres])
+    X = X.astype(np.float32)
+    manifold = HyperbolicPoincare(2)
+    model = RiemannianNeuralGas(manifold, n_prototypes=3, max_iter=30,
+                                update=update).fit(X)
+
+    assert model.prototypes_.shape == (3, 2)
+    assert np.all(np.isfinite(model.prototypes_))
+    assert float(jnp.max(jnp.linalg.norm(model.prototypes_, axis=1))) < 1.0
+    if update == 'online':
+        # one prototype ends in each of the three groups
+        nearest = np.sqrt(
+            ((model.prototypes_[:, None] - centres[None]) ** 2).sum(-1)).min(0)
+        assert np.all(nearest < 0.05)
+
+
+def test_unknown_update_is_refused():
+    with pytest.raises(ValueError, match='update'):
+        RiemannianNeuralGas(SO(3), n_prototypes=2, update='stochastic')
+
+
+def test_adjacency_and_update_are_kept_on_save_and_load(tmp_path):
+    rng = np.random.default_rng(6)
+    X = np.array([random_rotation(rng, 3) for _ in range(30)], np.float32)
+    model = RiemannianNeuralGas(SO(3), n_prototypes=4, max_iter=5,
+                                update='online').fit(X)
+    path = str(tmp_path / 'rng.npz')
+    model.save(path)
+    loaded = RiemannianNeuralGas.load(path)
+    assert loaded.update == 'online'
+    np.testing.assert_array_equal(loaded.adjacency_, model.adjacency_)
+    np.testing.assert_array_equal(loaded.adjacency_, loaded.topology(X))
+
+
+def test_stopping_test_is_on_the_unnormalised_sum():
+    """The recorded energy carries 1/(2 C(lambda) n); the stopping test does not.
+
+    The test compares the sum of h d^2 over all samples and prototypes
+    from one epoch to the next, as it did before the energy was
+    normalised. The sum is rebuilt here from the recorded energy and the
+    schedule of lambda, and the epoch at which training must end is read
+    from it.
+    """
+    rng = np.random.default_rng(3)
+    A = rng.normal(size=(120, 3, 3)).astype(np.float32) * 0.3
+    X = jnp.asarray(np.eye(3, dtype=np.float32) + A @ A.transpose(0, 2, 1))
+    n, n_prototypes, epochs = 120, 6, 30
+    settings = dict(manifold=SPD(3), n_prototypes=n_prototypes, max_iter=epochs,
+                    lambda_init=3.0, lambda_final=0.01, random_seed=0)
+    probe = RiemannianNeuralGas(epsilon=0.0, **settings).fit(X)
+    assert probe.n_iter_ == epochs
+    energy = np.asarray(probe.loss_history_, dtype=np.float64)
+    frac = np.arange(epochs) * n / (epochs * n - 1)
+    lam = 3.0 * (0.01 / 3.0) ** frac
+    C = np.exp(-np.arange(n_prototypes)[None, :] / lam[:, None]).sum(axis=1)
+    total = energy * 2.0 * C * n
+
+    change_total = np.abs(np.diff(total))
+    change_energy = np.abs(np.diff(energy))
+    ordered = np.sort(change_total)
+    gap = int(np.argmax(ordered[1:] / ordered[:-1]))
+    epsilon = float(np.sqrt(ordered[gap] * ordered[gap + 1]))
+    stop_total = int(np.argmax(change_total < epsilon)) + 2
+    stop_energy = int(np.argmax(change_energy < epsilon)) + 2
+    assert stop_total != stop_energy
+
+    model = RiemannianNeuralGas(epsilon=epsilon, **settings).fit(X)
+    assert model.n_iter_ == stop_total

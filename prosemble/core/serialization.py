@@ -20,6 +20,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from prosemble.core.quantization import _decode
+
 #: Current schema version stamped into new save files.
 _SCHEMA_VERSION = 1
 
@@ -137,6 +139,8 @@ def _find_function(reference, setting, class_name):
 #: Prefix, in the file, of fitted attributes that the hooks of a model class
 #: do not name: they are stored as they are found on the model.
 _FITTED_PREFIX = '__fitted__.'
+_QUANTIZED_PREFIX = '__quantized__.'
+_QUANTIZED_PARTS = ('codes', 'low', 'high', 'scale')
 _PRIVATE_PREFIX = '__private__.'
 
 
@@ -149,6 +153,33 @@ def _is_number(value):
 
 def _is_numeric_array(value):
     return isinstance(value, (np.ndarray, jax.Array)) and value.dtype.kind in 'biufc'
+
+
+def _quantized_parts(data, metadata):
+    """The stored parts of the quantized parameters of a file, by attribute.
+
+    Files of prosemble 2.5.0 and earlier hold the codes under the name of
+    the attribute itself: float16 arrays, int8 arrays with one scale each
+    under ``__scale__<name>``, and bfloat16 arrays as arrays of two untyped
+    bytes.
+    """
+    dtype = metadata.get('quantized_dtype')
+    if not dtype:
+        return {}
+    if 'quantized' in metadata:
+        return {name: {part: data[f'{_QUANTIZED_PREFIX}{name}.{part}']
+                       for part in parts if part in _QUANTIZED_PARTS}
+                for name, parts in metadata['quantized'].items() if _fitted_name(name)}
+    found = {}
+    for name in metadata.get('fitted_array_names', []):
+        codes = data[name]
+        if dtype == 'int8' and f'__scale__{name}' in data.files:
+            found[name] = {'codes': codes, 'scale': data[f'__scale__{name}']}
+        elif dtype == 'float16' and codes.dtype == np.float16:
+            found[name] = {'codes': codes}
+        elif dtype == 'bfloat16' and codes.dtype.kind == 'V' and codes.dtype.itemsize == 2:
+            found[name] = {'codes': codes.view(np.uint16)}
+    return found
 
 
 def _tree_arrays(name, tree):
@@ -315,17 +346,21 @@ class SerializationMixin:
         path : str
             File path (``.npz`` extension added if not present).
         quantize : str, optional
-            Quantize before saving: ``'float16'``, ``'bfloat16'``, or
-            ``'int8'``.  The model in memory is unchanged.
+            Write the parameters in a smaller storage format:
+            ``'float16'``, ``'bfloat16'`` or ``'int8'`` (see
+            :class:`~prosemble.core.quantization.QuantizationMixin` for
+            what each of them rounds to). The model in memory is
+            unchanged. A model that was quantized with ``quantize()`` is
+            written in its format without this argument.
+
+            A quantized file is meant for predicting. It does not hold
+            the state of the optimizer, which would be larger than the
+            quantized parameters; ``fit(resume=True)`` on a model loaded
+            from it starts the optimizer anew.
         """
         self._check_fitted()
 
-        # Temporarily quantize if requested
-        originals: dict = {}
-        if quantize is not None and not self.is_quantized:
-            for attr in self._get_quantizable_attrs():
-                originals[attr] = getattr(self, attr)
-            self.quantize(quantize)
+        quantized_dtype, quantized_parts = self._quantized_for_file(quantize)
 
         arrays = self._get_fitted_arrays()
         hyperparams = self._get_hyperparams()
@@ -336,7 +371,7 @@ class SerializationMixin:
             'module': type(self).__module__,
             'hyperparams': hyperparams,
             'fitted_array_names': list(arrays.keys()),
-            'quantized_dtype': self.quantized_dtype,
+            'quantized_dtype': quantized_dtype,
             'versions': _versions(),
         }
 
@@ -377,41 +412,43 @@ class SerializationMixin:
         metadata['fitted_scalars'] = scalars
         metadata['fitted_other_names'] = {key: kind for key, (_, kind) in others.items()}
 
-        # Private state, see _saved_private
+        # Private state, see _saved_private. A private array is the exact
+        # form of a parameter; a quantized file holds the rounded parameter
+        # and the model loaded from it derives the private form from that.
         private_scalars, private_arrays = {}, {}
         for name in self._saved_private:
             value = vars(self).get(name)
             if _is_number(value):
                 private_scalars[name] = value.item() if isinstance(value, np.generic) else value
-            elif _is_numeric_array(value):
+            elif _is_numeric_array(value) and quantized_dtype is None:
                 private_arrays[_PRIVATE_PREFIX + name] = (
                     np.asarray(value), 'jax' if isinstance(value, jax.Array) else 'numpy')
         metadata['private_scalars'] = private_scalars
         metadata['private_array_names'] = {key: kind
                                            for key, (_, kind) in private_arrays.items()}
 
-        # int8 scale factors
-        if self.quantized_dtype == 'int8' and hasattr(self, '_int8_scales'):
-            for attr, scale in self._int8_scales.items():
-                arrays[f'__scale__{attr}'] = np.asarray(scale)
-            metadata['int8_scale_keys'] = list(self._int8_scales.keys())
+        # Quantized parameters are written as their stored parts, in place
+        # of the float32 array. The names stay in the lists above: load()
+        # puts the decoded array where the float32 array would have been.
+        quantized_arrays = {}
+        for name, parts in quantized_parts.items():
+            arrays.pop(name, None)
+            others.pop(_FITTED_PREFIX + name, None)
+            for part, value in parts.items():
+                quantized_arrays[f'{_QUANTIZED_PREFIX}{name}.{part}'] = value
+        metadata['quantized'] = {name: sorted(parts)
+                                 for name, parts in quantized_parts.items()}
 
-        # Optimizer state (supervised only)
-        self._save_optimizer_state(arrays, metadata)
+        # Optimizer state (supervised only); not part of a quantized file
+        if quantized_dtype is None:
+            self._save_optimizer_state(arrays, metadata)
 
         save_dict = {'__metadata__': np.array(json.dumps(metadata, default=_json_value))}
         save_dict.update(arrays)
         save_dict.update({key: value for key, (value, _) in others.items()})
         save_dict.update({key: value for key, (value, _) in private_arrays.items()})
+        save_dict.update(quantized_arrays)
         np.savez_compressed(path, **save_dict)
-
-        # Restore originals (no precision loss in memory)
-        if originals:
-            for attr, val in originals.items():
-                setattr(self, attr, val)
-            self._quantized_dtype = None
-            if hasattr(self, '_int8_scales'):
-                self._int8_scales = {}
 
     @classmethod
     def load(cls, path: str, **functions):
@@ -475,8 +512,15 @@ class SerializationMixin:
 
         model = model_cls(**hyperparams)
 
+        # Quantized parameters: decoded to float32 before anything is set
+        quantized_dtype = metadata.get('quantized_dtype')
+        quantized_parts = _quantized_parts(data, metadata)
+        decoded = {name: _decode(parts, quantized_dtype)
+                   for name, parts in quantized_parts.items()}
+
         # Restore fitted arrays
-        arrays = {name: data[name] for name in metadata['fitted_array_names']}
+        arrays = {name: decoded[name] if name in decoded else data[name]
+                  for name in metadata['fitted_array_names']}
         model._set_fitted_arrays(arrays)
 
         # Restore family-specific metadata
@@ -489,9 +533,11 @@ class SerializationMixin:
             if _fitted_name(name) and _is_number(value) \
                     and getattr(model, name, None) is None:
                 setattr(model, name, value)
-        stored = {key: (data[key], kind)
-                  for key, kind in metadata.get('fitted_other_names', {}).items()
-                  if key.startswith(_FITTED_PREFIX)}
+        stored = {}
+        for key, kind in metadata.get('fitted_other_names', {}).items():
+            if key.startswith(_FITTED_PREFIX):
+                name = key[len(_FITTED_PREFIX):]
+                stored[key] = (decoded[name] if name in decoded else data[key], kind)
         for name in dict.fromkeys(
                 key[len(_FITTED_PREFIX):].split('.')[0] for key in stored):
             if _fitted_name(name) and getattr(model, name, None) is None:
@@ -508,16 +554,13 @@ class SerializationMixin:
                 setattr(model, name,
                         jnp.asarray(data[key]) if kind == 'jax' else data[key])
 
-        # Restore quantization state
-        q_dtype = metadata.get('quantized_dtype')
-        if q_dtype:
-            model._quantized_dtype = q_dtype
-            if q_dtype == 'int8':
-                model._int8_scales = {}
-                for attr in metadata.get('int8_scale_keys', []):
-                    scale_key = f'__scale__{attr}'
-                    if scale_key in data:
-                        model._int8_scales[attr] = jnp.asarray(data[scale_key])
+        # The parameters hold the decoded numbers; the model remembers the
+        # stored parts, so that saving it again writes the same file.
+        quantizable = set(model._get_quantizable_attrs())
+        quantized_parts = {name: parts for name, parts in quantized_parts.items()
+                           if name in quantizable}
+        if quantized_parts:
+            model._set_quantized(quantized_dtype, quantized_parts)
 
         # A file that lacks what the model needs to predict is refused here,
         # not at the first prediction.

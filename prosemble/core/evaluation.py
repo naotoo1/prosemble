@@ -18,12 +18,18 @@ per class for labels of any kind and derives recall, precision, F1,
 accuracy and balanced accuracy from the counts; :func:`evaluate` does the
 same for a fitted model and a dataset.
 
+For two classifiers on one dataset, :func:`corrected_resampled_ttest`
+compares their scores over the splits of a cross-validation and accounts
+for the overlap of the training sets.
+
 References
 ----------
 .. [1] Demšar, J. (2006). Statistical Comparisons of Classifiers over
        Multiple Data Sets. Journal of Machine Learning Research, 7, 1-30.
 .. [2] Holm, S. (1979). A Simple Sequentially Rejective Multiple Test
        Procedure. Scandinavian Journal of Statistics, 6(2), 65-70.
+.. [3] Nadeau, C., & Bengio, Y. (2003). Inference for the generalization
+       error. Machine Learning, 52, 239-281.
 """
 
 from typing import NamedTuple
@@ -506,3 +512,110 @@ def evaluate(model, X, y, *, class_names=None):
             seen.append(known)
     labels = np.unique(np.concatenate(seen))
     return confusion_matrix(y, predicted, labels=labels, class_names=class_names)
+
+
+class ResampledTTestResult(NamedTuple):
+    """Corrected resampled t-test of two classifiers on one dataset.
+
+    Attributes
+    ----------
+    mean_difference : float
+        Mean of the score of the first minus the second over the splits.
+    std_error : float
+        Standard error of that mean, with the correction for overlapping
+        training sets.
+    statistic : float
+        ``mean_difference / std_error``.
+    df : int
+        Degrees of freedom, the number of splits minus one.
+    p_value : float
+        Two-sided p-value from the t distribution.
+    """
+    mean_difference: float
+    std_error: float
+    statistic: float
+    df: int
+    p_value: float
+
+
+def corrected_resampled_ttest(scores_a, scores_b, n_train, n_test):
+    """Compare two classifiers by their scores on the same train/test splits.
+
+    The splits of a cross-validation share most of their training samples,
+    so the differences between two classifiers are not independent from
+    split to split. The ordinary paired t-test treats them as independent
+    and reports a difference far too often when there is none. Nadeau and
+    Bengio [1]_ replace the factor ``1 / J`` in the variance of the mean by
+    ``1 / J + n_test / n_train``:
+
+    .. math::
+
+        t = \\frac{\\bar d}{\\sqrt{\\left(\\frac{1}{J} +
+            \\frac{n_{test}}{n_{train}}\\right) \\hat\\sigma^2}}
+
+    with :math:`\\bar d` and :math:`\\hat\\sigma^2` the mean and the
+    sample variance of the ``J`` differences, and ``J - 1`` degrees of
+    freedom.
+
+    Parameters
+    ----------
+    scores_a, scores_b : array-like of shape (n_splits,)
+        Scores of the two classifiers; entry ``j`` of both must come from
+        the same split.
+    n_train, n_test : float
+        Number of training and of test samples of a split (the mean, if the
+        splits differ by a sample).
+
+    Returns
+    -------
+    ResampledTTestResult
+
+    Notes
+    -----
+    The test is for one dataset. With several seeds per split, average the
+    scores over the seeds first: seeds do not add splits. To compare
+    classifiers over several datasets use :func:`friedman_test` and
+    :func:`compare_to_reference`.
+
+    When all differences are equal the variance is zero: the result is then
+    a statistic of 0 and a p-value of 1 for a difference of zero, and an
+    infinite statistic with a p-value of 0 otherwise.
+
+    References
+    ----------
+    .. [1] Nadeau, C., & Bengio, Y. (2003). Inference for the generalization
+           error. Machine Learning, 52, 239-281.
+
+    Examples
+    --------
+    >>> a = [0.95, 0.93, 0.96, 0.94, 0.95]      # five folds, 80 / 20 samples
+    >>> b = [0.93, 0.92, 0.95, 0.94, 0.92]
+    >>> result = corrected_resampled_ttest(a, b, n_train=80, n_test=20)
+    >>> round(result.statistic, 3), round(result.p_value, 3)
+    (1.83, 0.141)
+    """
+    a = np.asarray(scores_a, dtype=np.float64)
+    b = np.asarray(scores_b, dtype=np.float64)
+    if a.ndim != 1 or a.shape != b.shape:
+        raise ValueError(
+            f"the two score arrays must be one-dimensional and of equal length, "
+            f"got shapes {a.shape} and {b.shape}")
+    if a.size < 2:
+        raise ValueError("at least two splits are needed")
+    if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+        raise ValueError("the scores contain NaN or infinite values")
+    if not (n_train > 0 and n_test > 0):
+        raise ValueError(f"n_train and n_test must be positive, got {n_train!r} and {n_test!r}")
+
+    difference = a - b
+    splits = difference.size
+    mean = float(difference.mean())
+    variance = float(difference.var(ddof=1))
+    std_error = float(np.sqrt((1.0 / splits + n_test / n_train) * variance))
+    if std_error == 0.0:
+        statistic = 0.0 if mean == 0.0 else float(np.copysign(np.inf, mean))
+        p_value = 1.0 if mean == 0.0 else 0.0
+    else:
+        statistic = mean / std_error
+        p_value = float(2.0 * stats.t.sf(abs(statistic), splits - 1))
+    return ResampledTTestResult(mean, std_error, statistic, splits - 1, p_value)

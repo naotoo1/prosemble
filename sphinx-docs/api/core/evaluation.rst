@@ -14,8 +14,10 @@
    ConfusionMatrix
    FriedmanResult
    PairwiseResult
+   ResampledTTestResult
    compare_to_reference
    confusion_matrix
+   corrected_resampled_ttest
    evaluate
    expected_calibration_error
    friedman_test

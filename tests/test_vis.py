@@ -209,6 +209,33 @@ class TestPlotTrainingCurves:
         assert lowest.get_ydata()[0] == pytest.approx(float(fitted_gmlvq.val_loss_history_[best]))
         plt.close(fig)
 
+    def test_accuracy_panel_shows_the_recorded_history(self, iris):
+        from prosemble.core.callbacks import AccuracyHistory
+        from prosemble.core.vis import plot_training_curves
+        from prosemble.models import GLVQ
+        X, y = np.asarray(iris[0]), np.asarray(iris[1])
+        history = AccuracyHistory(X[::2], y[::2], validation_data=(X[1::2], y[1::2]), every=2)
+        model = GLVQ(n_prototypes_per_class=1, lr=0.01, epsilon=0.0, max_iter=8, random_seed=3,
+                     prototypes_initializer='stratified_random', callbacks=[history])
+        model.fit(X[::2], y[::2])
+        for metric in ('accuracy', 'balanced_accuracy'):
+            fig = plot_training_curves(model, history=history, metric=metric)
+            loss_ax, score_ax = fig.axes
+            np.testing.assert_allclose(loss_ax.lines[0].get_ydata(),
+                                       np.asarray(model.loss_history_))
+            train, validation, highest = score_ax.lines
+            assert list(train.get_xdata()) == history.epochs_ == [2, 4, 6, 8]
+            assert list(train.get_ydata()) == getattr(history, metric + '_')
+            held_out = getattr(history, 'val_' + metric + '_')
+            assert list(validation.get_ydata()) == held_out
+            best = int(np.argmax(held_out))
+            assert highest.get_xdata()[0] == history.epochs_[best]
+            assert highest.get_ydata()[0] == held_out[best]
+            plt.close(fig)
+        with pytest.raises(ValueError, match='two panels'):
+            plot_training_curves(model, history=history, ax=plt.gca())
+        plt.close('all')
+
     def test_without_validation_data(self, fitted_glvq):
         from prosemble.core.vis import plot_training_curves
         fig = plot_training_curves(fitted_glvq)

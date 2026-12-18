@@ -722,6 +722,16 @@ out. The highest validation accuracy, 0.971, is reached in epoch 58:
 Do not report that highest value as the accuracy of the model: an epoch
 chosen on the validation data needs other data for its estimate.
 
+:func:`~prosemble.core.vis.plot_training_curves` draws the history next to
+the loss, and marks the epoch with the highest validation accuracy:
+
+.. code-block:: python
+
+   from prosemble.core.vis import plot_training_curves
+
+   fig = plot_training_curves(model, history=history)
+   fig = plot_training_curves(model, history=history, metric="balanced_accuracy")
+
 What to know:
 
 * The values belong to the parameters after the update of the epoch, like

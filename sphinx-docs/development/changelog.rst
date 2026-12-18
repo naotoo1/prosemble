@@ -46,6 +46,7 @@ Unreleased
 * ``AccuracyHistory``: a callback that records the accuracy and the
   balanced accuracy after every epoch, on the training data and on
   validation data, for the supervised prototype models.
+  ``plot_training_curves(model, history=...)`` draws it next to the loss.
 * Cross-validation schemes in ``prosemble.core.model_selection``:
   ``StratifiedKFold``, ``KFold``, ``RepeatedKFold``,
   ``RepeatedStratifiedKFold``, ``LeaveOneOut``, ``GroupKFold`` and

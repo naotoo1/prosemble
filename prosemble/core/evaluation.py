@@ -208,6 +208,7 @@ def compare_to_reference(scores, reference, higher_is_better=True):
     """
     scores = _table(scores)
     sign = 1.0 if higher_is_better else -1.0
+    reference = range(scores.shape[1])[reference]      # -1 is the last column
     others = [j for j in range(scores.shape[1]) if j != reference]
     rows = []
     for j in others:

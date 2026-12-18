@@ -101,6 +101,8 @@ Data handling and scaling
 
    * - :doc:`prosemble.core.data <core/data>`
      - Data loading and batching utilities for prosemble.
+   * - :doc:`prosemble.core.input_checks <core/input_checks>`
+     - Checks that stop NaN values, labels that are not integers and invalid weights.
    * - :doc:`prosemble.core.distributed <core/distributed>`
      - Distributed training utilities for multi-device data parallelism.
 
@@ -168,6 +170,7 @@ Utilities and protocols
    core/pipeline
    core/model_selection
    core/data
+   core/input_checks
    core/distributed
    core/serialization
    core/reproducibility

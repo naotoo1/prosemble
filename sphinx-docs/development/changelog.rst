@@ -161,6 +161,43 @@ Unreleased
   that lists the names it trains; it used to freeze nothing, without
   notice.
 
+* Data a model cannot use raises a ``ValueError`` that says what
+  is wrong, in every model. It used to be accepted:
+
+  - NaN or infinite values in ``X``, in ``fit``, ``predict``,
+    ``predict_proba``, ``transform`` and every other method that takes
+    ``X``, and in ``validation_data``. ``predict`` returned class 0 for
+    such a row. ``fit`` of the supervised models warned that the training
+    diverged and returned a model all the same; :class:`NeuralGas`,
+    :class:`GrowingNeuralGas`, :class:`KohonenSOM`, :class:`HCM` and
+    :class:`KFCM` returned centres that were NaN, without notice. The
+    message gives the number of such values and the position of the first.
+  - Labels with a fractional part, such as 0.5. They were cut off, so a
+    ``y`` with six values was trained as three classes. Labels that are
+    NaN, that are not numbers, or that are not one per sample are refused
+    as well. Whole numbers stored as floats are accepted as before.
+  - A ``y`` with one class for a classifier, which trained to a loss of
+    -1 with nothing to separate. The one-class models take a single
+    label value as before.
+  - ``sample_weight`` with negative, NaN or infinite values, with a sum of
+    zero, or of another length than ``X``.
+
+* A loaded model computes the distance it was trained with. ``save`` did
+  not store ``distance_fn``, so ``load`` built the model with the default
+  distance: a :class:`GLVQ` trained with the Manhattan distance on the
+  wine data predicted another class for 3 of 178 samples after loading,
+  without notice. This held for every model with a ``distance_fn``, the
+  clustering models included, and for ``similarity_fn`` of :class:`CBC`.
+  The distance, kernel and similarity functions of prosemble are now
+  stored by name, also inside a ``functools.partial``. A function of your
+  own is not stored: ``save`` warns, and ``load`` stops until it is given,
+  ``Model.load(path, distance_fn=...)``. Loading a file does not import
+  code from outside prosemble.
+
+  Files written by 2.5.0 and earlier do not name the distance. They load
+  as before, with the default distance; for a model that was trained with
+  another one, give it to ``load``.
+
 2.5.0 (2026-11-18)
 ------------------
 

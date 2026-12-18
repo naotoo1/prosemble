@@ -11,7 +11,10 @@ subclasses override.
 
 from __future__ import annotations
 
+import functools
+import importlib
 import json
+import warnings
 
 import jax
 import jax.numpy as jnp
@@ -32,6 +35,103 @@ def _versions() -> dict:
         except metadata.PackageNotFoundError:
             found[name] = None
     return found
+
+
+#: Modules whose functions a saved model may name. ``load`` imports from
+#: these and from nowhere else, so that a model file cannot make Python
+#: import or call anything that is not a distance of this package.
+_FUNCTION_MODULES = (
+    'prosemble.core.distance',
+    'prosemble.core.kernel',
+    'prosemble.core.similarities',
+)
+
+
+_PLAIN_TYPES = (type(None), bool, int, float, str)
+
+
+def _plain(value):
+    """Whether *value* is a number, a string, a bool, None or a list of those."""
+    if type(value) in (list, tuple):
+        return all(_plain(entry) for entry in value)
+    return type(value) in _PLAIN_TYPES
+
+
+def _package_function(module, name):
+    """The function *name* of *module* if a saved model may name it, else None."""
+    if module not in _FUNCTION_MODULES or not isinstance(name, str) \
+            or not name.isidentifier() or name.startswith('_'):
+        return None
+    found = getattr(importlib.import_module(module), name, None)
+    if not callable(found) or getattr(found, '__module__', None) != module:
+        return None
+    return found
+
+
+def _described(function):
+    """Module and name of a function, for messages."""
+    if isinstance(function, functools.partial):
+        return f"functools.partial({_described(function.func)}, ...)"
+    name = getattr(function, '__qualname__', None) or getattr(function, '__name__', None)
+    module = getattr(function, '__module__', None)
+    return f"{module}.{name}" if module and name else repr(function)
+
+
+def _function_reference(function):
+    """What is written to the file for a function.
+
+    A distance, kernel or similarity function of this package is stored by
+    module and name, and a ``functools.partial`` of one with plain
+    arguments (numbers, strings, lists of them) with its arguments.
+    Anything else, a function of the user included, is stored as
+    ``{'not_saved': description}``: the file then holds its name only, and
+    the function has to be given to ``load``.
+    """
+    inner, partial = function, None
+    if isinstance(function, functools.partial):
+        inner = function.func
+        if _plain(list(function.args)) and all(
+                isinstance(k, str) and _plain(v) for k, v in function.keywords.items()):
+            partial = {'args': list(function.args), 'keywords': dict(function.keywords)}
+        else:
+            return {'not_saved': _described(function)}
+    module = getattr(inner, '__module__', None)
+    name = getattr(inner, '__name__', None)
+    if module is not None and _package_function(module, name) is inner:
+        reference = {'module': module, 'name': name}
+        if partial is not None:
+            reference['partial'] = json.loads(json.dumps(partial))
+        return reference
+    return {'not_saved': _described(function)}
+
+
+def _find_function(reference, setting, class_name):
+    """The function a file refers to. ``ValueError`` if it has to be given."""
+    give = f"Give it to load: {class_name}.load(path, {setting}=...)"
+    if not isinstance(reference, dict) or 'not_saved' in reference \
+            or 'cannot_be_found' in reference:
+        described = reference.get('not_saved', reference.get('cannot_be_found')) \
+            if isinstance(reference, dict) else reference
+        raise ValueError(
+            f"this {class_name} was trained with {setting}={described}, which is "
+            f"not a function of prosemble and is therefore not in the file. {give}")
+    module, name = reference.get('module'), reference.get('name')
+    function = _package_function(module, name)
+    if function is None:
+        raise ValueError(
+            f"this {class_name} names {setting}={module}.{name}, which is not a "
+            f"distance, kernel or similarity function of prosemble, so it is not "
+            f"imported. {give}")
+    if 'partial' in reference:
+        partial = reference['partial']
+        args, keywords = partial.get('args', []), partial.get('keywords', {})
+        if not _plain(args) or not isinstance(keywords, dict) \
+                or not all(isinstance(k, str) and _plain(v) for k, v in keywords.items()):
+            raise ValueError(
+                f"this {class_name} names arguments of {setting} that are not plain "
+                f"numbers or strings. {give}")
+        function = functools.partial(function, *args, **keywords)
+    return function
 
 
 class SerializationMixin:
@@ -71,6 +171,10 @@ class SerializationMixin:
 
         Only ``SupervisedPrototypeModel`` overrides this.
         """
+
+    #: Settings that are functions and that predictions depend on. They are
+    #: saved by their name and found again by ``load``.
+    _saved_functions = ('distance_fn', 'similarity_fn')
 
     @classmethod
     def _pre_load_construct(cls, hyperparams: dict, metadata: dict) -> dict:
@@ -120,6 +224,23 @@ class SerializationMixin:
             'versions': _versions(),
         }
 
+        # Functions the predictions depend on, by name
+        accepted = getattr(type(self), '_constructor_parameters', dict)()
+        functions = {}
+        for name in self._saved_functions:
+            function = getattr(self, name, None)
+            if name not in accepted or function is None:
+                continue
+            functions[name] = _function_reference(function)
+            if 'not_saved' in functions[name]:
+                warnings.warn(
+                    f"{name}={functions[name]['not_saved']} is not a function of "
+                    f"prosemble, so the saved model holds its name only: give it "
+                    f"again when the model is loaded, "
+                    f"{type(self).__name__}.load(path, {name}=...).",
+                    UserWarning, stacklevel=2)
+        metadata['functions'] = functions
+
         # Merge family-specific metadata
         metadata.update(self._get_save_metadata())
 
@@ -145,18 +266,35 @@ class SerializationMixin:
                 self._int8_scales = {}
 
     @classmethod
-    def load(cls, path: str):
+    def load(cls, path: str, **functions):
         """Load a fitted model from an NPZ file.
 
         Parameters
         ----------
         path : str
             Path to the ``.npz`` file.
+        **functions
+            ``distance_fn`` (and ``similarity_fn`` for CBC) to use. A
+            distance, kernel or similarity function of prosemble is found
+            again from the file, also as a ``functools.partial`` with plain
+            arguments. A function of your own is not in the file and has to
+            be given here; so does the distance of a model saved with
+            prosemble 2.5.0 or earlier, whose file does not name it and is
+            otherwise loaded with the default distance.
 
         Returns
         -------
         model
             Reconstructed fitted model.
+
+        Raises
+        ------
+        ValueError
+            If the model was trained with a function that is not in the
+            file and that is not given. A model is never loaded with
+            another distance than the one it was trained with without
+            notice, and loading a file never imports code from outside
+            prosemble.
         """
         from prosemble.models import _MODEL_REGISTRY
 
@@ -175,6 +313,17 @@ class SerializationMixin:
 
         # Allow subclasses to modify hyperparams (e.g. manifold reconstruction)
         hyperparams = model_cls._pre_load_construct(hyperparams, metadata)
+
+        # Functions the predictions depend on
+        unknown = sorted(set(functions) - set(model_cls._saved_functions))
+        if unknown:
+            raise ValueError(
+                f"load() takes {list(model_cls._saved_functions)} besides the path, "
+                f"got {unknown}")
+        for name, reference in metadata.get('functions', {}).items():
+            if name not in functions:
+                hyperparams[name] = _find_function(reference, name, class_name)
+        hyperparams.update(functions)
 
         model = model_cls(**hyperparams)
 

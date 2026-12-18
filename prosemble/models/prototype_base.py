@@ -28,6 +28,8 @@ from functools import partial
 from prosemble.models.base import NotFittedError
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
+from prosemble.core.input_checks import (
+    InputCheckMixin, check_finite, class_labels, sample_weights)
 from prosemble.core.reject import RejectOptionMixin
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.competitions import wtac
@@ -259,7 +261,8 @@ class ScanTrainState(NamedTuple):
     best_loss: jnp.ndarray        # their loss
 
 
-class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCollectorMixin, QuantizationMixin, ABC):
+class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCollectorMixin,
+                               InputCheckMixin, QuantizationMixin, ABC):
     """Base class for supervised prototype-based learning models.
 
     Provides the fit/predict/save/load infrastructure. Subclasses implement:
@@ -722,15 +725,22 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         if predict is not None and not getattr(predict, '_decodes_labels', False):
             cls.predict = _decode_predictions(predict)
 
-    def _prepare_labels(self, y):
+    def _prepare_labels(self, y, n_samples=None):
         """Record the classes seen in ``fit`` and return encoded labels.
 
         Sets ``classes_`` (sorted original labels) and ``n_classes_``.
         The returned labels are indices into ``classes_``, which is what
         the losses, pooling and one-hot code throughout the library expect.
+
+        Labels that are not one whole number per sample are refused, and so
+        is a single class for a classifier, which has nothing to separate.
         """
-        y = jnp.asarray(y, dtype=jnp.int32)
+        y = class_labels(y, 'y', n_samples)
         classes = jnp.unique(y)
+        if self._encode_labels and len(classes) < 2:
+            raise ValueError(
+                f"y holds one class only (label {int(classes[0])}); "
+                f"{type(self).__name__} needs samples of at least two classes")
         self.classes_ = classes
         self.n_classes_ = int(len(classes))
         self._labels_are_indices = bool(
@@ -742,7 +752,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
     def _encode_y(self, y):
         """Encode labels with the classes recorded by ``fit``."""
-        y = jnp.asarray(y, dtype=jnp.int32)
+        y = class_labels(y, 'y')
         if (
             not self._encode_labels
             or self.classes_ is None
@@ -1080,7 +1090,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             raise ValueError(f"X must be 2D, got shape {X.shape}")
 
         # Record classes and encode labels to 0..n_classes-1
-        y = self._prepare_labels(y)
+        n_samples = X.shape[0]
+        y = self._prepare_labels(y, n_samples)
 
         # Multi-device sharding setup
         if self.devices is not None:
@@ -1096,7 +1107,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         # Compute sample weights from class_weight if provided
         if sample_weight is not None:
-            self._sample_weight = jnp.asarray(sample_weight, dtype=jnp.float32)
+            self._sample_weight = sample_weights(sample_weight, n_samples)
         elif self.class_weight is not None:
             self._sample_weight = self._compute_sample_weights(y)
         else:
@@ -1105,6 +1116,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         # Validation data
         if validation_data is not None:
             X_val, y_val = validation_data
+            check_finite(X_val, 'the X of validation_data')
             self._val_data = (
                 jnp.asarray(X_val, dtype=jnp.float32),
                 self._encode_y(y_val),
@@ -2002,7 +2014,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
 # --- Unsupervised Base ---
 
-class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, QuantizationMixin, ABC):
+class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, InputCheckMixin,
+                                 QuantizationMixin, ABC):
     """Base class for unsupervised prototype-based topology models.
 
     For NeuralGas, GrowingNeuralGas, KohonenSOM.

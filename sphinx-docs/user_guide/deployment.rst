@@ -8,8 +8,9 @@ JAX or Prosemble.
 Checkpointing and Resume
 ------------------------
 
-Save and load models for persistence. All fitted parameters, optimizer
-state, and hyperparameters are preserved:
+``save`` writes a fitted model to one ``.npz`` file and ``load`` builds it
+again. The file holds everything the predictions depend on: the fitted
+arrays, the settings of the model and the distance it was trained with.
 
 .. code-block:: python
 
@@ -26,6 +27,72 @@ state, and hyperparameters are preserved:
 
    # Resume training from checkpoint
    loaded.fit(X_train, y_train, resume=True)
+
+The file does not hold the settings that only steer the training:
+``optimizer``, ``batch_size``, ``patience``, ``class_weight``,
+``freeze_params`` and ``callbacks``. A loaded model predicts as the saved
+one did, but if you train it further it uses the defaults for these
+unless you set them again:
+
+.. code-block:: python
+
+   loaded.set_params(optimizer='sgd', batch_size=32)
+   loaded.fit(X_train, y_train, resume=True)
+
+For the supervised models the file also holds the state of the optimizer
+(the moment estimates of Adam, for example). ``fit(resume=True)``
+continues from it when it fits the optimizer of the loaded model, and
+starts the optimizer afresh when it does not, for instance after the
+optimizer was changed.
+
+The distance of a loaded model
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A model trained with another distance than the default one keeps it:
+
+.. code-block:: python
+
+   from prosemble.core.distance import manhattan_distance_matrix
+
+   model = GLVQ(n_prototypes_per_class=2, distance_fn=manhattan_distance_matrix)
+   model.fit(X_train, y_train)
+   model.save('manhattan.npz')
+
+   loaded = GLVQ.load('manhattan.npz')
+   loaded.distance_fn is manhattan_distance_matrix      # True
+
+This works for the distance, kernel and similarity functions that come
+with prosemble, also when they are wrapped in ``functools.partial`` with
+numbers or strings as arguments. The file stores their name, not their
+code.
+
+A distance you wrote yourself is not stored. ``save`` warns about it, and
+``load`` stops with an error until you hand the function over:
+
+.. code-block:: python
+
+   def scaled_manhattan(X, W):
+       return 0.5 * manhattan_distance_matrix(X, W)
+
+   model = GLVQ(n_prototypes_per_class=2, distance_fn=scaled_manhattan)
+   model.fit(X_train, y_train)
+   model.save('scaled.npz')            # UserWarning: give it again on load
+
+   GLVQ.load('scaled.npz')             # ValueError
+   loaded = GLVQ.load('scaled.npz', distance_fn=scaled_manhattan)
+
+The reason is safety: a model file you received from somebody else must
+not be able to make Python import and run code. ``load`` only looks up
+names in ``prosemble.core.distance``, ``prosemble.core.kernel`` and
+``prosemble.core.similarities``.
+
+.. note::
+
+   Files written by prosemble 2.5.0 and earlier do not name the distance.
+   They are loaded with the default distance, as those versions did. If
+   such a model was trained with another distance, its predictions after
+   loading are not those of the trained model unless you pass the
+   distance: ``GLVQ.load(path, distance_fn=manhattan_distance_matrix)``.
 
 Model Quantization
 ------------------

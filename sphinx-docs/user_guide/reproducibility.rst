@@ -166,7 +166,7 @@ publish, turn them into errors, so that none is overlooked:
    import warnings
    warnings.simplefilter("error")
 
-Checklist for results you publish
+Before a result goes into a paper
 ---------------------------------
 
 1. Set ``random_seed`` explicitly in every model and every split, and

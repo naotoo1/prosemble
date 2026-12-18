@@ -260,7 +260,7 @@ class IRMA(_FixedMetricGMLVQ):
     prototypes_initializer : str or callable
         Default: ``'class_conditional_mean'`` for one prototype per class,
         so the directions do not depend on the random seed.
-    beta, max_iter, lr, epsilon, random_seed, optimizer, transfer_fn, \
+    beta, max_iter, lr, epsilon, convergence_epochs, random_seed, optimizer, transfer_fn, \
 margin, callbacks, use_scan, batch_size, lr_scheduler, lr_scheduler_kwargs, \
 patience, restore_best, class_weight, gradient_accumulation_steps, ema_decay, \
 freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
@@ -340,7 +340,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
                  epsilon=1e-6, random_seed=42, optimizer='adam',
                  transfer_fn=None, margin=0.0, callbacks=None, use_scan=True,
                  batch_size=None, lr_scheduler=None, lr_scheduler_kwargs=None,
-                 prototypes_initializer=None, patience=None,
+                 prototypes_initializer=None, patience=None, convergence_epochs=5,
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
@@ -366,7 +366,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             optimizer=optimizer, transfer_fn=transfer_fn, margin=margin,
             callbacks=callbacks, use_scan=use_scan, batch_size=batch_size,
             lr_scheduler=lr_scheduler, lr_scheduler_kwargs=lr_scheduler_kwargs,
-            prototypes_initializer=prototypes_initializer, patience=patience,
+            prototypes_initializer=prototypes_initializer, patience=patience, convergence_epochs=convergence_epochs,
             restore_best=restore_best, class_weight=class_weight,
             gradient_accumulation_steps=gradient_accumulation_steps,
             ema_decay=ema_decay, freeze_params=freeze_params,
@@ -374,7 +374,8 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
             gradient_checkpointing=gradient_checkpointing, devices=devices)
         self._round_settings = dict(
             beta=beta, n_prototypes_per_class=n_prototypes_per_class,
-            max_iter=max_iter, lr=lr, epsilon=epsilon, random_seed=random_seed,
+            max_iter=max_iter, lr=lr, epsilon=epsilon,
+            convergence_epochs=convergence_epochs, random_seed=random_seed,
             optimizer=optimizer, transfer_fn=transfer_fn, margin=margin,
             use_scan=use_scan, batch_size=batch_size, lr_scheduler=lr_scheduler,
             lr_scheduler_kwargs=lr_scheduler_kwargs,

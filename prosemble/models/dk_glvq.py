@@ -88,6 +88,10 @@ class DKGLVQ(SupervisedPrototypeModel):
         How to initialize prototypes.
     patience : int, optional
         Epochs with no improvement before stopping.
+    convergence_epochs : int or None
+        Epochs in a row whose loss must change by less than
+        ``epsilon`` before training counts as converged. Default 5;
+        None never ends training for convergence.
     restore_best : bool
         If True, restore best parameters after training.
     class_weight : dict or 'balanced', optional
@@ -128,7 +132,7 @@ class DKGLVQ(SupervisedPrototypeModel):
                  optimizer='adam', transfer_fn=None, margin=0.0,
                  callbacks=None, use_scan=True, batch_size=None,
                  lr_scheduler=None, lr_scheduler_kwargs=None,
-                 prototypes_initializer=None, patience=None,
+                 prototypes_initializer=None, patience=None, convergence_epochs=5,
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
@@ -143,7 +147,7 @@ class DKGLVQ(SupervisedPrototypeModel):
             lr_scheduler=lr_scheduler,
             lr_scheduler_kwargs=lr_scheduler_kwargs,
             prototypes_initializer=prototypes_initializer,
-            patience=patience, restore_best=restore_best,
+            patience=patience, convergence_epochs=convergence_epochs, restore_best=restore_best,
             class_weight=class_weight,
             gradient_accumulation_steps=gradient_accumulation_steps,
             ema_decay=ema_decay, freeze_params=freeze_params,

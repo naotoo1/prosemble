@@ -12,6 +12,7 @@ Both follow prosemble's established patterns:
 
 import functools
 import copy
+import itertools
 import json
 import math
 import warnings
@@ -249,6 +250,13 @@ class SupervisedState(NamedTuple):
     converged: bool
 
 
+# One number per construction of a model. The compiled training loop is
+# cached for each model object; the number is part of the cache key, so a
+# model whose settings were changed (``set_params`` runs the constructor
+# again) is compiled anew instead of training with its earlier settings.
+_SETTINGS_TOKENS = itertools.count()
+
+
 class ScanTrainState(NamedTuple):
     """State for lax.scan-based supervised training loop."""
     params: dict                  # trainable parameters dict
@@ -259,6 +267,8 @@ class ScanTrainState(NamedTuple):
     diverged: jnp.ndarray         # a loss or an update was not finite
     best_params: dict             # finite parameters with the lowest loss
     best_loss: jnp.ndarray        # their loss
+    quiet: jnp.ndarray            # epochs in a row whose loss changed by less than epsilon
+    n_iter: jnp.ndarray           # epochs run before training stopped
 
 
 class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCollectorMixin,
@@ -308,8 +318,19 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         Mini-batch size. If None (default), use full-batch training.
         When set, each epoch iterates over shuffled mini-batches of this size.
     patience : int, optional
-        Number of consecutive epochs with no improvement before stopping.
-        If None (default), stops after a single non-improving step (epsilon check).
+        Early stopping: training ends when the monitored loss (the
+        validation loss if ``validation_data`` is given, the training loss
+        otherwise) has not fallen more than ``epsilon`` below its best
+        earlier value for this many epochs in a row. None (default)
+        switches early stopping off.
+    convergence_epochs : int or None
+        Training counts as converged, and ends, when the training loss has
+        changed by less than ``epsilon`` in each of this many epochs in a
+        row. Default 5. A single small change can occur by chance while the
+        loss is still falling; 1 gives the rule of versions up to 2.5.0,
+        which ended training there. None never ends training for
+        convergence: all ``max_iter`` epochs are run unless ``patience``
+        ends them.
     restore_best : bool
         If True, restore the parameters that achieved the lowest loss
         (or validation loss if validation data is provided). Default: False.
@@ -384,6 +405,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         lr_scheduler_kwargs: dict | None = None,
         prototypes_initializer=None,
         patience: int | None = None,
+        convergence_epochs: int | None = 5,
         restore_best: bool = False,
         class_weight=None,
         gradient_accumulation_steps: int | None = None,
@@ -417,6 +439,10 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         if batch_size is not None and batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+        for name, value in (('patience', patience), ('convergence_epochs', convergence_epochs)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, np.integer))
+                                      or value < 1):
+                raise ValueError(f"{name} must be an integer >= 1 or None, got {value!r}")
 
         self.n_prototypes_per_class = n_prototypes_per_class
         self.max_iter = max_iter
@@ -487,8 +513,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         # Prototype initializer
         self.prototypes_initializer = prototypes_initializer
 
-        # Early stopping
+        self._settings_token = next(_SETTINGS_TOKENS)
+
+        # Early stopping and convergence
         self.patience = patience
+        self.convergence_epochs = convergence_epochs
         self.restore_best = restore_best
 
         # Class weighting
@@ -997,15 +1026,33 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         )
 
     def _check_patience(self, loss_history, patience):
-        """Check if training should stop based on patience.
+        """True if none of the last `patience` epochs improved on the best before.
 
-        Returns True if the last `patience` epochs showed no improvement.
+        An epoch improves if its loss is more than ``epsilon`` below the
+        lowest loss of all epochs before the last `patience`.
         """
-        if len(loss_history) < patience + 1:
+        if len(loss_history) <= patience:
             return False
-        best_recent = min(loss_history[-(patience + 1):-1])
-        # If current loss hasn't improved over the best in the patience window
-        return loss_history[-1] >= best_recent - self.epsilon
+        best = min(loss_history[:-patience])
+        return all(loss >= best - self.epsilon for loss in loss_history[-patience:])
+
+    def _check_converged(self, loss_history):
+        """True if the loss changed by less than epsilon in each of the last epochs.
+
+        The number of epochs is ``convergence_epochs``; None never converges.
+        """
+        epochs = self.convergence_epochs
+        if epochs is None or len(loss_history) <= epochs:
+            return False
+        recent = loss_history[-(epochs + 1):]
+        return all(abs(b - a) < self.epsilon for a, b in zip(recent, recent[1:]))
+
+    def _quiet_epochs(self, quiet, loss, prev_loss):
+        """Scan loops: length of the run of quiet epochs, and whether it is long enough."""
+        quiet = jnp.where(jnp.abs(loss - prev_loss) < self.epsilon, quiet + 1, 0)
+        if self.convergence_epochs is None:
+            return quiet, jnp.array(False)
+        return quiet, quiet >= self.convergence_epochs
 
     def _store_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         """Gather the parameters onto one device, then store the fitted attributes.
@@ -1276,11 +1323,10 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             for c, w in self.class_weight.items() if int(c) in classes
         }
 
-    @partial(jit, static_argnums=(0,))
     def _training_step_scan(self, state, X, y, proto_labels):
-        """Single JIT-compiled training step for lax.scan."""
+        """One training step of the lax.scan loop (compiled as part of it)."""
         params, opt_state, loss, prev_loss, converged = state[:5]
-        diverged, best_params, best_loss = state[5:]
+        diverged, best_params, best_loss, quiet, n_iter = state[5:]
 
         # Compute loss and gradients
         loss_val, grads = self._value_and_grad_fn(params, X, y, proto_labels)
@@ -1293,7 +1339,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         new_params = self._post_update(new_params)
 
         # Check convergence
-        has_converged = converged | (jnp.abs(loss_val - prev_loss) < self.epsilon)
+        quiet, long_enough = self._quiet_epochs(quiet, loss_val, prev_loss)
+        has_converged = converged | long_enough
 
         # Divergence guard: remember the finite parameters with the lowest
         # loss, and stop at the first non-finite loss or update.
@@ -1326,12 +1373,19 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             diverged=diverged | (~converged & ~step_ok),
             best_params=best_params,
             best_loss=best_loss,
+            quiet=quiet,
+            n_iter=n_iter + jnp.where(stopped, 0, 1),
         )
         return new_state, frozen_loss
 
-    @partial(jit, static_argnums=(0,))
     def _fit_scan(self, X, y, params, opt_state, proto_labels):
         """Scan-based training loop (JIT-compiled, no callbacks)."""
+        return self._fit_scan_compiled(
+            self._settings_token, X, y, params, opt_state, proto_labels)
+
+    @partial(jit, static_argnums=(0, 1))
+    def _fit_scan_compiled(self, settings_token, X, y, params, opt_state, proto_labels):
+        """The loop itself; compiled once per model object and set of settings."""
         initial_state = ScanTrainState(
             params=params,
             opt_state=opt_state,
@@ -1341,6 +1395,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             diverged=jnp.array(False),
             best_params=params,
             best_loss=jnp.array(float('inf')),
+            quiet=jnp.array(0),
+            n_iter=jnp.array(0),
         )
 
         def scan_fn(state, _):
@@ -1408,7 +1464,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             X, y, params, opt_state, proto_labels
         )
 
-        n_iter = scan_iterations(loss_history, self.max_iter, self.epsilon)
+        n_iter = final_state.n_iter
 
         self._store_results(
             self._scan_result_params(final_state), proto_labels,
@@ -1470,10 +1526,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
             # Early stopping
             monitor_history = val_loss_history if val_loss_history else loss_history
-            if patience is not None:
-                if self._check_patience(monitor_history, patience):
-                    break
-            elif i > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
+            if patience is not None and self._check_patience(monitor_history, patience):
+                break
+            if self._check_converged(loss_history):
                 break
 
         # Use slow params from lookahead for inference (they generalize better)
@@ -1522,6 +1577,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             diverged=jnp.array(False),
             best_params=params,
             best_loss=jnp.array(float('inf')),
+            quiet=jnp.array(0),
+            n_iter=jnp.array(0),
         )
 
         @partial(jit, static_argnums=())
@@ -1559,9 +1616,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 epoch_loss = jnp.mean(batch_losses)
 
                 # Convergence + freeze
-                has_converged = state.converged | (
-                    jnp.abs(epoch_loss - state.prev_loss) < self.epsilon
-                )
+                quiet, long_enough = self._quiet_epochs(
+                    state.quiet, epoch_loss, state.prev_loss)
+                has_converged = state.converged | long_enough
                 # Divergence guard, per epoch: the mean loss of an epoch is
                 # credited to the parameters at its end.
                 stopped = state.converged | state.diverged
@@ -1591,6 +1648,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                     diverged=state.diverged | (~state.converged & ~epoch_ok),
                     best_params=best_params,
                     best_loss=jnp.where(improved, epoch_loss, state.best_loss),
+                    quiet=quiet,
+                    n_iter=state.n_iter + jnp.where(stopped, 0, 1),
                 )
                 return new_state, frozen_loss
 
@@ -1598,7 +1657,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         final_state, loss_history = _run_scan(initial_state, X, y)
 
-        n_iter = scan_iterations(loss_history, self.max_iter, self.epsilon)
+        n_iter = final_state.n_iter
 
         self._store_results(
             self._scan_result_params(final_state), proto_labels,
@@ -1676,10 +1735,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
             # Early stopping
             monitor_history = val_loss_history if val_loss_history else loss_history
-            if patience is not None:
-                if self._check_patience(monitor_history, patience):
-                    break
-            elif epoch > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
+            if patience is not None and self._check_patience(monitor_history, patience):
+                break
+            if self._check_converged(loss_history):
                 break
 
         final_params = slow_params if slow_params is not None else params
@@ -1906,6 +1964,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             'max_iter': self.max_iter,
             'lr': self.lr,
             'epsilon': self.epsilon,
+            'convergence_epochs': self.convergence_epochs,
             'random_seed': self.random_seed,
             'margin': self.margin,
             'mixed_precision': self.mixed_precision,

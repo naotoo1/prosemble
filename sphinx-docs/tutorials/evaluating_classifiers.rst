@@ -205,16 +205,16 @@ and started again without losing work.
 
    table = study.score_table('accuracy')
    table.models       # ('glvq', 'gmlvq')
-   table.table        # [[0.9098 0.9513]]
+   table.table        # [[0.9098 0.9510]]
 
    study.compare('digits', 'gmlvq', 'glvq', 'balanced_accuracy')
-   # mean_difference=0.0413, std_error=0.0096, statistic=4.28, df=9,
-   # p_value=0.0020
+   # mean_difference=0.0410, std_error=0.0100, statistic=4.10, df=9,
+   # p_value=0.0027
 
 GMLVQ is better by 0.041 on average over the ten folds. ``compare`` tests
 that difference with the corrected resampled t-test, which accounts for
 the training samples that the folds share; the ordinary paired t-test
-would make the difference look more certain than it is. With p = 0.002 the
+would make the difference look more certain than it is. With p = 0.003 the
 metric does help on the digits.
 
 That is a statement about this dataset and these settings. Neither model

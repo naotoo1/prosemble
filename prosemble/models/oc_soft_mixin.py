@@ -272,6 +272,7 @@ class OneClassSoftMixin:
             kwargs['validation_data'] = (X_val, jnp.where(
                 jnp.asarray(y_val) == self._target_label, TARGET, OUTLIER))
 
+        self._calibration_data = X_target
         optimizer = self._optimizer
         scale = self._step_scale(X_target)
         if scale is not None:
@@ -283,8 +284,19 @@ class OneClassSoftMixin:
                 **kwargs)
         finally:
             self._optimizer = optimizer
-        self.threshold_ = jnp.quantile(self.score_samples(X_target), self.nu)
+            self._calibration_data = None
+        self.threshold_ = self._calibrated_threshold(X_target)
         return self
+
+    def _calibrated_threshold(self, X_target):
+        """The score below which a fraction ``nu`` of the targets falls."""
+        return jnp.quantile(self.score_samples(X_target), self.nu)
+
+    def _snapshot(self, params, proto_labels):
+        """As in the base class, with the threshold these parameters give."""
+        snapshot = super()._snapshot(params, proto_labels)
+        snapshot.threshold_ = snapshot._calibrated_threshold(self._calibration_data)
+        return snapshot
 
     #: Parameters measured in the units of the data.
     _data_unit_params = ('prototypes', 'sigmas')

@@ -5,12 +5,13 @@ UnsupervisedPrototypeModel: Base for NeuralGas, GrowingNeuralGas, KohonenSOM.
 
 Both follow prosemble's established patterns:
 - NamedTuple state for JIT compatibility
-- Dual training paths (lax.scan vs Python loop with callbacks)
+- Dual training paths (lax.scan vs Python loops, which also serve callbacks)
 - save/load via NPZ serialization
 - Callback system for visualization/monitoring
 """
 
 import functools
+import copy
 import json
 import math
 import warnings
@@ -288,7 +289,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     margin : float
         Margin for loss computation.
     callbacks : list, optional
-        List of Callback objects.
+        List of Callback objects, called after every epoch. Training then
+        runs in the Python loop, full batch or with mini-batches as set by
+        ``batch_size``.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
         but runs all max_iter iterations even after convergence).
@@ -296,8 +299,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         compute after convergence, but slower per iteration).
         The Python loop is also used automatically when ``patience``,
         ``restore_best``, ``class_weight``, ``ema_decay``, ``lookahead``,
-        ``sample_weight`` or ``validation_data`` is given, because the scan
-        loop does not implement them.
+        ``callbacks``, ``sample_weight`` or ``validation_data`` is given,
+        because the scan loop does not implement them.
     batch_size : int, optional
         Mini-batch size. If None (default), use full-batch training.
         When set, each epoch iterates over shuffled mini-batches of this size.
@@ -1139,10 +1142,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             params = replicate_params(params, self._mesh)
             opt_state = replicate_opt_state(opt_state, self._mesh)
 
-        if self._callbacks:
-            return self._fit_with_callbacks(X, y, params, opt_state, proto_labels)
-        else:
-            return self._fit_loop(X, y, params, opt_state, proto_labels)
+        return self._fit_loop(X, y, params, opt_state, proto_labels)
 
     def partial_fit(self, X, y) -> Self:
         """Perform a single gradient update on the given data.
@@ -1359,15 +1359,18 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             or self.restore_best
             or self.ema_decay is not None
             or self.lookahead is not None
+            or bool(self._callbacks)
         )
 
     def _fit_loop(self, X, y, params, opt_state, proto_labels):
-        """Training loop without callbacks. Routes based on use_scan and batch_size.
+        """Training loop. Routes based on use_scan and batch_size.
 
         The scan loops are a fixed compiled graph and do not implement
         sample weighting, validation monitoring, patience, best-parameter
-        restoring, EMA or lookahead. When any of those is requested the
-        Python loop is used, so the option takes effect.
+        restoring, EMA, lookahead or callbacks. When any of those is
+        requested the Python loop is used, so the option takes effect:
+        the full-batch loop without ``batch_size``, the mini-batch loop
+        with it.
         """
         use_scan = self.use_scan and not self._needs_python_loop()
         if self.batch_size is not None:
@@ -1397,6 +1400,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
     def _fit_loop_python(self, X, y, params, opt_state, proto_labels):
         """Python for-loop training: true early stopping, no wasted compute."""
+        self._notify_fit_start(X)
         loss_history = []
         val_loss_history = []
         best_params = None
@@ -1443,6 +1447,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 if self.restore_best:
                     best_params = jax.tree.map(lambda x: x.copy(), params)
 
+            self._notify_epoch(params, proto_labels, i, loss_val, val_loss)
+
             # Early stopping
             monitor_history = val_loss_history if val_loss_history else loss_history
             if patience is not None:
@@ -1466,6 +1472,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             best_params=best_params,
             best_loss=best_loss,
         )
+        self._notify_end(final_params, proto_labels, i, loss_history)
         return self
 
     def _fit_minibatch_scan(self, X, y, params, opt_state, proto_labels):
@@ -1583,6 +1590,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
     def _fit_minibatch_python(self, X, y, params, opt_state, proto_labels):
         """Mini-batch training with Python for-loop (true early stopping)."""
+        self._notify_fit_start(X)
         n_samples = X.shape[0]
         batch_size = self.batch_size
         key = self.key
@@ -1645,6 +1653,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 if self.restore_best:
                     best_params = jax.tree.map(lambda x: x.copy(), params)
 
+            self._notify_epoch(params, proto_labels, epoch, avg_loss, val_loss)
+
             # Early stopping
             monitor_history = val_loss_history if val_loss_history else loss_history
             if patience is not None:
@@ -1667,99 +1677,52 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             best_params=best_params,
             best_loss=best_loss,
         )
-        return self
-
-    def _fit_with_callbacks(self, X, y, params, opt_state, proto_labels):
-        """Training loop with callback support."""
-        self._notify_fit_start(X)
-        loss_history = []
-        val_loss_history = []
-        best_params = None
-        best_loss = float('inf')
-        patience = self.patience
-        key = self.key
-        ema_params = self._init_ema(params)
-        slow_params = self._init_lookahead(params)
-        guard = _DivergenceGuard(params)
-
-        for i in range(self.max_iter):
-            # Apply sample weighting
-            if self._sample_weight is not None:
-                key, subkey = jax.random.split(key)
-                X_step, y_step = self._get_weighted_data(
-                    X, y, self._sample_weight, subkey
-                )
-            else:
-                X_step, y_step = X, y
-
-            loss_val, grads = self._value_and_grad_fn(
-                params, X_step, y_step, proto_labels
-            )
-            updates, new_opt_state = self._active_optimizer.update(grads, opt_state, params)
-            new_params = self._post_update(optax.apply_updates(params, updates))
-            if guard.check(loss_val, params, new_params):
-                if math.isfinite(float(loss_val)):
-                    loss_history.append(float(loss_val))
-                break
-            loss_history.append(float(loss_val))
-            params, opt_state = new_params, new_opt_state
-            slow_params, params = self._update_lookahead(slow_params, params, i)
-            ema_params = self._update_ema(ema_params, params)
-
-            # Validation loss
-            val_loss = self._compute_val_loss(params, proto_labels)
-            if val_loss is not None:
-                val_loss_history.append(val_loss)
-
-            # Track best model
-            monitor_loss = val_loss if val_loss is not None else float(loss_val)
-            if monitor_loss < best_loss:
-                best_loss = monitor_loss
-                if self.restore_best:
-                    best_params = jax.tree.map(lambda x: x.copy(), params)
-
-            # Notify callbacks
-            info = self._build_info(params, proto_labels, i, loss_val)
-            if val_loss is not None:
-                info['val_loss'] = val_loss
-            self._notify_iteration(info)
-
-            # Early stopping
-            monitor_history = val_loss_history if val_loss_history else loss_history
-            if patience is not None:
-                if self._check_patience(monitor_history, patience):
-                    break
-            elif i > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
-                break
-
-        final_params = slow_params if slow_params is not None else params
-        if ema_params is not None and not (self.restore_best and best_params is not None):
-            final_params = ema_params
-        if guard.diverged:
-            self._warn_diverged()
-            final_params = guard.best_params
-
-        self._store_results(
-            final_params, proto_labels, loss_history, i + 1,
-            opt_state=opt_state,
-            val_loss_history=val_loss_history or None,
-            best_params=best_params,
-            best_loss=best_loss,
-        )
-        info = self._build_info(final_params, proto_labels, i,
-                                loss_history[-1] if loss_history else float('nan'))
-        self._notify_fit_end(info)
+        self._notify_end(final_params, proto_labels, epoch, loss_history)
         return self
 
     def _build_info(self, params, proto_labels, iteration, loss_val):
         """Build info dict for callbacks."""
         return {
-            'prototypes': params['prototypes'],
+            'prototypes': self._info_prototypes(params),
             'prototype_labels': proto_labels,
+            'params': params,
             'iteration': iteration,
             'loss': float(loss_val),
             'max_iter': self.max_iter,
         }
+
+    def _info_prototypes(self, params):
+        """The array that callbacks receive as ``info['prototypes']``."""
+        return params['prototypes']
+
+    def _notify_epoch(self, params, proto_labels, iteration, loss_val, val_loss):
+        """Tell the callbacks that an epoch has ended."""
+        if not self._callbacks:
+            return
+        info = self._build_info(params, proto_labels, iteration, loss_val)
+        if val_loss is not None:
+            info['val_loss'] = val_loss
+        self._notify_iteration(info)
+
+    def _notify_end(self, final_params, proto_labels, iteration, loss_history):
+        """Tell the callbacks that training has ended."""
+        if not self._callbacks:
+            return
+        self._notify_fit_end(self._build_info(
+            final_params, proto_labels, iteration,
+            loss_history[-1] if loss_history else float('nan')))
+
+    def _snapshot(self, params, proto_labels):
+        """A fitted copy of this model that holds ``params``.
+
+        For use during training, when the fitted attributes of the model
+        itself are not set yet: the copy can ``predict``. The model is not
+        changed.
+        """
+        snapshot = copy.copy(self)
+        snapshot._callbacks = []
+        snapshot._store_results(params, proto_labels, [], 0)
+        return snapshot
 
     def _get_quantizable_attrs(self) -> list[str]:
         """Return list of attr names for quantizable parameters.

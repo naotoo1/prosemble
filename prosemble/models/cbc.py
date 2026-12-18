@@ -250,6 +250,9 @@ class CBC(SupervisedPrototypeModel):
         y_one_hot = jax.nn.one_hot(y, self._n_classes)
         return margin_loss(class_probs, y_one_hot, margin=self.margin)
 
+    def _info_prototypes(self, params):
+        return params['components']
+
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         best_params = kwargs.get('best_params')
         if getattr(self, 'restore_best', False) and best_params is not None:

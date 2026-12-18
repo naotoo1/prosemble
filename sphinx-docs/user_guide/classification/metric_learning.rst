@@ -240,6 +240,9 @@ combination can differ from the average of the rows.
 ``model.transform(X)`` gives the coordinates of the samples along the
 directions, for other plots or as input of another classifier.
 
+:doc:`/tutorials/all_relevant_features` goes through an analysis with three
+classes, where a round uses more than one direction.
+
 **Classify with one round.** ``round_model(r)`` returns the classifier of round
 :math:`r`, a :class:`GMLVQ` that was trained with the earlier directions
 blocked. It is useful when the features of a later round are easier to

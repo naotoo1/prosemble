@@ -266,6 +266,24 @@ Unreleased
   state. A quantized file no longer contains the state of the optimizer.
   Quantized files of earlier versions are read with their scale.
 
+**Documentation**
+
+* Three tutorials: :doc:`/tutorials/all_relevant_features` (IRMA on the
+  wine data, with three classes), :doc:`/tutorials/evaluating_classifiers`
+  (accuracy per epoch, confusion matrix and a study of two models on the
+  handwritten digits) and :doc:`/tutorials/reproducible_model` (run
+  record, save and load, further training, the three storage formats).
+  Their figures and numbers come from ``make_figures.py``.
+* Six example scripts for the same tools: ``irma_wine.py``,
+  ``evaluation_digits.py``, ``model_selection_iris.py``, ``study_iris.py``,
+  ``reproducibility_iris.py`` and ``save_load_quantize_iris.py``.
+* :doc:`/getting_started/choosing_a_model` names :class:`IRMA` and says
+  how to tune, evaluate and compare a model. The start page links to the
+  guides on evaluation, studies and reproducibility.
+* The training guide described an iteration with ``batch_size`` as one
+  batch. It is an epoch: one pass through all batches. The guide now also
+  names every option that selects the Python loop.
+
 2.5.0 (2026-11-18)
 ------------------
 

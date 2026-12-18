@@ -69,7 +69,9 @@ Why Prosemble
    .. grid-item-card:: :octicon:`eye` Interpretable by design
 
       A decision is a comparison with prototypes that live in the data
-      space. Learned relevances and metrics show which features matter.
+      space. Learned relevances and metrics show which features matter,
+      and IRMA finds, round by round, the further directions that separate
+      the classes, not only the strongest one.
 
    .. grid-item-card:: :octicon:`stack` Over 130 models
 
@@ -96,6 +98,29 @@ Why Prosemble
 
       Save and load, quantize, export a compiled JAX function, or export
       to ONNX to run without JAX.
+
+   .. grid-item-card:: :octicon:`search` See what a model learned
+      :link: user_guide/model_selection
+      :link-type: doc
+
+      Confusion matrix, recall and precision per class, balanced
+      accuracy, relevance profiles and training curves, as numbers and
+      as figures.
+
+   .. grid-item-card:: :octicon:`git-compare` Compare models fairly
+      :link: user_guide/studies
+      :link-type: doc
+
+      A study trains every model on the same splits, stores every
+      prediction, and continues where it stopped after an interruption.
+
+   .. grid-item-card:: :octicon:`verified` Results you can reproduce
+      :link: user_guide/reproducibility
+      :link-type: doc
+
+      A run record holds the versions, settings, seed and fingerprints
+      of data, splits and model, so a result can be checked on another
+      machine.
 
 .. rst-class:: pr-section-title
 

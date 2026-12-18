@@ -270,6 +270,9 @@ Evaluate on data that played no part in training or in choosing the
 settings. If the same test set was used to choose them, the scores are too
 high; use nested cross-validation (above) for the estimate.
 
+:doc:`/tutorials/evaluating_classifiers` goes through an evaluation with
+ten classes, from the accuracy per epoch to the confusion matrix.
+
 Comparing models over many datasets
 -----------------------------------
 

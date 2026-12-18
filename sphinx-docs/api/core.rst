@@ -113,13 +113,14 @@ Persistence and export
    :widths: 30 70
 
    * - :doc:`prosemble.core.serialization <core/serialization>`
-     - Unified save/load serialization for all prosemble model families.
+     - ``save`` and ``load`` of every model, with the distance it was trained with.
    * - :doc:`prosemble.core.reproducibility <core/reproducibility>`
      - Fingerprints of parameters and data, the record of a run, comparison of two models.
    * - :doc:`prosemble.core.study <core/study>`
      - Many training runs kept on disk, continued after an interruption and compared.
    * - :doc:`prosemble.core.quantization <core/quantization>`
-     - Shared mixins for model base classes.
+     - The settings interface of the models (``get_params``, ``set_params``) and
+       quantization: storing fitted parameters with fewer bits.
    * - :doc:`prosemble.core.onnx_export <core/onnx_export>`
      - ONNX export for prosemble prototype-based models.
 
@@ -130,7 +131,7 @@ Callbacks and visualization
    :widths: 30 70
 
    * - :doc:`prosemble.core.callbacks <core/callbacks>`
-     - Callback system for clustering model training.
+     - Callbacks during training, among them the accuracy after every epoch.
    * - :doc:`prosemble.core.vis <core/vis>`
      - Visualization utilities for prosemble models.
    * - :doc:`prosemble.core.visualizer <core/visualizer>`

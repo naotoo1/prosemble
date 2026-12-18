@@ -22,6 +22,19 @@ code.
 
       Which measurements tell three wine cultivars apart, and a 2-D view of the data as the classifier sees it.
 
+   .. grid-item-card:: Features a single model leaves out
+      :link: all_relevant_features
+      :link-type: doc
+      :class-card: pr-gallery-card
+
+      .. image:: /_static/figures/tutorial-directions-light.png
+         :class: only-light
+
+      .. image:: /_static/figures/tutorial-directions-dark.png
+         :class: only-dark
+
+      IRMA on the wine data: measurements that one model ignores and that still tell the cultivars apart.
+
    .. grid-item-card:: Calibrated probabilities and rejection
       :link: probabilities
       :link-type: doc
@@ -139,10 +152,37 @@ code.
 
       A tree in the Poincaré disk, where prototypes find the common ancestors.
 
+   .. grid-item-card:: Evaluating and comparing classifiers
+      :link: evaluating_classifiers
+      :link-type: doc
+      :class-card: pr-gallery-card
+
+      .. image:: /_static/figures/thumb-evaluation-curves-light.png
+         :class: only-light
+
+      .. image:: /_static/figures/thumb-evaluation-curves-dark.png
+         :class: only-dark
+
+      Training curves, the confusion matrix, and a test of whether one model beats another.
+
+   .. grid-item-card:: A model you can hand on
+      :link: reproducible_model
+      :link-type: doc
+      :class-card: pr-gallery-card
+
+      .. image:: /_static/figures/thumb-storage-light.png
+         :class: only-light
+
+      .. image:: /_static/figures/thumb-storage-dark.png
+         :class: only-dark
+
+      Record a run, save and load the model, shrink the file, and check that nothing changed.
+
 .. toctree::
    :hidden:
 
    interpretable_classification
+   all_relevant_features
    probabilities
    anomaly_detection
    clustering
@@ -152,10 +192,33 @@ code.
    rotations
    subspaces
    hyperbolic
+   evaluating_classifiers
+   reproducible_model
 
 More examples
 -------------
 
 The `examples directory <https://github.com/naotoo1/prosemble/tree/main/examples>`_
-of the repository has a short script for most models, each on the Iris
-data.
+of the repository has a short script for most models, most of them on the
+Iris data, and scripts for the tools around the models:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Script
+     - What it shows
+   * - ``irma_wine.py``
+     - the rounds of IRMA, their relevances and the combined classifier
+   * - ``evaluation_digits.py``
+     - accuracy per epoch, confusion matrix, recall and precision per class
+   * - ``model_selection_iris.py``
+     - repeated cross-validation, random search, nested cross-validation
+   * - ``study_iris.py``
+     - a study that is stopped and continued, and the test between two
+       models
+   * - ``reproducibility_iris.py``
+     - fingerprints, the comparison of two fitted models, the run record
+   * - ``save_load_quantize_iris.py``
+     - a custom distance kept on load, further training, the three storage
+       formats

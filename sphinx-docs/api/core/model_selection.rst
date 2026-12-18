@@ -12,5 +12,22 @@
    :toctree: ../generated/
 
    GridSearchCV
+   RandomizedSearchCV
    clone
    cross_val_score
+   cross_val_predict
+   nested_cross_val_score
+   NestedCVResult
+
+.. rubric:: Splitters
+
+.. autosummary::
+   :toctree: ../generated/
+
+   KFold
+   StratifiedKFold
+   RepeatedKFold
+   RepeatedStratifiedKFold
+   LeaveOneOut
+   GroupKFold
+   TimeSeriesSplit

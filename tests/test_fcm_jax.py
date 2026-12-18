@@ -374,21 +374,19 @@ class TestFCMReproducibility:
 
         np.testing.assert_allclose(centroids1, centroids2, rtol=1e-5)
 
-    def test_different_seed_different_result(self):
-        """Test that different seeds give different results."""
-        X = jnp.array(np.random.randn(50, 5).astype(np.float32))
+    def test_different_seed_different_start(self):
+        """The seed decides where the fit starts.
 
-        # First run
-        model1 = FCM(n_clusters=3, random_seed=42)
-        model1.fit(X)
-        centroids1 = model1.centroids_
+        Compared after one iteration, on fixed data: two starts may well
+        end in the same minimum, so the converged centroids of two seeds
+        can be equal and say nothing about whether the seed was used.
+        """
+        X = jnp.array(
+            np.random.default_rng(0).standard_normal((50, 5)).astype(np.float32))
 
-        # Second run with different seed
-        model2 = FCM(n_clusters=3, random_seed=123)
-        model2.fit(X)
-        centroids2 = model2.centroids_
+        centroids1 = FCM(n_clusters=3, random_seed=42, max_iter=1).fit(X).centroids_
+        centroids2 = FCM(n_clusters=3, random_seed=123, max_iter=1).fit(X).centroids_
 
-        # Should be different (very unlikely to be same)
         assert not jnp.allclose(centroids1, centroids2, rtol=1e-3)
 
 

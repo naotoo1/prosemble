@@ -89,8 +89,33 @@ Unreleased
   validation loss per epoch) and ``plot_relevances`` (feature relevances as
   sorted bars for every model with a relevance vector or matrix).
 
+**Changed behaviour**
+
+* Supervised models end training for convergence after five epochs in a
+  row whose loss changed by less than ``epsilon``, where they ended at
+  the first such epoch. A single small change occurs by chance while the
+  loss is still falling: of 36 trainings of GLVQ, GRLVQ and GMLVQ the old
+  rule ended 29 early, with a test accuracy up to 0.019 away from that of
+  the full training; the new rule ended 20, all with the accuracy of the
+  full training. The number of epochs is the new setting
+  ``convergence_epochs`` of every supervised model: 5 by default, 1 for
+  the earlier rule, None to always run ``max_iter`` epochs. Trainings
+  that ended early by chance now run longer, and their results can
+  change slightly.
+
 **Fixes**
 
+* ``patience`` waited for one epoch, whatever its value: training ended
+  at the first epoch that did not improve on the epoch before, so
+  ``patience=5`` and ``patience=50`` stopped at the same epoch as the
+  default. It now ends training when the monitored loss has not fallen
+  more than ``epsilon`` below its best earlier value for that many epochs
+  in a row.
+* A setting changed with ``set_params`` on a model that had been fitted
+  was ignored by the next ``fit`` in the compiled full-batch loop, which
+  went on with the learning rate, ``epsilon``, ``max_iter`` and margin of
+  the first fit. Cross-validation and grid search were not affected,
+  because they train copies.
 * ``confusion_matrix_jax`` raises an error for labels that are not integers
   in ``[0, n_classes)``. It used to return a matrix of zeros for such
   labels, for example for the classes 5, 7 and 9, without any notice.

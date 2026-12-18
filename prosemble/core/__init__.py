@@ -33,7 +33,12 @@ from .losses import (
     neural_gas_energy,
 )
 from .pipeline import Pipeline, StandardScaler, MinMaxScaler, PCA, TransformerMixin
-from .model_selection import GridSearchCV, cross_val_score, clone
+from .model_selection import (
+    GridSearchCV, RandomizedSearchCV, cross_val_score, cross_val_predict, clone,
+    nested_cross_val_score, NestedCVResult,
+    KFold, StratifiedKFold, RepeatedKFold, RepeatedStratifiedKFold,
+    LeaveOneOut, GroupKFold, TimeSeriesSplit,
+)
 from .protocols import (
     Manifold, CallbackLike,
     DistanceMatrixFn, DistancePairwiseFn,
@@ -96,7 +101,10 @@ __all__ = _distance_all + [
     # Pipeline & Transformers
     'Pipeline', 'StandardScaler', 'MinMaxScaler', 'PCA', 'TransformerMixin',
     # Model Selection
-    'GridSearchCV', 'cross_val_score', 'clone',
+    'GridSearchCV', 'RandomizedSearchCV', 'cross_val_score', 'clone',
+    'cross_val_predict', 'nested_cross_val_score', 'NestedCVResult',
+    'KFold', 'StratifiedKFold', 'RepeatedKFold', 'RepeatedStratifiedKFold',
+    'LeaveOneOut', 'GroupKFold', 'TimeSeriesSplit',
     # Protocols & type aliases
     'Manifold', 'CallbackLike',
     'DistanceMatrixFn', 'DistancePairwiseFn',

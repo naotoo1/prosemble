@@ -215,6 +215,61 @@ all the data. With ``n_iter=10`` the inner search is a
 :class:`~model_selection.RandomizedSearchCV` over ten settings, and the
 dictionary may hold distributions.
 
+Evaluating one classifier
+-------------------------
+
+An accuracy hides which classes are confused.
+:func:`~evaluation.evaluate` predicts a dataset with a fitted model and
+returns the confusion matrix with the scores that follow from it:
+
+.. code-block:: python
+
+   from prosemble.core.evaluation import evaluate
+   from prosemble.core.utils import train_test_split_jax
+
+   X_train, X_test, y_train, y_test = train_test_split_jax(
+       data.input_data, data.labels, test_size=0.3, random_seed=0)
+   pipe.fit(X_train, y_train)
+
+   result = evaluate(pipe, X_test, y_test, class_names=["malignant", "benign"])
+   result.summary()     # accuracy 0.976, balanced accuracy 0.969, n 170
+   result.matrix        # [[ 61   4]     rows: true class
+                        #  [  0 105]]    columns: predicted class
+   result.recall        # [0.938 1.   ]  share of each true class found
+   result.precision     # [1.    0.963] share of each prediction that is right
+   result.f1            # [0.968 0.981]
+   result.normalized    # the matrix with every row divided by its sum
+
+Here all four errors are malignant samples predicted as benign: the
+accuracy of 0.976 does not show that, the recall of 0.938 for the first
+class does.
+
+:func:`~evaluation.confusion_matrix` takes true and predicted labels
+directly. The labels can be of any kind (strings, or integers that do not
+start at 0), and ``labels=`` fixes the order of the classes or adds one
+that is absent from the data. Two rules keep the numbers honest:
+
+* A score that would divide by zero is NaN, not 0. A class without samples
+  has no recall and a class that was never predicted has no precision.
+  ``balanced_accuracy`` is the mean recall over the classes that have
+  samples.
+* A label in the data that is not among ``labels`` is an error. It would
+  otherwise be left out of the counts without notice.
+
+:func:`~vis.plot_confusion_matrix` draws the result, with the counts or,
+with ``normalized=True``, the share of each true class in every cell:
+
+.. code-block:: python
+
+   from prosemble.core.vis import plot_confusion_matrix
+
+   fig = plot_confusion_matrix(result, normalized=True)
+   fig.savefig("confusion.pdf")
+
+Evaluate on data that played no part in training or in choosing the
+settings. If the same test set was used to choose them, the scores are too
+high; use nested cross-validation (above) for the estimate.
+
 Comparing models over many datasets
 -----------------------------------
 

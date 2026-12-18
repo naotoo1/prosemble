@@ -296,37 +296,61 @@ def balanced_accuracy_score_jax(y_true: chex.Array, y_pred: chex.Array) -> float
 
 def confusion_matrix_jax(y_true: chex.Array, y_pred: chex.Array, n_classes: int) -> chex.Array:
     """
-    Compute confusion matrix.
+    Compute the confusion matrix for labels ``0, 1, ..., n_classes - 1``.
+
+    For labels of any other kind (strings, integers that do not start at
+    0), and for recall, precision and the row-normalised matrix, use
+    :func:`prosemble.core.evaluation.confusion_matrix`.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        True labels
+        True labels, integers in ``[0, n_classes)``
     y_pred : array-like of shape (n_samples,)
-        Predicted labels
+        Predicted labels, integers in ``[0, n_classes)``
     n_classes : int
         Number of classes
 
     Returns
     -------
     conf_matrix : array-like of shape (n_classes, n_classes)
-        Confusion matrix
+        ``conf_matrix[i, j]`` is the number of samples of true class ``i``
+        predicted as class ``j``
+
+    Raises
+    ------
+    ValueError
+        If a label is not an integer in ``[0, n_classes)``. Such labels
+        match no cell of the matrix and would be left out of the counts.
 
     Examples
     --------
     >>> y_true = jnp.array([0, 1, 2, 0, 1, 2])
     >>> y_pred = jnp.array([0, 2, 2, 0, 0, 1])
     >>> confusion_matrix_jax(y_true, y_pred, n_classes=3)
+    Array([[2, 0, 0],
+           [1, 0, 1],
+           [0, 1, 1]], dtype=int32)
     """
-    conf_matrix = jnp.zeros((n_classes, n_classes), dtype=jnp.int32)
-
-    for i in range(n_classes):
-        for j in range(n_classes):
-            conf_matrix = conf_matrix.at[i, j].set(
-                jnp.sum((y_true == i) & (y_pred == j))
-            )
-
-    return conf_matrix
+    hint = "; use prosemble.core.evaluation.confusion_matrix for labels of any kind"
+    arrays = []
+    for name, values in (('y_true', y_true), ('y_pred', y_pred)):
+        try:
+            values = jnp.asarray(values)
+        except TypeError as error:
+            raise ValueError(
+                f"{name} must hold integers in [0, {n_classes}){hint}") from error
+        if not isinstance(values, jax.core.Tracer):
+            whole = jnp.issubdtype(values.dtype, jnp.integer) or jnp.issubdtype(
+                values.dtype, jnp.bool_) or bool(jnp.all(values == jnp.round(values)))
+            if not whole or (values.size and (
+                    int(values.min()) < 0 or int(values.max()) >= n_classes)):
+                raise ValueError(
+                    f"{name} must hold integers in [0, {n_classes}){hint}")
+        arrays.append(values.astype(jnp.int32))
+    cell = arrays[0] * n_classes + arrays[1]
+    counts = jnp.bincount(cell, length=n_classes * n_classes)
+    return counts.reshape(n_classes, n_classes).astype(jnp.int32)
 
 
 def shuffle_jax(X: chex.Array, y: chex.Array | None = None,

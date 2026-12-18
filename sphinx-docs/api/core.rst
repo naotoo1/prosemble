@@ -79,7 +79,8 @@ Reliability and evaluation
    * - :doc:`prosemble.core.reject <core/reject>`
      - Reject option with calibrated uncertainty for prototype classifiers.
    * - :doc:`prosemble.core.evaluation <core/evaluation>`
-     - Statistics for comparing classifiers over several datasets.
+     - Confusion matrix and per-class scores of a classifier; statistics
+       for comparing classifiers over several datasets.
 
 Pipelines and model selection
 -----------------------------

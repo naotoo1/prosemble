@@ -31,11 +31,39 @@ class MetadataCollectorMixin:
         cls._all_hyperparams = tuple(all_hp)
         cls._all_fitted_array_names = tuple(all_fa)
 
+    @classmethod
+    def _constructor_parameters(cls):
+        """Names and defaults of the settings the constructor accepts.
+
+        These are the parameters of ``__init__`` and, as long as an
+        ``__init__`` takes ``**kwargs`` and hands them on, those of the next
+        ``__init__`` in the method resolution order. A constructor without
+        ``**kwargs`` ends the chain: what its parents accept beyond it
+        cannot be given to this class.
+        """
+        found = {}
+        for klass in cls.__mro__:
+            init = klass.__dict__.get('__init__')
+            if init is None or klass is object:
+                continue
+            hands_on = False
+            for name, parameter in inspect.signature(init).parameters.items():
+                if name == 'self' or parameter.kind == parameter.VAR_POSITIONAL:
+                    continue
+                if parameter.kind == parameter.VAR_KEYWORD:
+                    hands_on = True
+                elif name not in found:
+                    found[name] = parameter.default
+            if not hands_on:
+                break
+        return found
+
     def get_params(self, deep=True):
         """Get parameters for this estimator.
 
-        Follows the sklearn estimator protocol by inspecting ``__init__``
-        signatures across the MRO.
+        The settings the constructor accepts, with their current values:
+        ``type(model)(**model.get_params())`` builds an equal, unfitted
+        model.
 
         Parameters
         ----------
@@ -47,23 +75,17 @@ class MetadataCollectorMixin:
         dict
             Parameter names mapped to their values.
         """
-        params = {}
-        for klass in type(self).__mro__:
-            init = getattr(klass, '__init__', None)
-            if init is None:
-                continue
-            sig = inspect.signature(init)
-            for name, p in sig.parameters.items():
-                if name == 'self' or p.kind in (
-                    p.VAR_POSITIONAL, p.VAR_KEYWORD,
-                ):
-                    continue
-                if name not in params:
-                    params[name] = getattr(self, name, p.default)
-        return params
+        return {name: getattr(self, name, default)
+                for name, default in self._constructor_parameters().items()}
 
     def set_params(self, **params):
-        """Set parameters on this estimator.
+        """Change settings of this estimator.
+
+        The constructor is run again with the current settings and the
+        changed ones, so a changed setting is checked like a constructor
+        argument and everything built from the settings (the optimizer, the
+        random key) is built anew: ``model.set_params(lr=0.1)`` trains like
+        a model constructed with ``lr=0.1``. What was fitted is kept.
 
         Parameters
         ----------
@@ -73,15 +95,38 @@ class MetadataCollectorMixin:
         Returns
         -------
         self
+
+        Raises
+        ------
+        ValueError
+            For a name that is not a parameter of the estimator. A value
+            the constructor refuses raises what the constructor raises. In
+            both cases the estimator is left unchanged.
         """
         valid = self.get_params()
-        for key, value in params.items():
+        for key in params:
             if key not in valid:
                 raise ValueError(
                     f"Invalid parameter '{key}' for {type(self).__name__}. "
                     f"Valid parameters: {sorted(valid.keys())}"
                 )
-            setattr(self, key, value)
+        if not params:
+            return self
+
+        settings = {**valid, **params}
+        before = dict(vars(self))
+        try:
+            type(self).__init__(self, **settings)
+        except Exception:
+            vars(self).clear()
+            vars(self).update(before)
+            raise
+        now = vars(self)
+        for name, old in before.items():
+            # what fit() has stored: absent after construction, or reset to None by it
+            if name not in now or (now[name] is None and old is not None
+                                   and name not in settings):
+                now[name] = old
         return self
 
 

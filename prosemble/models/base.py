@@ -108,6 +108,7 @@ class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, Quantizati
         self.save_plot_path = save_plot_path
 
         # Callback system
+        self.callbacks = callbacks
         self._callbacks = list(callbacks or [])
         if plot_steps:
             from prosemble.core.callbacks import VisualizationCallback

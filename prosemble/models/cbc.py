@@ -182,10 +182,12 @@ class CBC(SupervisedPrototypeModel):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.n_components = n_components
+        self.n_classes = n_classes
         self._n_classes = n_classes
         self.sigma = sigma
         self.components_initializer = components_initializer
         self.reasonings_initializer = reasonings_initializer
+        self.similarity_fn = similarity_fn
         if similarity_fn is not None:
             self._similarity_fn = similarity_fn
         else:

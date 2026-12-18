@@ -436,6 +436,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self.transfer_fn = transfer_fn
 
         # Optimizer (the learning rate is the schedule when one is given)
+        self.optimizer = optimizer
         self._optimizer_spec = optimizer
         self.lr_scheduler = lr_scheduler
         self.lr_scheduler_kwargs = lr_scheduler_kwargs or {}
@@ -491,6 +492,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self.class_weight = class_weight
 
         # Callbacks
+        self.callbacks = callbacks
         self._callbacks = list(callbacks or [])
 
         # Training mode
@@ -900,6 +902,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             return optimizer
         import optax
         frozen = set(self.freeze_params)
+        unknown = sorted(frozen - set(params))
+        if unknown:
+            raise ValueError(
+                f"freeze_params names {unknown}, which {type(self).__name__} does "
+                f"not train. Its parameters are {sorted(params)}.")
         return optax.chain(
             optax.masked(optimizer, {k: k not in frozen for k in params}),
             optax.masked(optax.set_to_zero(), {k: k in frozen for k in params}),
@@ -2057,6 +2064,7 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Qua
             distance_fn = squared_euclidean_distance_matrix
         self.distance_fn = distance_fn
 
+        self.callbacks = callbacks
         self._callbacks = list(callbacks or [])
         self.use_scan = use_scan
         self.patience = patience

@@ -326,8 +326,17 @@ class HeskesSOM(UnsupervisedPrototypeModel):
         bmu_indices = jnp.argmin(weighted_cost, axis=1)
         return self._grid_positions[bmu_indices]
 
+    @classmethod
+    def _pre_load_construct(cls, hyperparams, metadata):
+        # The number of prototypes follows from the grid. Files written
+        # before it was left out of the settings still name it.
+        hyperparams = super()._pre_load_construct(hyperparams, metadata)
+        hyperparams.pop('n_prototypes', None)
+        return hyperparams
+
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
+        hp.pop('n_prototypes', None)
         hp.update({
             'grid_height': self.grid_height,
             'grid_width': self.grid_width,

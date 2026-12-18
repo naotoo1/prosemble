@@ -198,6 +198,31 @@ Unreleased
   as before, with the default distance; for a model that was trained with
   another one, give it to ``load``.
 
+* Every model can be saved and loaded, and the loaded model has all that
+  the trained one had. This failed, each time with an error, for:
+
+  - :class:`LVQMLN`, :class:`PLVQ`, :class:`SiameseGLVQ`,
+    :class:`SiameseGMLVQ`, :class:`SiameseGTLVQ`, :class:`ImageGLVQ`,
+    :class:`ImageGMLVQ`, :class:`ImageGTLVQ` and :class:`ImageCBC`: the
+    weights of their network were not written to the file, so a loaded
+    model raised ``NotFittedError`` at the first prediction. They are now
+    in the file, and training continued after ``load`` gives the same
+    parameters as training continued in memory. A file of these models
+    written by 2.5.0 or earlier cannot be restored; ``load`` says so
+    instead of returning a model that cannot predict.
+  - :class:`KohonenSOM`, :class:`HeskesSOM`, :class:`DKKohonenSOM` and
+    :class:`DKHeskesSOM`: ``load`` stopped with a ``TypeError``. Their
+    files from earlier versions can be loaded now.
+  - :class:`GrowingNeuralGas`: ``save`` stopped with a ``TypeError``. The
+    same happened to any model that was given a NumPy number as a
+    setting, such as ``lr=np.float32(0.01)``.
+
+  Fitted attributes that were absent after ``load`` are restored:
+  ``history_`` of eleven fuzzy clustering models, ``gamma_`` of the
+  Riemannian neural-gas models, ``best_loss_``, and ``loss_history_`` and
+  ``n_iter_`` of :class:`OCAlignmentDensity`. ``save`` now writes every
+  fitted attribute of a model, whether or not its class lists it.
+
 2.5.0 (2026-11-18)
 ------------------
 

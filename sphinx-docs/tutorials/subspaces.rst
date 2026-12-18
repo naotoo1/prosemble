@@ -80,7 +80,7 @@ representations remove the ambiguity:
 * the Grassmannian itself, with :class:`RiemannianSRNG`.
 
 Both reach 0.85 to 0.89 with 40 to 80 sets per class. On this data GLVQ on
-the projection matrices is slightly more accurate (0.888 against 0.854
+the projection matrices is slightly more accurate (0.887 against 0.855
 with 80 sets per class); the Riemannian model works with far fewer numbers
 (a 10 × 2 basis instead of a 10 × 10 matrix) and its prototypes are
 subspaces that can be compared through their principal angles.
@@ -95,16 +95,16 @@ subspaces that can be compared through their principal angles.
      - RiemannianSRNG on Gr(10, 2)
    * - 10
      - 0.384
-     - 0.799
-     - 0.777
+     - 0.800
+     - 0.774
    * - 40
-     - 0.459
+     - 0.457
      - 0.869
-     - 0.858
+     - 0.855
    * - 80
-     - 0.475
-     - 0.888
-     - 0.854
+     - 0.478
+     - 0.887
+     - 0.855
 
 :class:`RiemannianRSLVQ`, with a single width for all its Gaussian
 components, reached 0.77 with 40 sets per class here; the GLVQ-type cost

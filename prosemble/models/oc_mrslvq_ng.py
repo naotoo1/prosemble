@@ -111,6 +111,10 @@ class OCMRSLVQ_NG(OCRSLVQNGMixin, OCMRSLVQ):
         Number of consecutive epochs with no improvement before stopping.
         If None (default), stops after a single non-improving step (epsilon
         check). Requires use_scan=False for true early stopping.
+    convergence_epochs : int or None
+        Epochs in a row whose loss must change by less than
+        ``epsilon`` before training counts as converged. Default 5;
+        None never ends training for convergence.
     restore_best : bool
         If True, restore the parameters that achieved the lowest loss
         (or validation loss if validation data is provided). Default: False.
@@ -231,6 +235,10 @@ class OCLMRSLVQ_NG(OCRSLVQNGMixin, OCLMRSLVQ):
         Number of consecutive epochs with no improvement before stopping.
         If None (default), stops after a single non-improving step (epsilon
         check). Requires use_scan=False for true early stopping.
+    convergence_epochs : int or None
+        Epochs in a row whose loss must change by less than
+        ``epsilon`` before training counts as converged. Default 5;
+        None never ends training for convergence.
     restore_best : bool
         If True, restore the parameters that achieved the lowest loss
         (or validation loss if validation data is provided). Default: False.

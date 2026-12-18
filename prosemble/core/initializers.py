@@ -403,3 +403,36 @@ def pure_positive_reasonings_init(n_components, n_classes, key=None):
         reasonings = reasonings.at[i, c, 0].set(1.0)  # positive evidence
         reasonings = reasonings.at[i, c, 1].set(0.0)  # no negative evidence
     return reasonings
+
+
+def kmeans_plusplus_centroids(X, n_clusters, key):
+    """Choose ``n_clusters`` rows of ``X`` as starting centroids (k-means++).
+
+    The first centroid is a row drawn uniformly. Each further one is drawn
+    with probability proportional to the squared distance to the nearest
+    centroid chosen so far, so the start is spread over the data.
+
+    Parameters
+    ----------
+    X : array of shape (n_samples, n_features)
+    n_clusters : int
+    key : jax.random.PRNGKey
+
+    Returns
+    -------
+    centroids : array of shape (n_clusters, n_features)
+    """
+    X = jnp.asarray(X)
+    n_samples = X.shape[0]
+    key, subkey = jax.random.split(key)
+    chosen = [int(jax.random.choice(subkey, n_samples))]
+    for _ in range(n_clusters - 1):
+        difference = X[:, None, :] - X[jnp.asarray(chosen)][None, :, :]
+        nearest = jnp.min(jnp.sum(difference ** 2, axis=2), axis=1)
+        total = jnp.sum(nearest)
+        # All rows equal to a chosen centroid: draw uniformly
+        probabilities = jnp.where(total > 0, nearest / jnp.maximum(total, 1e-30),
+                                  1.0 / n_samples)
+        key, subkey = jax.random.split(key)
+        chosen.append(int(jax.random.choice(subkey, n_samples, p=probabilities)))
+    return X[jnp.asarray(chosen)]

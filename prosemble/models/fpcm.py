@@ -263,7 +263,7 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
 
         .. math::
 
-            u_{ij} = \\frac{1}{\\sum_k \\left(\\frac{d_{ij}}{d_{ik}}\\right)^{2/(m-1)}}
+            u_{ij} = \\frac{1}{\\sum_k \\left(\\frac{d_{ij}^2}{d_{ik}^2}\\right)^{1/(m-1)}}
 
         Args:
             X: Input data, shape (n_samples, n_features)
@@ -279,8 +279,8 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
         # Add small epsilon to avoid division by zero
         D_sq = jnp.maximum(D_sq, 1e-10)
 
-        # Compute power for FCM update
-        power = 2.0 / (fuzzifier - 1.0)
+        # The distances are squared, so the exponent is 1/(m-1)
+        power = 1.0 / (fuzzifier - 1.0)
 
         # Compute distance ratios: (d_ij / d_ik)^power for all k
         # For each i,j: sum over k of (D[i,j] / D[i,k])^power

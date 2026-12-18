@@ -263,11 +263,48 @@ the training loss still falls is the sign of overfitting:
 
    fig = plot_training_curves(model)
 
-Patience-Based Early Stopping
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When training ends
+~~~~~~~~~~~~~~~~~~
 
-Stop training early when no improvement is observed for a given
-number of consecutive iterations:
+A supervised model trains for at most ``max_iter`` epochs. Two settings
+can end the training before that.
+
+**Convergence.** Training counts as converged when the training loss has
+changed by less than ``epsilon`` in each of the last
+``convergence_epochs`` epochs. The default is 5.
+
+One epoch is not enough to tell. With Adam the loss falls in steps of
+uneven size, and a single step below ``epsilon`` occurs by chance while
+the loss is still falling. In 36 trainings of GLVQ, GRLVQ and GMLVQ on
+four datasets, a rule of one epoch ended 29 before epoch 1000, and at the
+stop the test accuracy differed from that of the full training by up to
+0.019. The rule of five epochs ended 20, each with the test accuracy of
+the full training.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Setting
+     - Training ends
+   * - ``convergence_epochs=5`` (default)
+     - after five epochs in a row with a loss change below ``epsilon``
+   * - ``convergence_epochs=1``
+     - at the first such epoch, the rule of versions up to 2.5.0
+   * - ``convergence_epochs=None``
+     - never for convergence: all ``max_iter`` epochs are run
+
+With mini-batches the loss of an epoch is noisy and seldom stays within
+``epsilon`` for five epochs. Such a training usually runs all its epochs.
+
+**Patience.** ``patience`` ends the training when the loss has stopped
+improving, whether it stands still or rises: the monitored loss has then
+not fallen more than ``epsilon`` below its best earlier value for
+``patience`` epochs in a row. The monitored loss is the validation loss
+if ``validation_data`` is given and the training loss otherwise.
+``patience`` is off by default. Use it with validation data, and with
+``restore_best=True`` to get the parameters of the best epoch and not
+those of the last:
 
 .. code-block:: python
 

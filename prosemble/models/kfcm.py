@@ -45,7 +45,7 @@ class KFCM(ScanFitMixin, FuzzyClusteringBase):
 
     .. math::
 
-        K(x, y) = \\exp\\left(-\\frac{\\|x - y\\|^2}{\\sigma^2}\\right)
+        K(x, y) = \\exp\\left(-\\frac{\\|x - y\\|^2}{2\\sigma^2}\\right)
 
     Kernel distance in feature space:
 

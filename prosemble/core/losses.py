@@ -164,42 +164,31 @@ def lvq21_loss(distances, target_labels, prototype_labels):
 
 # --- Probabilistic Losses ---
 
-@jit
-def _class_probabilities(distances, target_labels, prototype_labels, sigma):
-    r"""Compute Gaussian mixture class probabilities.
+_MASKED = -1e30          # logit of a prototype that is left out of a sum
 
-    .. math::
 
-        p(k|x) = \frac{\exp(-d^2 / 2\sigma^2)}{\sum \exp(-d^2 / 2\sigma^2)}, \quad
-        P(\text{class}|x) = \sum_{k \in \text{class}} p(k|x)
+def _masked_logsumexp(logits, mask):
+    """log of the sum of exp(logits) over the prototypes where mask is True.
 
-    Returns
-    -------
-    whole : array (n,) — total probability
-    correct : array (n,) — probability of correct class
-    wrong : array (n,) — probability of wrong classes
+    Computed without leaving the log domain, so the result is exact however
+    small the sum is, and its gradient is the softmax over the selected
+    prototypes. A row without a selected prototype gives a large negative
+    number with zero gradient.
     """
-    # Compute conditional probabilities
-    log_probs = -distances / (2.0 * sigma ** 2)
-    # Normalize via log-sum-exp
-    log_norm = jnp.max(log_probs, axis=1, keepdims=True)
-    probs = jnp.exp(log_probs - log_norm)
-    probs = probs / jnp.sum(probs, axis=1, keepdims=True)
-
-    # Sum probabilities per class
-    same_class = (target_labels[:, None] == prototype_labels[None, :])
-    correct = jnp.sum(probs * same_class, axis=1)
-    whole = jnp.sum(probs, axis=1)  # should be 1.0
-    wrong = whole - correct
-
-    return whole, correct, wrong
+    return jax.scipy.special.logsumexp(jnp.where(mask, logits, _MASKED), axis=1)
 
 
 @jit
 def nllr_loss(distances, target_labels, prototype_labels, sigma=1.0):
     r"""Negative Log-Likelihood Ratio loss (for SLVQ).
 
-    :math:`\text{loss} = -\log(P(\text{correct}) / P(\text{wrong}))`
+    :math:`\text{loss} = -\log\left(P(\text{correct}) / (P(\text{wrong}) + 10^{-10})\right)`
+
+    :math:`\log P(\text{correct})` is computed in the log domain, so a sample
+    far on the wrong side keeps its full gradient. The constant in the
+    denominator bounds the ratio from above: a sample whose wrong-class
+    probability is far below it no longer contributes, which keeps this
+    otherwise unbounded cost from pushing the classes apart without end.
 
     Parameters
     ----------
@@ -213,18 +202,23 @@ def nllr_loss(distances, target_labels, prototype_labels, sigma=1.0):
     -------
     scalar
     """
-    _, correct, wrong = _class_probabilities(
-        distances, target_labels, prototype_labels, sigma
-    )
-    likelihood = correct / (wrong + 1e-10)
-    return jnp.mean(-jnp.log(likelihood + 1e-10))
+    logits = -distances / (2.0 * sigma ** 2)
+    same_class = (target_labels[:, None] == prototype_labels[None, :])
+    log_all = jax.scipy.special.logsumexp(logits, axis=1)
+    log_correct = _masked_logsumexp(logits, same_class) - log_all
+    log_wrong = _masked_logsumexp(logits, ~same_class) - log_all
+    bounded_log_wrong = jnp.logaddexp(log_wrong, jnp.log(1e-10))
+    return jnp.mean(bounded_log_wrong - log_correct)
 
 
 @jit
 def rslvq_loss(distances, target_labels, prototype_labels, sigma=1.0):
     r"""Robust Soft LVQ loss (for RSLVQ).
 
-    :math:`\text{loss} = -\log(P(\text{correct}) / P(\text{all}))`
+    :math:`\text{loss} = -\log P(\text{correct} \mid x)`, the negative
+    logarithm of the posterior of the correct class under the Gaussian
+    mixture. It is computed in the log domain: the value is exact for any
+    distance, and a sample far on the wrong side keeps its full gradient.
 
     Parameters
     ----------
@@ -237,11 +231,11 @@ def rslvq_loss(distances, target_labels, prototype_labels, sigma=1.0):
     -------
     scalar
     """
-    whole, correct, _ = _class_probabilities(
-        distances, target_labels, prototype_labels, sigma
-    )
-    likelihood = correct / (whole + 1e-10)
-    return jnp.mean(-jnp.log(likelihood + 1e-10))
+    logits = -distances / (2.0 * sigma ** 2)
+    same_class = (target_labels[:, None] == prototype_labels[None, :])
+    log_correct = _masked_logsumexp(logits, same_class)
+    log_all = jax.scipy.special.logsumexp(logits, axis=1)
+    return jnp.mean(log_all - log_correct)
 
 
 @jit
@@ -257,7 +251,14 @@ def ng_rslvq_loss(distances, target_labels, prototype_labels, sigma=1.0, gamma=1
 
     Combined: :math:`w_k = p(k|x) \cdot h_k / \sum_j p(j|x) \cdot h_j`
 
-    The loss is :math:`-\log(\sum_{k \in \text{correct}} w_k)`.
+    The loss is :math:`-\log(\sum_{k \in \text{correct}} w_k)`, computed in
+    the log domain from :math:`\log w_k = -d_k / 2\sigma^2 - \text{rank}_k / \gamma`
+    up to a constant, so it is exact for any distance and any
+    :math:`\gamma`. For large :math:`\gamma` the rank weights are equal and
+    the loss is the RSLVQ loss. For small :math:`\gamma` the weight goes to
+    the nearest prototype alone: a sample whose nearest prototype has the
+    wrong class then pulls its best-ranked correct prototype and pushes the
+    nearest one.
 
     Parameters
     ----------
@@ -277,28 +278,17 @@ def ng_rslvq_loss(distances, target_labels, prototype_labels, sigma=1.0, gamma=1
     scalar
         Mean negative log-likelihood with NG cooperation.
     """
-    # 1. Gaussian mixture probabilities (numerically stable)
-    log_probs = -distances / (2.0 * sigma ** 2)
-    log_norm = jnp.max(log_probs, axis=1, keepdims=True)
-    probs = jnp.exp(log_probs - log_norm)
-    probs = probs / (jnp.sum(probs, axis=1, keepdims=True) + 1e-10)
-
-    # 2. NG rank-based weighting (double argsort for ranks)
+    # NG ranks over all prototypes (double argsort); no gradient passes them
     order = jnp.argsort(distances, axis=1)
-    ranks = jnp.argsort(order, axis=1).astype(jnp.float32)
-    h = jnp.exp(-ranks / (gamma + 1e-10))
-    h = h / (jnp.sum(h, axis=1, keepdims=True) + 1e-10)
+    ranks = jnp.argsort(order, axis=1).astype(distances.dtype)
 
-    # 3. Combined weights (Gaussian * NG), renormalized
-    weighted_probs = h * probs
-    weighted_probs = weighted_probs / (jnp.sum(weighted_probs, axis=1, keepdims=True) + 1e-10)
+    # log of the combined weight, up to the normalising constant
+    log_weights = -distances / (2.0 * sigma ** 2) - ranks / (gamma + 1e-10)
 
-    # 4. Sum correct-class weighted probabilities
     same_class = (target_labels[:, None] == prototype_labels[None, :])
-    correct = jnp.sum(weighted_probs * same_class, axis=1)
-
-    # 5. RSLVQ objective: -log(P_correct)
-    return jnp.mean(-jnp.log(correct + 1e-10))
+    log_correct = _masked_logsumexp(log_weights, same_class)
+    log_all = jax.scipy.special.logsumexp(log_weights, axis=1)
+    return jnp.mean(log_all - log_correct)
 
 
 @jit

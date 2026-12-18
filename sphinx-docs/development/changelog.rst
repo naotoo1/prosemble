@@ -319,6 +319,21 @@ Unreleased
     same FCM object starts like the first.
   * ``KPCM`` lost ``k`` when saved.
 
+* The costs of SLVQ, RSLVQ, MRSLVQ, LMRSLVQ, PLVQ and the RSLVQ-NG family
+  are computed in the log domain. Before, the logarithm was taken of a
+  probability plus ``1e-10``: the cost of a sample could not exceed
+  23.03 and a sample far on the wrong side had no gradient at all, so
+  these models did not train on data with large distances (unscaled
+  features, many dimensions) and stopped after two epochs. Measured on
+  the unscaled breast cancer data, test accuracy of MRSLVQ rose from
+  0.612 to 0.932 and of LMRSLVQ from 0.612 to 0.945; SLVQ on the
+  standardised digits rose from 0.807 to 0.946. In the RSLVQ-NG family
+  the same cap had removed the updates of the last part of training,
+  when the range is small; on the standardised digits RSLVQ_NG rose
+  from 0.876 to 0.903. The guide and the docstrings of the RSLVQ-NG
+  family stated the limit of a small range as RSLVQ; RSLVQ is the limit
+  of a large range.
+
 **Documentation**
 
 * Three tutorials: :doc:`/tutorials/all_relevant_features` (IRMA on the

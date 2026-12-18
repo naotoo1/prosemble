@@ -7,7 +7,10 @@ neighborhood cooperation and learned linear metric adaptation.
 MRSLVQ_NG: global :math:`\\Omega` matrix + NG cooperation
 LMRSLVQ_NG: per-prototype :math:`\\Omega_k` matrices + NG cooperation
 
-When :math:`\\gamma \\to 0`, recovers standard MRSLVQ / LMRSLVQ behavior.
+For a large range :math:`\\gamma` the rank weights are equal and the cost
+is that of MRSLVQ / LMRSLVQ. As :math:`\\gamma \\to 0` the weight goes to
+the nearest prototype alone: only samples whose nearest prototype has
+another class are still updated.
 
 References
 ----------

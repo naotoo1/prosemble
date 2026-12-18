@@ -77,13 +77,15 @@ def prototype_diversity_loss(prototypes, proto_labels, sigma_div=1.0):
         mask = (proto_labels == c)
         n_c = jnp.sum(mask).astype(jnp.int32)
 
-        # Extract sub-kernel for this class
-        # Use masking approach for JIT compatibility
+        # Kernel of this class, filled up to a fixed size with an identity
+        # block. The determinant of the block matrix is that of the class
+        # kernel alone, so the padding adds nothing to the penalty.
         indices = jnp.where(mask, size=n_protos, fill_value=0)[0]
         K_c = K[indices[:, None], indices[None, :]]
+        valid = jnp.arange(n_protos) < n_c
+        K_c = jnp.where(valid[:, None] & valid[None, :], K_c,
+                        jnp.eye(n_protos, dtype=K.dtype))
 
-        # Only compute logdet if more than 1 prototype for this class
-        # For single prototype, K_c = [[1+eps]], logdet ≈ 0
         sign, logdet = jnp.linalg.slogdet(K_c)
         # Negative because we want to maximize det (minimize -logdet)
         total_loss = total_loss + jnp.where(n_c > 1, -logdet, 0.0)
@@ -152,13 +154,17 @@ def sparse_relevance_proximal(relevances, l1_weight, lr=1.0):
         \\text{prox}_{\\alpha\\|\\cdot\\|_1}(x)_j =
             \\text{sign}(x_j) \\cdot \\max(|x_j| - \\alpha, 0)
 
-    This gives genuinely sparse feature selection with LASSO consistency
-    guarantees.
+    The zeros appear in the array that is passed in. Give it relevance
+    weights that enter the distance directly. The relevance models of this
+    library store logits and pass them through a softmax, and a logit of
+    zero is not a relevance of zero: applied to those logits, the operator
+    pulls the relevances towards equal values instead of making them
+    sparse.
 
     Parameters
     ----------
     relevances : array of shape (n_features,) or (n_prototypes, n_features)
-        Relevance logits (before softmax normalization).
+        Relevance weights that enter the distance directly.
     l1_weight : float
         L1 penalty strength. Larger values give sparser solutions.
     lr : float

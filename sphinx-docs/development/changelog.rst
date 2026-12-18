@@ -357,6 +357,26 @@ Unreleased
     with itself and corrected for one comparison too many.
   * ``load`` raised ``AttributeError`` for a ``pathlib.Path``.
 
+* Helper functions of ``prosemble.core`` shown in the training guide:
+  ``prototype_diversity_loss`` returned ``inf`` with a NaN gradient as
+  soon as a class had more than one prototype, the case it exists for
+  (the kernel of a class was padded with copies of one row);
+  ``curriculum_weights`` gave weights above 1 that grew with the loss
+  when the threshold was negative, as with the GLVQ mu, and
+  ``apply_curriculum_to_loss`` then returned NaN, and it ignored
+  ``schedule``; both take a ``width`` now. ``knnc`` failed without
+  ``n_classes``; ``padded_batches`` failed when ``batch_size`` was more
+  than twice the number of samples; the gradient of
+  ``cosine_similarity_matrix`` was NaN at a zero row;
+  ``hypergradient_descent`` accepted any ``inner_optimizer`` and used
+  none (it raises for anything but ``'sgd'`` now). The curriculum
+  example of the guide called the function with arguments it does not
+  have. Docstrings corrected: ``rank_scaled_gaussian`` (its value is
+  largest for the farthest prototype, and no model uses it),
+  ``sparse_relevance_proximal`` (it does not make softmax relevances
+  sparse), the update rule of ``hypergradient_descent`` (sign), and four
+  statements in ``prosemble.core.distance``.
+
 **Documentation**
 
 * Three tutorials: :doc:`/tutorials/all_relevant_features` (IRMA on the

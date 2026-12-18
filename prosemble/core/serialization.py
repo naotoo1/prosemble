@@ -134,6 +134,112 @@ def _find_function(reference, setting, class_name):
     return function
 
 
+#: Prefix, in the file, of fitted attributes that the hooks of a model class
+#: do not name: they are stored as they are found on the model.
+_FITTED_PREFIX = '__fitted__.'
+
+
+def _is_number(value):
+    """A Python or NumPy number or bool, not an array."""
+    if isinstance(value, (bool, int, float)):
+        return True
+    return isinstance(value, np.generic) and value.dtype.kind in 'biuf'
+
+
+def _is_numeric_array(value):
+    return isinstance(value, (np.ndarray, jax.Array)) and value.dtype.kind in 'biufc'
+
+
+def _tree_arrays(name, tree):
+    """The arrays of a nested structure, keyed by where they are in it.
+
+    ``tree`` is an array or lists, tuples and dicts of arrays, such as the
+    weights of a network: ``[(W0, b0), (W1, b1)]`` gives the keys
+    ``name.list0.tuple0``, ``name.list0.tuple1``, ``name.list1.tuple0``
+    and ``name.list1.tuple1``. Each array comes with ``'jax'`` or
+    ``'numpy'``, the kind it is restored as. Returns ``None`` if the
+    structure holds anything else than numbers, or a dict key that is not a
+    plain name: such an attribute is not written.
+    """
+    found = {}
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            if not node:
+                return False
+            for key, value in node.items():
+                if not isinstance(key, str) or not key.isidentifier():
+                    return False
+                if not walk(value, f'{path}.key-{key}'):
+                    return False
+            return True
+        if type(node) in (list, tuple):
+            if not node:
+                return False
+            kind = 'tuple' if type(node) is tuple else 'list'
+            return all(walk(value, f'{path}.{kind}{index}')
+                       for index, value in enumerate(node))
+        if _is_numeric_array(node) or _is_number(node):
+            found[path] = (np.asarray(node), 'jax' if isinstance(node, jax.Array) else 'numpy')
+            return True
+        return False
+
+    return found if walk(tree, name) else None
+
+
+def _tree_from_arrays(name, arrays):
+    """Build the structure that ``_tree_arrays`` took apart.
+
+    ``arrays`` maps the keys to ``(array, kind)``. A NumPy array stays one,
+    so that 64-bit values are not rounded to 32 bits.
+    """
+    def restored(pair):
+        value, kind = pair
+        return jnp.asarray(value) if kind == 'jax' else np.asarray(value)
+
+    entries = []
+    for key, value in arrays.items():
+        if key == name:
+            return restored(value)
+        if key.startswith(name + '.'):
+            entries.append((key[len(name) + 1:].split('.'), value))
+
+    def build(items):
+        if len(items) == 1 and not items[0][0]:
+            return restored(items[0][1])
+        children = {}
+        for parts, value in items:
+            if not parts:
+                raise ValueError(f"the saved structure of {name} is not consistent")
+            children.setdefault(parts[0], []).append((parts[1:], value))
+        heads = list(children)
+        if all(head.startswith('key-') for head in heads):
+            return {head[4:]: build(children[head]) for head in heads}
+        for kind in ('list', 'tuple'):
+            if all(head.startswith(kind) and head[len(kind):].isdigit() for head in heads):
+                wanted = [f'{kind}{index}' for index in range(len(heads))]
+                if sorted(wanted) != sorted(heads):
+                    break
+                built = [build(children[head]) for head in wanted]
+                return tuple(built) if kind == 'tuple' else built
+        raise ValueError(f"the saved structure of {name} is not consistent")
+
+    return build(entries) if entries else None
+
+
+def _fitted_name(name):
+    """Whether *name* is how a fitted attribute is called: ``prototypes_``."""
+    return (isinstance(name, str) and name.isidentifier()
+            and name.endswith('_') and not name.startswith('_'))
+
+
+def _json_value(value):
+    """NumPy and JAX numbers and arrays, for ``json.dumps``."""
+    if isinstance(value, (np.generic, np.ndarray, jax.Array)):
+        return np.asarray(value).tolist()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 class SerializationMixin:
     """Mixin providing unified save/load for all model families.
 
@@ -244,6 +350,23 @@ class SerializationMixin:
         # Merge family-specific metadata
         metadata.update(self._get_save_metadata())
 
+        # Fitted attributes that the hooks above do not name (the weights of
+        # a network, a history, a scalar): written as they are found, so
+        # that a loaded model has all that the trained one had.
+        scalars, others = {}, {}
+        for name, value in vars(self).items():
+            if not _fitted_name(name) or value is None or name in arrays \
+                    or name in metadata:
+                continue
+            if _is_number(value):
+                scalars[name] = value.item() if isinstance(value, np.generic) else value
+            else:
+                leaves = _tree_arrays(_FITTED_PREFIX + name, value)
+                if leaves:
+                    others.update(leaves)
+        metadata['fitted_scalars'] = scalars
+        metadata['fitted_other_names'] = {key: kind for key, (_, kind) in others.items()}
+
         # int8 scale factors
         if self.quantized_dtype == 'int8' and hasattr(self, '_int8_scales'):
             for attr, scale in self._int8_scales.items():
@@ -253,8 +376,9 @@ class SerializationMixin:
         # Optimizer state (supervised only)
         self._save_optimizer_state(arrays, metadata)
 
-        save_dict = {'__metadata__': np.array(json.dumps(metadata))}
+        save_dict = {'__metadata__': np.array(json.dumps(metadata, default=_json_value))}
         save_dict.update(arrays)
+        save_dict.update({key: value for key, (value, _) in others.items()})
         np.savez_compressed(path, **save_dict)
 
         # Restore originals (no precision loss in memory)
@@ -335,6 +459,20 @@ class SerializationMixin:
         model._restore_metadata(metadata)
         model.saved_with_ = metadata.get('versions')
 
+        # Fitted attributes stored as they were found; what the hooks of
+        # the class restored is left as it is.
+        for name, value in metadata.get('fitted_scalars', {}).items():
+            if _fitted_name(name) and _is_number(value) \
+                    and getattr(model, name, None) is None:
+                setattr(model, name, value)
+        stored = {key: (data[key], kind)
+                  for key, kind in metadata.get('fitted_other_names', {}).items()
+                  if key.startswith(_FITTED_PREFIX)}
+        for name in dict.fromkeys(
+                key[len(_FITTED_PREFIX):].split('.')[0] for key in stored):
+            if _fitted_name(name) and getattr(model, name, None) is None:
+                setattr(model, name, _tree_from_arrays(_FITTED_PREFIX + name, stored))
+
         # Restore quantization state
         q_dtype = metadata.get('quantized_dtype')
         if q_dtype:
@@ -345,6 +483,21 @@ class SerializationMixin:
                     scale_key = f'__scale__{attr}'
                     if scale_key in data:
                         model._int8_scales[attr] = jnp.asarray(data[scale_key])
+
+        # A file that lacks what the model needs to predict is refused here,
+        # not at the first prediction.
+        from prosemble.models.base import NotFittedError
+        try:
+            model._check_fitted()
+        except NotFittedError:
+            written_by = (metadata.get('versions') or {}).get('prosemble')
+            raise ValueError(
+                f"{path} does not hold everything a {class_name} needs to predict. "
+                f"It was written by "
+                f"{'prosemble ' + written_by if written_by else 'an earlier version of prosemble'}"
+                f", which did not store all fitted parts of this model, so it cannot "
+                f"be restored from this file: train the model again and save it with "
+                f"this version.") from None
 
         # Restore optimizer state (supervised only)
         model._load_optimizer_state(data, metadata)

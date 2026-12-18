@@ -11,6 +11,9 @@ Checkpointing and Resume
 ``save`` writes a fitted model to one ``.npz`` file and ``load`` builds it
 again. The file holds everything the predictions depend on: the fitted
 arrays, the settings of the model and the distance it was trained with.
+This holds for every model class. For the models with a network
+(``LVQMLN``, ``PLVQ``, the Siamese and the image models) the weights of
+the network are in the file as well.
 
 .. code-block:: python
 
@@ -93,6 +96,13 @@ names in ``prosemble.core.distance``, ``prosemble.core.kernel`` and
    such a model was trained with another distance, its predictions after
    loading are not those of the trained model unless you pass the
    distance: ``GLVQ.load(path, distance_fn=manhattan_distance_matrix)``.
+
+.. note::
+
+   Files of ``LVQMLN``, ``PLVQ``, the Siamese and the image models written
+   by prosemble 2.5.0 and earlier do not contain the network. They cannot
+   be restored, and ``load`` stops with an error that says so. Train such
+   a model again and save it with a current version.
 
 Model Quantization
 ------------------

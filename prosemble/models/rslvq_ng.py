@@ -6,8 +6,11 @@ neighborhood cooperation. All prototypes contribute to the loss
 via Gaussian mixture probabilities, modulated by NG rank-based
 neighborhood weights.
 
-When :math:`\\gamma \\to 0`, only the nearest prototype matters, recovering
-standard RSLVQ behavior.
+For a large range :math:`\\gamma` the rank weights are equal and the cost
+is the RSLVQ cost. As :math:`\\gamma \\to 0` the weight goes to the nearest
+prototype alone: a sample whose nearest prototype has its class costs
+nothing, any other sample pulls its closest prototype of the correct class
+and pushes the nearest one.
 
 References
 ----------

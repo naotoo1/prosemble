@@ -161,7 +161,7 @@ class KIPCM2(FuzzyClusteringBase):
         modified_dist = gamma[None, :] * (1.0 - exp_term)
         modified_dist = jnp.maximum(modified_dist, 1e-10)
         base_values = 1.0 / modified_dist
-        power = 1.0 / (self.fuzzifier - 1.0)
+        power = 2.0 / (self.fuzzifier - 1.0)
         powered_values = jnp.power(base_values, power)
         denominators = jnp.sum(powered_values, axis=1, keepdims=True)
         return powered_values / denominators

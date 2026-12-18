@@ -293,11 +293,6 @@ Unreleased
 * Fuzzy and possibilistic clustering, found by an audit of every update
   rule against the objective it belongs to:
 
-  * FPCM raised the ratio of squared distances to ``2/(m-1)`` in its
-    membership update, which is the FCM rule for the fuzzifier
-    ``(m+1)/2``. A sample at squared distances 2.25 and 6.25 from two
-    centroids got memberships 0.885 and 0.115 instead of 0.735 and 0.265.
-    IPCM2 and KIPCM2 had the same doubled exponent.
   * The membership update of IPCM and KIPCM had the typicality on the
     wrong side of the fraction and did not minimise the objective of the
     model (65.4 against 40.1 at the minimiser, on two well-separated

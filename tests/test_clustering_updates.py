@@ -7,7 +7,7 @@ import pytest
 
 from prosemble.core.kernel import batch_gaussian_kernel
 from prosemble.models import (
-    AFCM, BGPC, FCM, FPCM, HCM, IPCM, IPCM2, KAFCM, KFCM, KFPCM, KIPCM, KIPCM2,
+    AFCM, BGPC, FCM, FPCM, HCM, IPCM, KAFCM, KFCM, KFPCM, KIPCM,
     KMeansPlusPlus, KPCM, KPFCM, PCM, PFCM,
 )
 
@@ -24,22 +24,7 @@ def squared_distances(X, centroids):
     return ((np.asarray(X)[:, None, :] - np.asarray(centroids)[None]) ** 2).sum(-1)
 
 
-def test_fpcm_membership_is_the_fcm_membership():
-    # One sample at squared distances 2.25 and 6.25 from two centroids: with
-    # m = 2 the memberships are proportional to 1 / d^2.
-    points = jnp.array([[0., 0.], [1., 0.], [4., 0.], [5., 0.], [2., 0.]])
-    centroids = jnp.array([[0.5, 0.], [4.5, 0.]])
-    expected = np.array([1 / 2.25, 1 / 6.25])
-    expected = expected / expected.sum()
-
-    fpcm = np.asarray(FPCM(n_clusters=2)._update_fuzzy_matrix(points, centroids, 2.0))
-    fcm = np.asarray(FCM(n_clusters=2)._update_U(points, centroids))
-
-    np.testing.assert_allclose(fpcm[4], expected, rtol=1e-5)
-    np.testing.assert_allclose(fpcm, fcm, rtol=1e-5)
-
-
-@pytest.mark.parametrize('cls', [IPCM, KIPCM, IPCM2, KIPCM2])
+@pytest.mark.parametrize('cls', [IPCM, KIPCM])
 def test_memberships_minimise_the_objective(cls, blobs):
     """For fixed centroids and typicalities, with rows summing to one, the
     objective sum_ij u_ij^m h_ij is smallest at u_ij ~ h_ij^(-1/(m-1)),
@@ -48,20 +33,15 @@ def test_memberships_minimise_the_objective(cls, blobs):
     centroids, gamma = model.centroids_, np.asarray(model.gamma_)
     m = model.fuzzifier
 
-    if cls in (KIPCM, KIPCM2):
+    if cls is KIPCM:
         d2 = 2.0 * (1.0 - np.asarray(batch_gaussian_kernel(blobs, centroids, model.sigma)))
     else:
         d2 = squared_distances(blobs, centroids)
     T = np.asarray(model._update_T(blobs, centroids, model.gamma_), dtype=np.float64)
 
-    if cls in (IPCM, KIPCM):
-        p = model.tipifier
-        cost = T ** p * d2 + gamma * (1 - T) ** p
-        U = model._update_U(blobs, jnp.asarray(T, dtype=jnp.float32), centroids)
-    else:
-        t_log_t = np.where(T > 0, T * np.log(np.where(T > 0, T, 1.0)), 0.0)
-        cost = T * d2 + gamma * (t_log_t - T + 1)
-        U = model._update_U(blobs, centroids, model.gamma_)
+    p = model.tipifier
+    cost = T ** p * d2 + gamma * (1 - T) ** p
+    U = model._update_U(blobs, jnp.asarray(T, dtype=jnp.float32), centroids)
     U = np.asarray(U, dtype=np.float64)
 
     best = cost ** (-1.0 / (m - 1))

@@ -89,8 +89,33 @@ Unreleased
   validation loss per epoch) and ``plot_relevances`` (feature relevances as
   sorted bars for every model with a relevance vector or matrix).
 
+**Changed behaviour**
+
+* Supervised models end training for convergence after five epochs in a
+  row whose loss changed by less than ``epsilon``, where they ended at
+  the first such epoch. A single small change occurs by chance while the
+  loss is still falling: of 36 trainings of GLVQ, GRLVQ and GMLVQ the old
+  rule ended 29 early, with a test accuracy up to 0.019 away from that of
+  the full training; the new rule ended 20, all with the accuracy of the
+  full training. The number of epochs is the new setting
+  ``convergence_epochs`` of every supervised model: 5 by default, 1 for
+  the earlier rule, None to always run ``max_iter`` epochs. Trainings
+  that ended early by chance now run longer, and their results can
+  change slightly.
+
 **Fixes**
 
+* ``patience`` waited for one epoch, whatever its value: training ended
+  at the first epoch that did not improve on the epoch before, so
+  ``patience=5`` and ``patience=50`` stopped at the same epoch as the
+  default. It now ends training when the monitored loss has not fallen
+  more than ``epsilon`` below its best earlier value for that many epochs
+  in a row.
+* A setting changed with ``set_params`` on a model that had been fitted
+  was ignored by the next ``fit`` in the compiled full-batch loop, which
+  went on with the learning rate, ``epsilon``, ``max_iter`` and margin of
+  the first fit. Cross-validation and grid search were not affected,
+  because they train copies.
 * ``confusion_matrix_jax`` raises an error for labels that are not integers
   in ``[0, n_classes)``. It used to return a matrix of zeros for such
   labels, for example for the classes 5, 7 and 9, without any notice.
@@ -265,6 +290,49 @@ Unreleased
   ``dequantize()`` keeps the rounded numbers and only ends the quantized
   state. A quantized file no longer contains the state of the optimizer.
   Quantized files of earlier versions are read with their scale.
+* Fuzzy and possibilistic clustering, found by an audit of every update
+  rule against the objective it belongs to:
+
+  * FPCM raised the ratio of squared distances to ``2/(m-1)`` in its
+    membership update, which is the FCM rule for the fuzzifier
+    ``(m+1)/2``. A sample at squared distances 2.25 and 6.25 from two
+    centroids got memberships 0.885 and 0.115 instead of 0.735 and 0.265.
+    IPCM2 and KIPCM2 had the same doubled exponent.
+  * The membership update of IPCM and KIPCM had the typicality on the
+    wrong side of the fraction and did not minimise the objective of the
+    model (65.4 against 40.1 at the minimiser, on two well-separated
+    groups). It is now the minimiser,
+    ``u_ij ~ (t_ij^(m_p-1) d_ij^2)^(-1/(m_f-1))``.
+  * The compiled loop of FCM, PCM, FPCM, PFCM, AFCM, HCM and their
+    kernel forms ran ``max_iter`` steps whatever ``epsilon`` said, and
+    ``n_iter_`` was always ``max_iter``. It now ends where the Python
+    loop (used with callbacks, ``patience`` or ``restore_best``) ends, so
+    both give the same model.
+  * ``random_seed`` had no effect on PCM and PFCM with the default start
+    from FCM.
+  * In HCM and ``KMeansPlusPlus`` a cluster that lost all its samples had
+    its centroid moved to the origin. It keeps its centroid.
+  * ``KMeansPlusPlus()`` without a seed and ``BGPC(init='kmeans++')``
+    raised an error.
+  * ``FCM(init_method=...)`` was ignored. ``'kmeans++'`` now does what the
+    docstring says and an unknown name is refused. A second ``fit`` of the
+    same FCM object starts like the first.
+  * ``KPCM`` lost ``k`` when saved.
+
+* The costs of SLVQ, RSLVQ, MRSLVQ, LMRSLVQ, PLVQ and the RSLVQ-NG family
+  are computed in the log domain. Before, the logarithm was taken of a
+  probability plus ``1e-10``: the cost of a sample could not exceed
+  23.03 and a sample far on the wrong side had no gradient at all, so
+  these models did not train on data with large distances (unscaled
+  features, many dimensions) and stopped after two epochs. Measured on
+  the unscaled breast cancer data, test accuracy of MRSLVQ rose from
+  0.612 to 0.932 and of LMRSLVQ from 0.612 to 0.945; SLVQ on the
+  standardised digits rose from 0.807 to 0.946. In the RSLVQ-NG family
+  the same cap had removed the updates of the last part of training,
+  when the range is small; on the standardised digits RSLVQ_NG rose
+  from 0.876 to 0.903. The guide and the docstrings of the RSLVQ-NG
+  family stated the limit of a small range as RSLVQ; RSLVQ is the limit
+  of a large range.
 * Where the tools meet the models, found by the same audit:
 
   * ``export_onnx`` wrote the internal class numbers into the graph: a

@@ -242,7 +242,7 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
             fuzzifier=self.fuzzifier,
             max_iter=self.max_iter,
             epsilon=self.epsilon,
-            random_seed=int(self.key[0]),
+            random_seed=self.random_seed,
             distance_fn=self.distance_fn,
         )
         fcm.fit(X)

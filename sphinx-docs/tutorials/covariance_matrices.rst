@@ -133,26 +133,26 @@ and it is worth trying next to the Riemannian model:
      - RiemannianRSLVQ
    * - 5
      - 0.840
-     - 0.927
+     - 0.926
      - 0.911
    * - 10
-     - 0.794
+     - 0.793
      - 0.925
      - 0.897
    * - 20
-     - 0.869
-     - 0.952
-     - 0.935
+     - 0.876
+     - 0.953
+     - 0.934
    * - 40
-     - 0.889
-     - 0.960
+     - 0.888
+     - 0.959
      - 0.952
    * - 80
-     - 0.880
+     - 0.881
      - 0.959
      - 0.961
 
-Both geometry-aware approaches are 7 to 10 points more accurate than
+Both geometry-aware approaches are 6 to 13 points more accurate than
 treating the matrices as vectors. On this data the log-Euclidean baseline
 is as accurate as the Riemannian model, and steadier with very few
 recordings per class. The Riemannian model works on the matrices

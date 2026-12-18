@@ -9,7 +9,8 @@ nearest one. This neighbourhood cooperation makes training less sensitive
 to the initial prototypes, which matters most with many prototypes per
 class. The neighbourhood range :math:`\gamma` shrinks during training
 from ``gamma_init`` to ``gamma_final``; as :math:`\gamma \to 0` each model
-reduces to its LVQ counterpart.
+reduces to its LVQ counterpart. The RSLVQ-NG family is the exception, see
+its section below.
 
 Three costs are available: the GLVQ cost (SNG, SRNG and the matrix
 variants), cross-entropy over all classes (the CELVQ-NG family) and the
@@ -283,6 +284,15 @@ The RSLVQ-NG family combines RSLVQ's Gaussian mixture probabilistic
 assignment with Neural Gas rank-based neighborhood cooperation. All
 prototypes participate in the loss, weighted by both their Gaussian
 probability and NG rank.
+
+The rank here is taken over all prototypes, not only those of the correct
+class, so the two ends of the range differ from the other families. With a
+large :math:`\gamma` all ranks weigh the same and the cost is the RSLVQ
+cost. With a small :math:`\gamma` the weight sits on the nearest prototype
+alone: a sample whose nearest prototype carries its class costs nothing,
+and any other sample pulls its closest correct prototype and pushes the
+nearest one. Training therefore starts as RSLVQ and ends with updates
+from the misclassified samples only.
 
 **RSLVQ_NG** — Euclidean distance (base variant):
 

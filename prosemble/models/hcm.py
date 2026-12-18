@@ -228,7 +228,8 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
         return labels
 
     @partial(jit, static_argnums=(0,))
-    def _update_centroids(self, X: chex.Array, labels: chex.Array) -> chex.Array:
+    def _update_centroids(self, X: chex.Array, labels: chex.Array,
+                          centroids: chex.Array) -> chex.Array:
         """Update centroids as mean of assigned points.
 
         Args:
@@ -248,9 +249,11 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
             count = jnp.sum(mask)
 
             # Compute mean of assigned points
-            # If no points assigned, keep old centroid (handled by where)
+            # A cluster without points keeps its centroid
             sum_points = jnp.sum(jnp.where(mask[:, None], X, 0.0), axis=0)
-            centroid = jnp.where(count > 0, sum_points / count, 0.0)
+            centroid = jnp.where(
+                count > 0, sum_points / jnp.maximum(count, 1), centroids[cluster_idx]
+            )
 
             return centroid
 
@@ -307,7 +310,7 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
         labels = self._assign_labels(X, state.centroids)
 
         # Update centroids based on new assignments
-        new_centroids = self._update_centroids(X, labels)
+        new_centroids = self._update_centroids(X, labels, state.centroids)
 
         # Compute objective
         objective = self._compute_objective(X, labels, new_centroids)

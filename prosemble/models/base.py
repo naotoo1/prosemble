@@ -391,7 +391,14 @@ class ScanFitMixin:
     def _fit_with_scan(self, X, initial_state):
         """JIT-compiled training loop using jax.lax.scan."""
         def scan_fn(state, _):
-            return self._iteration_step(state, X)
+            # Once converged the state is kept, so the result is the one of
+            # the Python loop, which leaves at that point.
+            new_state, metrics = self._iteration_step(state, X)
+            new_state = jax.tree.map(
+                lambda old, new: jnp.where(state.converged, old, new),
+                state, new_state,
+            )
+            return new_state, metrics
 
         final_state, history = jax.lax.scan(
             scan_fn, initial_state, None, length=self.max_iter

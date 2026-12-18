@@ -161,7 +161,7 @@ class KIPCM(FuzzyClusteringBase):
         kernel_dist = 2.0 * (1.0 - K)
         kernel_dist = jnp.maximum(kernel_dist, 1e-10)
         T_pow = jnp.power(T, self.tipifier - 1.0)
-        base_values = (1.0 / kernel_dist) * T_pow
+        base_values = 1.0 / jnp.maximum(kernel_dist * T_pow, 1e-10)
         power = 1.0 / (self.fuzzifier - 1.0)
         powered_values = jnp.power(base_values, power)
         denominators = jnp.sum(powered_values, axis=1, keepdims=True)

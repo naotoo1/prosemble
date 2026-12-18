@@ -83,7 +83,7 @@ Where the prototypes go
    (right). Accuracies are means over five training sets.
 
 Both models classify about 98 % of the test points correctly (0.982 for
-GLVQ on the coordinates, 0.980 for the hyperbolic model): the classes are
+GLVQ on the coordinates, 0.981 for the hyperbolic model): the classes are
 angular sectors of the disk, which the Euclidean distance separates as
 well. The difference is in the prototypes.
 

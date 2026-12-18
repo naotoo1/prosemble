@@ -74,12 +74,12 @@ Rotations as vectors
      - GLVQ on rotation matrices
      - RiemannianSRNG on SO(3)
    * - 10
-     - 0.526
-     - 0.985
+     - 0.525
+     - 0.986
      - 0.996
    * - 40
      - 0.558
-     - 0.993
+     - 0.994
      - 0.997
 
 .. figure:: /_static/figures/tutorial-rotations-light.png

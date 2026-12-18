@@ -11,6 +11,25 @@ Unreleased
 
 **New models and features**
 
+* :class:`~prosemble.core.study.Study` trains every model on every
+  dataset, fold and seed, writes each run to disk when it has finished
+  and trains only the missing runs when called again, so a comparison
+  survives an interruption and can be extended by models, datasets or
+  seeds. All models and seeds get the same folds. Each run carries a
+  signature over the settings of its model, the fingerprint of its data,
+  its fold and its seed; a finished run with another signature stops the
+  study with the names and values of what changed
+  (``StudyChangedError``) and nothing is overwritten. One study can be
+  run by several processes at once. Runs keep their predictions, their warnings,
+  the epochs trained and the time taken; ``score_table`` gives the mean
+  per dataset and model, ``compare`` tests two models on one dataset. See
+  :doc:`/user_guide/studies`.
+* ``corrected_resampled_ttest`` in ``prosemble.core.evaluation``: the t-test
+  of Nadeau and Bengio for the scores of two classifiers on the same
+  cross-validation folds. The ordinary paired t-test treats the folds as
+  independent; in a simulation without a true difference it reported one
+  in 55.6 % of the cases for ten times repeated 10-fold cross-validation,
+  the corrected test in 4.2 %.
 * Reproducibility tools in ``prosemble.core.reproducibility``:
   ``model_fingerprint`` (SHA-256 of the fitted parameters: equal exactly
   for bit-identical models), ``run_record`` and ``save_run_record``

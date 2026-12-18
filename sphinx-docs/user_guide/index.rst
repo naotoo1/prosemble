@@ -88,6 +88,13 @@ Working with models
 
       Seeds, fingerprints, the record of a run, results on another machine.
 
+   .. grid-item-card:: :octicon:`stack` Studies
+      :link: studies
+      :link-type: doc
+
+      Many models, datasets, folds and seeds: runs kept on disk, continued
+      after an interruption, compared with a corrected t-test.
+
    .. grid-item-card:: :octicon:`cpu` Performance and scaling
       :link: performance
       :link-type: doc
@@ -121,5 +128,6 @@ Working with models
    training
    model_selection
    reproducibility
+   studies
    performance
    deployment

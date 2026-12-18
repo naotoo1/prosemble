@@ -21,6 +21,19 @@ import numpy as np
 _SCHEMA_VERSION = 1
 
 
+def _versions() -> dict:
+    """Versions of the packages a saved model was produced with."""
+    from importlib import metadata
+
+    found = {}
+    for name in ('prosemble', 'jax', 'jaxlib', 'numpy', 'optax'):
+        try:
+            found[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            found[name] = None
+    return found
+
+
 class SerializationMixin:
     """Mixin providing unified save/load for all model families.
 
@@ -104,6 +117,7 @@ class SerializationMixin:
             'hyperparams': hyperparams,
             'fitted_array_names': list(arrays.keys()),
             'quantized_dtype': self.quantized_dtype,
+            'versions': _versions(),
         }
 
         # Merge family-specific metadata
@@ -170,6 +184,7 @@ class SerializationMixin:
 
         # Restore family-specific metadata
         model._restore_metadata(metadata)
+        model.saved_with_ = metadata.get('versions')
 
         # Restore quantization state
         q_dtype = metadata.get('quantized_dtype')

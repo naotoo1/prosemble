@@ -34,6 +34,11 @@ from .losses import (
 )
 from .pipeline import Pipeline, StandardScaler, MinMaxScaler, PCA, TransformerMixin
 from .model_selection import GridSearchCV, cross_val_score, clone
+from .reproducibility import (
+    fingerprint_arrays, model_fingerprint, data_fingerprint, file_fingerprint,
+    split_fingerprint, run_record, save_run_record, load_run_record,
+    compare_models, ModelComparison,
+)
 from .protocols import (
     Manifold, CallbackLike,
     DistanceMatrixFn, DistancePairwiseFn,
@@ -103,6 +108,10 @@ __all__ = _distance_all + [
     'SupervisedInitFn', 'UnsupervisedInitFn',
     # Serialization
     'SerializationMixin',
+    # Reproducibility
+    'fingerprint_arrays', 'model_fingerprint', 'data_fingerprint', 'file_fingerprint',
+    'split_fingerprint', 'run_record', 'save_run_record', 'load_run_record',
+    'compare_models', 'ModelComparison',
     # Data loading utilities
     'shuffle_arrays', 'padded_batches', 'batched_iterator',
     # Distributed training

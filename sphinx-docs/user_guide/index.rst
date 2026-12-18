@@ -82,6 +82,12 @@ Working with models
 
       Pipelines, cross-validation, grid search and statistical comparison.
 
+   .. grid-item-card:: :octicon:`verified` Reproducibility
+      :link: reproducibility
+      :link-type: doc
+
+      Seeds, fingerprints, the record of a run, results on another machine.
+
    .. grid-item-card:: :octicon:`cpu` Performance and scaling
       :link: performance
       :link-type: doc
@@ -114,5 +120,6 @@ Working with models
    interpretation
    training
    model_selection
+   reproducibility
    performance
    deployment

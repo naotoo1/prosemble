@@ -306,12 +306,16 @@ def _grassmannian_log_map_exact(Q1, Q2):
 
 
 def _hyperbolic_distance_squared_diff(x, y, eps=1e-5):
-    """Differentiable squared geodesic distance on the Poincare ball.
+    """Squared geodesic distance on the Poincare ball.
 
     .. math::
 
         d^2(x, y) = \\left(\\text{arcosh}\\left(1 + \\frac{2\\|x - y\\|^2}
         {(1 - \\|x\\|^2)(1 - \\|y\\|^2)}\\right)\\right)^2
+
+    This is :meth:`HyperbolicPoincare.distance_squared`, so the supervised
+    models train and predict with the same distance as the manifold. Its
+    gradient is finite everywhere inside the ball and zero at ``x = y``.
 
     Parameters
     ----------
@@ -320,23 +324,14 @@ def _hyperbolic_distance_squared_diff(x, y, eps=1e-5):
     y : array of shape (d,)
         Point in the Poincare ball.
     eps : float
-        Numerical stability constant.
+        Not used; kept so that earlier calls keep working.
 
     Returns
     -------
     float
         Squared geodesic distance.
     """
-    diff_sq = jnp.sum((x - y) ** 2)
-    x_sq = jnp.sum(x ** 2)
-    y_sq = jnp.sum(y ** 2)
-    denom = (1.0 - x_sq) * (1.0 - y_sq)
-    arg = 1.0 + 2.0 * diff_sq / (denom + eps)
-    # Clamp arg >= 1 + eps to prevent gradient blow-up at z=1
-    # where d/dz arcosh(z) = 1/sqrt(z^2 - 1) diverges
-    arg = jnp.maximum(arg, 1.0 + 1e-6)
-    dist = jnp.arccosh(arg)
-    return dist ** 2
+    return HyperbolicPoincare(x.shape[-1]).distance_squared(x, y)
 
 
 def _hyperbolic_log_map_diff(x, y, eps=1e-5):
@@ -663,7 +658,7 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         elif isinstance(self.manifold, Grassmannian):
             return _grassmannian_distance_squared_diff(x, w)
         elif isinstance(self.manifold, HyperbolicPoincare):
-            return _hyperbolic_distance_squared_diff(x, w, eps=self.manifold.eps)
+            return self.manifold.distance_squared(x, w)
         else:
             return self.manifold.distance_squared(x, w)
 

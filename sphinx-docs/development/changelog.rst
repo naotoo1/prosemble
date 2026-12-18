@@ -379,7 +379,13 @@ Unreleased
     boundary it came out too short (13.72 instead of 14.98 for two points
     at radius 0.999) and the distance of a point to itself was 0.0014. It
     is now the distance of the ball model as printed in the guide, with
-    ``d(x, x) = 0``.
+    ``d(x, x) = 0``. The supervised models on the ball
+    (:class:`RiemannianSRNG`, :class:`RiemannianRSLVQ`,
+    :class:`RiemannianDKGLVQ`, :class:`OCRiemannianRSLVQ` and the models
+    built on them) trained and predicted with a second copy of the old
+    formula, which also held two points closer than 0.0014 at that
+    distance with a zero gradient; they now take the distance from the
+    manifold.
   * ``SO(n).distance`` returned 0 for two rotations that differ by exactly
     180 degrees in a plane. It is computed from the rotation angles and
     returns :math:`\pi` there; for all other rotations the value agrees

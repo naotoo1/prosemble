@@ -294,3 +294,60 @@ def test_stopping_test_is_on_the_unnormalised_sum():
 
     model = RiemannianNeuralGas(epsilon=epsilon, **settings).fit(X)
     assert model.n_iter_ == stop_total
+
+
+# ---------------------------------------------------------------------------
+# The supervised models on the Poincare ball train with the same distance
+# ---------------------------------------------------------------------------
+
+def _ball_model_distance(p, q):
+    p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+    return np.arccosh(1.0 + 2.0 * np.sum((p - q) ** 2)
+                      / ((1.0 - p @ p) * (1.0 - q @ q)))
+
+
+@pytest.mark.parametrize('radius', [0.5, 0.9, 0.99, 0.999])
+def test_classifiers_use_the_ball_model_distance(radius):
+    """[Lee] The distance the classifiers train and predict with is the
+    distance of the ball model, also near the boundary.
+
+    RiemannianSRNG, RiemannianRSLVQ, RiemannianDKGLVQ and the one-class
+    model built on them all take it from ``_geodesic_distances``.
+    """
+    from prosemble.models import RiemannianSRNG, RiemannianRSLVQ
+    p = np.array([radius, 0.0], dtype=np.float32)
+    q = np.array([0.0, radius], dtype=np.float32)
+    expected = _ball_model_distance(p, q) ** 2
+    for cls in (RiemannianSRNG, RiemannianRSLVQ):
+        model = cls(manifold=HyperbolicPoincare(2))
+        got = model._geodesic_distances(jnp.asarray(p)[None], jnp.asarray(q)[None])
+        np.testing.assert_allclose(float(got[0, 0]), expected, rtol=2e-4)
+
+
+def test_classifier_distance_is_exact_for_close_points_and_zero_at_a_point():
+    """Two points 1e-4 apart are not held at a fixed smallest distance, and
+    the gradient of the squared distance at a point itself is zero."""
+    from prosemble.models import RiemannianSRNG
+    model = RiemannianSRNG(manifold=HyperbolicPoincare(2))
+    p = jnp.asarray([0.3, 0.0], dtype=jnp.float32)
+    q = jnp.asarray([0.3001, 0.0], dtype=jnp.float32)
+    got = float(model._diff_distance_squared(p, q))
+    # float32 rounds 0.3001 - 0.3; compare with the rounded points
+    np.testing.assert_allclose(got, _ball_model_distance(p, q) ** 2, rtol=1e-3)
+    assert float(model._diff_distance_squared(p, p)) == 0.0
+    gradient = jax.grad(model._diff_distance_squared)(p, p)
+    np.testing.assert_array_equal(np.asarray(gradient), 0.0)
+    near = jax.grad(model._diff_distance_squared)(p, q)
+    assert np.all(np.isfinite(np.asarray(near)))
+
+
+def test_tangent_coordinates_have_the_length_of_the_distance_near_the_boundary():
+    """||Log_w(x)||_w = d(w, x): the matrix models and the models without a
+    matrix measure the same length, also at radius 0.999."""
+    from prosemble.models.riemannian_srng import _tangent_coordinates
+    manifold = HyperbolicPoincare(2)
+    w = jnp.asarray([0.999, 0.0], dtype=jnp.float32)
+    x = jnp.asarray([0.0, 0.9], dtype=jnp.float32)
+    coords = _tangent_coordinates(manifold, w, x)
+    np.testing.assert_allclose(float(jnp.sum(coords ** 2)),
+                               _ball_model_distance(w, x) ** 2, rtol=2e-3)

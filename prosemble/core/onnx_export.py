@@ -46,6 +46,19 @@ from typing import Any
 import numpy as np
 
 
+def _class_labels(model, indices):
+    """The labels ``predict`` returns for prototype or class indices.
+
+    Models compute with classes numbered from 0; ``classes_`` holds the
+    labels the user gave.
+    """
+    indices = np.asarray(indices).astype(np.int64)
+    classes = getattr(model, 'classes_', None)
+    if classes is None:
+        return indices
+    return np.asarray(classes).astype(np.int64)[indices]
+
+
 def _check_onnx_installed():
     """Raise ImportError with clear message if onnx is not installed."""
     try:
@@ -1453,7 +1466,7 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path):
     )
 
     # Prototype labels
-    proto_labels = np.asarray(model.prototype_labels_).astype(np.int64)
+    proto_labels = _class_labels(model, model.prototype_labels_)
     initializers.append(
         oh.make_tensor(
             'proto_labels', TensorProto.INT64,
@@ -2326,9 +2339,16 @@ def _cbc_onnx(dist_name, model):
         'ArgMax', ['_cbc_probs'], ['_cbc_preds_raw'],
         axis=1, keepdims=0,
     ))
+    # class index -> the label predict() returns
+    n_columns = int(pk.shape[1])
+    labels = np.arange(n_columns)
+    if len(getattr(model, 'classes_', ())) == n_columns:
+        labels = _class_labels(model, labels)
+    inits.append(oh.make_tensor(
+        '_cbc_classes', TensorProto.INT64, [n_columns], labels.tolist(),
+    ))
     nodes.append(oh.make_node(
-        'Cast', ['_cbc_preds_raw'], ['predictions'],
-        to=TensorProto.INT64,
+        'Gather', ['_cbc_classes', '_cbc_preds_raw'], ['predictions'],
     ))
 
     return nodes, inits
@@ -2388,9 +2408,16 @@ def _plvq_onnx(dist_name, model):
         'ArgMax', ['_plvq_class_probs'], ['_plvq_preds_raw'],
         axis=1, keepdims=0,
     ))
+    # class index -> the label predict() returns
+    n_columns = n_classes
+    labels = np.arange(n_columns)
+    if len(getattr(model, 'classes_', ())) == n_columns:
+        labels = _class_labels(model, labels)
+    inits.append(oh.make_tensor(
+        '_plvq_classes', TensorProto.INT64, [n_columns], labels.tolist(),
+    ))
     nodes.append(oh.make_node(
-        'Cast', ['_plvq_preds_raw'], ['predictions'],
-        to=TensorProto.INT64,
+        'Gather', ['_plvq_classes', '_plvq_preds_raw'], ['predictions'],
     ))
 
     return nodes, inits
@@ -2586,6 +2613,15 @@ def _check_model_exportable(model):
             f"ONNX export is not yet supported for {type(model).__name__}."
         )
 
+    # Wasserstein models: every prototype adds its summed variances to the
+    # distance. The exported graphs have no such term, and without it the
+    # nearest prototype can be another one.
+    if getattr(model, 'prototype_variances_', None) is not None:
+        raise NotImplementedError(
+            f"ONNX export is not yet supported for {type(model).__name__}: "
+            "the variance term of its distance is not part of the exported graph."
+        )
+
     # Riemannian models: check manifold-specific exportability
     from prosemble.models.riemannian_srng import RiemannianSRNG
     if isinstance(model, RiemannianSRNG):
@@ -2645,7 +2681,7 @@ def export_onnx(
     (reasoning matrices), PLVQ (Gaussian mixture), encoder models
     (MLP/CNN backbone), Differentiating Kernel models (Gaussian,
     relevance-weighted, and exponential kernels), and Riemannian
-    models on SO(n)/Grassmannian manifolds (88 of 102 models total).
+    models on SO(n)/Grassmannian manifolds (see the deployment guide for the list of models).
 
     Parameters
     ----------
@@ -2692,6 +2728,11 @@ def export_onnx(
     # Riemannian models: use dedicated export path
     from prosemble.models.riemannian_srng import RiemannianSRNG
     if isinstance(model, RiemannianSRNG):
+        if reject_threshold is not None:
+            raise ValueError(
+                "reject_threshold is not supported for Riemannian models: "
+                "their exported graph has no confidence output."
+            )
         return _export_riemannian_onnx(model, batch_size, opset_version, path)
 
     # Identify model type and distance
@@ -2799,7 +2840,7 @@ def export_onnx(
         and model.prototype_labels_ is not None
     )
     if has_labels:
-        proto_labels = np.asarray(model.prototype_labels_).astype(np.int64)
+        proto_labels = _class_labels(model, model.prototype_labels_)
         initializers.append(
             oh.make_tensor(
                 'proto_labels', TensorProto.INT64,

@@ -16,6 +16,7 @@ fingerprints of its parameters, of the data and of the splits.
 from __future__ import annotations
 
 import hashlib
+import functools
 import json
 import platform
 import sys
@@ -240,23 +241,62 @@ def _describe(array):
     return {'shape': list(array.shape), 'dtype': str(array.dtype)}
 
 
-def _named(value):
+def _name(function):
+    target = getattr(function, '__wrapped__', function)          # a compiled function: the function
+    name = getattr(target, '__qualname__', None) or getattr(target, '__name__', None)
+    if not name:
+        return None
+    module = getattr(target, '__module__', None)                 # by name, not by address in memory
+    return f'{module}.{name}' if module else name
+
+
+def _closure(function):
+    """The values a function was built with: ``adam(0.001)`` and
+    ``adam(0.5)`` have one name and differ only here."""
+    target = getattr(function, '__wrapped__', function)
+    code, cells = getattr(target, '__code__', None), getattr(target, '__closure__', None)
+    if code is None or not cells:
+        return {}
+    contents = {}
+    for variable, cell in zip(code.co_freevars, cells):
+        try:
+            contents[variable] = cell.cell_contents
+        except ValueError:                                       # not yet filled
+            pass
+    return contents
+
+
+def _named(value, seen=()):
     """What stands in a record for a value that is not JSON."""
     if hasattr(value, 'shape') and hasattr(value, 'dtype'):
         return {**_describe(value), 'fingerprint': fingerprint_arrays({'value': value})}
     if isinstance(value, (set, frozenset)):
         return sorted(value, key=str)
-    target = getattr(value, '__wrapped__', value)                # a compiled function: the function
-    name = getattr(target, '__qualname__', None) or getattr(target, '__name__', None)
-    if callable(value) and name:                                 # by name, not by address in memory
-        module = getattr(target, '__module__', None)
-        return f'{module}.{name}' if module else name
-    return f'{type(value).__module__}.{type(value).__qualname__} object'
+    if id(value) in seen:                                        # an object that contains itself
+        return _name(value) or f'{type(value).__module__}.{type(value).__qualname__} object'
+    inside = (*seen, id(value))
+    if isinstance(value, functools.partial):
+        return {'partial': _plain(value.func, inside),
+                'args': _plain(list(value.args), inside),
+                'keywords': _plain(dict(value.keywords), inside)}
+    name = _name(value) if callable(value) else None
+    if name:
+        closure = _closure(value)
+        if not closure:
+            return name
+        return {'function': name, 'closure': _plain(closure, inside)}
+    described = f'{type(value).__module__}.{type(value).__qualname__} object'
+    try:
+        attributes = {key: item for key, item in vars(value).items() if not key.startswith('_')}
+    except TypeError:                                            # no attributes to read
+        return described
+    return {'object': described[:-len(' object')], 'attributes': _plain(attributes, inside)}
 
 
-def _plain(value):
-    """The value as JSON: functions by their name, arrays by their fingerprint."""
-    return json.loads(json.dumps(value, default=_named))
+def _plain(value, seen=()):
+    """The value as JSON: functions by their name and what they were built
+    with, objects by their attributes, arrays by their fingerprint."""
+    return json.loads(json.dumps(value, default=lambda item: _named(item, seen)))
 
 
 def run_record(model, X=None, y=None, *, splits=None, files=None, extra=None) -> dict:
@@ -286,8 +326,8 @@ def run_record(model, X=None, y=None, *, splits=None, files=None, extra=None) ->
         - ``'environment'``: Python, platform, processor, package versions,
           JAX backend and precision;
         - ``'model'``: class, all settings of the constructor (the seed
-          among them; functions by their name, arrays by their
-          fingerprint), the fingerprint of all fitted arrays together and
+          among them; functions by their name and the values
+          they were built with, arrays by their fingerprint), the fingerprint of all fitted arrays together and
           of each one, with shape and data type;
         - ``'data'`` (with ``X``): shape, data type and fingerprint of
           ``X`` and ``y``, their joint fingerprint, and the number of

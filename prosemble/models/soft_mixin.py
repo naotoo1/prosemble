@@ -134,10 +134,10 @@ class SoftAssignmentMixin:
     # Calibration
     # ------------------------------------------------------------------
 
-    def fit(self, *args, **kwargs):
+    def fit(self, X, y, *args, **kwargs):
         """Fit the model; a temperature from an earlier :meth:`calibrate` is dropped."""
         self.temperature_ = None
-        return super().fit(*args, **kwargs)
+        return super().fit(X, y, *args, **kwargs)
 
     def calibrate(self, X, y, cv=None):
         """Fit a temperature that makes the class posteriors calibrated.

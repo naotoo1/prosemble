@@ -277,9 +277,11 @@ class Study:
     What identifies a run: the settings of its model (``get_params``,
     nested estimators included), the fingerprint of the data and of the
     groups, the indices of its split, its seed and the names of the scores.
-    A function among the settings is identified by its name, an object
-    without parameters by its class: if you change the body of such a
-    function, use a new model label. The versions of the installed packages
+    A function among the settings is identified by its name and the values
+    it was built with (so ``optax.adam(0.001)`` and ``optax.adam(0.5)``
+    differ), an object without ``get_params`` by its class and its public
+    attributes. The code of a function is not part of it: if you change the
+    body of your own function, use a new model label. The versions of the installed packages
     are stored with every run and checked as ``versions`` says.
 
     Labels are used as folder names. Allowed are letters, digits, ``_``,

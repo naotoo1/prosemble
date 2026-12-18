@@ -265,6 +265,29 @@ Unreleased
   ``dequantize()`` keeps the rounded numbers and only ends the quantized
   state. A quantized file no longer contains the state of the optimizer.
   Quantized files of earlier versions are read with their scale.
+* Where the tools meet the models, found by the same audit:
+
+  * ``export_onnx`` wrote the internal class numbers into the graph: a
+    model trained on the classes 3 and 7 answered 0 and 1 from ONNX. The
+    exported model now returns the labels ``predict`` returns, also for
+    CBC and PLVQ.
+  * ``export_onnx`` exported WGMLVQ and WGRLVQ without the variance term
+    of their distance (82 % agreement with ``predict`` in a test) and
+    ignored ``reject_threshold`` for Riemannian models. Both are refused
+    with a message.
+  * A study and a run record described an optimizer built with optax, or
+    a ``functools.partial``, by a name that was the same for every
+    setting. A study with ``optax.adam(0.5)`` in place of
+    ``optax.sgd(0.001)`` reused the finished runs of the other optimizer.
+    Functions are now described by their name and the values they were
+    built with, objects by their class and public attributes.
+  * DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, SoftDTWRSLVQ
+    and SoftDTWMRSLVQ could not be used in ``cross_val_score``, the
+    searches, ``Pipeline`` or ``Study``: their ``fit`` did not name ``y``
+    and they were taken for unsupervised models.
+  * ``compare_to_reference(scores, reference=-1)`` compared the reference
+    with itself and corrected for one comparison too many.
+  * ``load`` raised ``AttributeError`` for a ``pathlib.Path``.
 
 **Documentation**
 

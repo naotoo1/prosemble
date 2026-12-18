@@ -138,8 +138,11 @@ or further seeds add runs and leave the others untouched:
 Two things are outside the signature, and you should know them:
 
 * A function among the settings (a distance, an initializer) is identified
-  by its name, not by its code. If you edit the body of your own function,
-  give the model a new label.
+  by its name and by the values it was built with, not by its code: an
+  optimizer made with ``optax.adam(0.001)`` and one made with
+  ``optax.adam(0.5)`` are told apart, and so are two ``functools.partial``
+  of one function with other arguments. If you edit the body of your own
+  function, give the model a new label.
 * The versions of the installed packages are stored with every run but are
   left out of the signature. ``versions`` says which runs of another
   prosemble version may be reused: ``'same'`` (the default) none,

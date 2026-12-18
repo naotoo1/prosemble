@@ -11,6 +11,7 @@ subclasses override.
 
 from __future__ import annotations
 
+import os
 import functools
 import importlib
 import json
@@ -483,6 +484,7 @@ class SerializationMixin:
         """
         from prosemble.models import _MODEL_REGISTRY
 
+        path = os.fspath(path)
         if not path.endswith('.npz'):
             path = path + '.npz'
 

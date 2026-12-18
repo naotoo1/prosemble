@@ -11,9 +11,12 @@
 .. autosummary::
    :toctree: ../generated/
 
+   ConfusionMatrix
    FriedmanResult
    PairwiseResult
    compare_to_reference
+   confusion_matrix
+   evaluate
    expected_calibration_error
    friedman_test
    holm_correction

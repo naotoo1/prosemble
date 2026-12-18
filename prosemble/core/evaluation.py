@@ -13,6 +13,11 @@ They also provide two measures of the probabilities a classifier
 returns: the expected calibration error and the accuracy when the
 classifier may abstain on its least confident samples.
 
+For a single classifier, :func:`confusion_matrix` counts the predictions
+per class for labels of any kind and derives recall, precision, F1,
+accuracy and balanced accuracy from the counts; :func:`evaluate` does the
+same for a fitted model and a dataset.
+
 References
 ----------
 .. [1] Demšar, J. (2006). Statistical Comparisons of Classifiers over
@@ -264,3 +269,240 @@ def selective_accuracy(proba, y, coverage):
     kept = max(1, int(round(coverage * len(y))))
     order = np.argsort(-proba.max(axis=1), kind='stable')[:kept]
     return float(np.mean(proba[order].argmax(axis=1) == y[order]))
+
+
+def _rate(numerator, denominator):
+    """numerator / denominator, NaN where the denominator is zero."""
+    numerator = np.asarray(numerator, dtype=np.float64)
+    denominator = np.asarray(denominator, dtype=np.float64)
+    out = np.full(numerator.shape, np.nan)
+    np.divide(numerator, denominator, out=out, where=denominator > 0)
+    return out
+
+
+class ConfusionMatrix(NamedTuple):
+    """Counts of predicted against true classes, and the scores they give.
+
+    Attributes
+    ----------
+    matrix : ndarray of shape (n_classes, n_classes), int64
+        ``matrix[i, j]`` is the number of samples of true class
+        ``labels[i]`` that were predicted as ``labels[j]``.
+    labels : ndarray of shape (n_classes,)
+        The class labels, in the order of the rows and columns.
+    class_names : tuple of str
+        A name for each class, used by the plot.
+
+    Notes
+    -----
+    A score that would divide by zero is NaN, not 0: the recall of a class
+    without samples and the precision of a class that was never predicted
+    are undefined. ``balanced_accuracy`` is the mean recall over the classes
+    that have samples.
+    """
+    matrix: np.ndarray
+    labels: np.ndarray
+    class_names: tuple
+
+    @property
+    def n(self):
+        """Number of samples."""
+        return int(self.matrix.sum())
+
+    @property
+    def support(self):
+        """Number of samples of each true class."""
+        return self.matrix.sum(axis=1)
+
+    @property
+    def predicted(self):
+        """Number of samples predicted as each class."""
+        return self.matrix.sum(axis=0)
+
+    @property
+    def normalized(self):
+        """The matrix with every row divided by its sum.
+
+        Row ``i`` holds the shares of true class ``i`` over the predicted
+        classes; its diagonal entry is the recall. A class without samples
+        gives a row of NaN.
+        """
+        return _rate(self.matrix, self.support[:, None] * np.ones_like(self.matrix))
+
+    @property
+    def recall(self):
+        """Share of each true class that was predicted correctly."""
+        return _rate(np.diag(self.matrix), self.support)
+
+    @property
+    def precision(self):
+        """Share of the predictions of each class that were correct."""
+        return _rate(np.diag(self.matrix), self.predicted)
+
+    @property
+    def f1(self):
+        """Harmonic mean of precision and recall of each class.
+
+        Computed as ``2 TP / (2 TP + FP + FN)``; NaN for a class that has
+        no samples and was never predicted.
+        """
+        return _rate(2 * np.diag(self.matrix), self.support + self.predicted)
+
+    @property
+    def accuracy(self):
+        """Share of all samples that were predicted correctly."""
+        return float(np.trace(self.matrix) / self.matrix.sum())
+
+    @property
+    def balanced_accuracy(self):
+        """Mean recall over the classes that have samples."""
+        return float(np.nanmean(self.recall))
+
+    def summary(self):
+        """Accuracy, balanced accuracy and number of samples as a dict."""
+        return {'accuracy': self.accuracy,
+                'balanced_accuracy': self.balanced_accuracy,
+                'n': self.n}
+
+
+def _label_array(values, name):
+    values = np.asarray(values)
+    if values.ndim != 1:
+        raise ValueError(f"{name} must be one-dimensional, got shape {values.shape}")
+    if values.dtype.kind == 'f' and not np.all(np.isfinite(values)):
+        raise ValueError(f"{name} contains NaN or infinite values")
+    return values
+
+
+def _is_text(values):
+    return values.dtype.kind in 'USO'
+
+
+def _same_kind(y_true, y_pred):
+    if _is_text(y_true) != _is_text(y_pred):
+        raise ValueError(
+            "the true and the predicted labels must be of the same kind, got "
+            f"{y_true.dtype} and {y_pred.dtype}")
+
+
+def confusion_matrix(y_true, y_pred, *, labels=None, class_names=None):
+    """Count the predictions per true class.
+
+    The labels may be of any kind (integers that do not start at 0,
+    strings, -1 and 1): the classes are found from the data.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        True labels.
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels.
+    labels : array-like, optional
+        The classes, in the order wanted for the rows and columns. By
+        default the sorted labels that occur in ``y_true`` or ``y_pred``.
+        Pass it to include a class without samples, or to fix the
+        order. A label in the data that is not in ``labels`` is an error.
+    class_names : sequence of str, optional
+        A name for each class in the order of ``labels``. By default the
+        labels as strings.
+
+    Returns
+    -------
+    ConfusionMatrix
+        With ``matrix``, ``normalized``, ``recall``, ``precision``, ``f1``,
+        ``support``, ``accuracy`` and ``balanced_accuracy``.
+
+    Examples
+    --------
+    >>> cm = confusion_matrix(['cat', 'cat', 'dog', 'dog'], ['cat', 'dog', 'dog', 'dog'])
+    >>> cm.matrix
+    array([[1, 1],
+           [0, 2]])
+    >>> cm.recall
+    array([0.5, 1. ])
+    >>> cm.accuracy, cm.balanced_accuracy
+    (0.75, 0.75)
+    """
+    y_true = _label_array(y_true, 'y_true')
+    y_pred = _label_array(y_pred, 'y_pred')
+    if y_true.shape != y_pred.shape:
+        raise ValueError(
+            f"y_true and y_pred must have the same length, got {len(y_true)} and {len(y_pred)}")
+    if y_true.size == 0:
+        raise ValueError("y_true is empty")
+    _same_kind(y_true, y_pred)
+
+    if labels is None:
+        labels = np.unique(np.concatenate([y_true, y_pred]))
+    else:
+        labels = _label_array(labels, 'labels')
+        if len(np.unique(labels)) != len(labels):
+            raise ValueError("labels must not contain a class twice")
+        if len(labels) == 0:
+            raise ValueError("labels is empty")
+    k = len(labels)
+
+    order = np.argsort(labels, kind='stable')
+    ordered = labels[order]
+
+    def positions(values, name):
+        at = np.minimum(np.searchsorted(ordered, values), k - 1)
+        unknown = ordered[at] != values
+        if np.any(unknown):
+            raise ValueError(
+                f"{name} contains labels that are not in labels: "
+                f"{np.unique(values[unknown]).tolist()[:10]}")
+        return order[at]
+
+    cell = positions(y_true, 'y_true') * k + positions(y_pred, 'y_pred')
+    matrix = np.bincount(cell, minlength=k * k).reshape(k, k).astype(np.int64)
+
+    if class_names is None:
+        class_names = tuple(str(label) for label in labels.tolist())
+    else:
+        class_names = tuple(str(name) for name in class_names)
+        if len(class_names) != k:
+            raise ValueError(f"class_names must have {k} entries, got {len(class_names)}")
+    return ConfusionMatrix(matrix, labels, class_names)
+
+
+def evaluate(model, X, y, *, class_names=None):
+    """Confusion matrix and scores of a fitted classifier on a dataset.
+
+    Predicts ``X`` with the model and compares with ``y``. The classes are
+    those the model was fitted on (``model.classes_``, when it has them)
+    together with any other label in ``y`` or the predictions, so a class
+    that is absent from this dataset still gets its row and column.
+
+    Parameters
+    ----------
+    model : fitted classifier
+        Anything with ``predict``, also a :class:`Pipeline`.
+    X : array-like of shape (n_samples, n_features)
+    y : array-like of shape (n_samples,)
+        True labels.
+    class_names : sequence of str, optional
+        A name for each class, in sorted order of the labels.
+
+    Returns
+    -------
+    ConfusionMatrix
+
+    Examples
+    --------
+    >>> result = evaluate(model, X_test, y_test)
+    >>> result.summary()        # the overall scores and the sample count
+    >>> result.recall           # one value per class
+    >>> result.matrix           # counts, rows: true class
+    """
+    y = _label_array(y, 'y')
+    predicted = _label_array(model.predict(X), 'the predictions')
+    _same_kind(y, predicted)
+    seen = [y, predicted]
+    known = getattr(model, 'classes_', None)
+    if known is not None:
+        known = np.asarray(known).ravel()
+        if _is_text(known) == _is_text(y):
+            seen.append(known)
+    labels = np.unique(np.concatenate(seen))
+    return confusion_matrix(y, predicted, labels=labels, class_names=class_names)

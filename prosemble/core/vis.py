@@ -5,6 +5,7 @@ Provides static plotting functions for:
 - SOM / Heskes SOM: U-matrix, hit map, component planes, grid with data
 - LVQ (GLVQ, GMLVQ, etc.): 2D decision boundaries, prototype plots
 - IRMA: all class-separating directions, their features and accuracy
+- Any classifier: confusion matrix, training curves, sorted feature relevances
 - Neural Gas: topology graph, Voronoi regions
 
 All functions accept fitted model objects and return matplotlib Figure objects,
@@ -815,6 +816,240 @@ def plot_lvq_summary(model, X, y, *, figsize=(14, 5)):
 
     fig.suptitle("LVQ Summary", fontsize=14)
     fig.tight_layout()
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Evaluation of a classifier
+# ---------------------------------------------------------------------------
+
+def plot_confusion_matrix(result, *, normalized=False, figsize=None, ax=None):
+    """Plot a confusion matrix with the count or share in every cell.
+
+    Parameters
+    ----------
+    result : ConfusionMatrix
+        From :func:`prosemble.core.evaluation.confusion_matrix` or
+        :func:`prosemble.core.evaluation.evaluate`.
+    normalized : bool, default=False
+        If True, show the share of each true class (rows sum to 1) and not
+        the counts. The row of a class without samples is left empty.
+    figsize : tuple, optional
+    ax : matplotlib.axes.Axes, optional
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+
+    Notes
+    -----
+    Rows are the true classes, columns the predictions. The title gives
+    the accuracy, the balanced accuracy and the number of samples. Cells
+    are not annotated for more than 20 classes.
+    """
+    if not hasattr(result, "matrix") or not hasattr(result, "class_names"):
+        raise TypeError(
+            "plot_confusion_matrix needs the result of confusion_matrix or "
+            "evaluate, got " + type(result).__name__)
+    counts = np.asarray(result.matrix)
+    k = counts.shape[0]
+    values = np.asarray(result.normalized if normalized else counts, dtype=float)
+    top = 1.0 if normalized else float(max(counts.max(), 1))
+
+    side = min(max(4.0, 0.7 * k + 2.5), 14.0)
+    fig, ax = _get_ax(ax, figsize or (side + 1.0, side))
+    cmap = plt.get_cmap("Blues").with_extremes(bad="#e5e7eb")
+    norm = mcolors.Normalize(vmin=0.0, vmax=top)
+    image = ax.imshow(np.ma.masked_invalid(values), cmap=cmap, norm=norm,
+                      interpolation="nearest")
+
+    if k <= 20:
+        for i in range(k):
+            for j in range(k):
+                value = values[i, j]
+                if np.isnan(value):
+                    continue
+                r, g, b, _ = cmap(norm(value))
+                dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
+                ax.text(j, i, f"{value:.2f}" if normalized else f"{int(counts[i, j])}",
+                        ha="center", va="center", fontsize=9,
+                        color="white" if dark else "#111827")
+
+    ax.set_xticks(range(k))
+    ax.set_yticks(range(k))
+    longest = max(len(name) for name in result.class_names)
+    ax.set_xticklabels(result.class_names, rotation=45 if longest > 4 else 0,
+                       ha="right" if longest > 4 else "center")
+    ax.set_yticklabels(result.class_names)
+    ax.set_xticks(np.arange(-0.5, k), minor=True)
+    ax.set_yticks(np.arange(-0.5, k), minor=True)
+    ax.grid(which="minor", color="white", linewidth=2)
+    ax.tick_params(which="both", length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_xlabel("Predicted class")
+    ax.set_ylabel("True class")
+    ax.set_title(f"Accuracy {result.accuracy:.3f}, balanced accuracy "
+                 f"{result.balanced_accuracy:.3f} (n = {result.n})", fontsize=10)
+    bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04)
+    bar.set_label("Share of the true class" if normalized else "Number of samples")
+    bar.outline.set_visible(False)
+    return fig
+
+
+def plot_training_curves(model, *, figsize=(7, 4), ax=None):
+    """Plot the loss of every epoch, with the validation loss if there is one.
+
+    Parameters
+    ----------
+    model : fitted model
+        A model with ``loss_history_``. When it was fitted with
+        ``validation_data``, ``val_loss_history_`` is drawn as a second,
+        dashed line and its lowest point is marked.
+    figsize : tuple
+    ax : matplotlib.axes.Axes, optional
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+
+    Notes
+    -----
+    The two curves are offset by one update: the training loss of an epoch
+    is measured before (full batch) or during (mini-batches) the update of
+    that epoch, the validation loss after it.
+    """
+    history = getattr(model, "loss_history_", None)
+    if history is None or np.size(history) == 0:
+        raise ValueError(
+            f"{type(model).__name__} has no loss history (loss_history_). "
+            "Call .fit() first.")
+    history = np.asarray(history, dtype=float).ravel()
+    validation = getattr(model, "val_loss_history_", None)
+    if validation is not None:
+        validation = np.asarray(validation, dtype=float).ravel()
+
+    fig, ax = _get_ax(ax, figsize)
+    ax.plot(range(1, len(history) + 1), history, color=_CLASS_COLOURS[0],
+            linewidth=2, label="Training")
+    if validation is not None and validation.size:
+        epochs = np.arange(1, len(validation) + 1)
+        ax.plot(epochs, validation, color=_CLASS_COLOURS[1], linewidth=2,
+                linestyle="--", label="Validation")
+        if np.any(np.isfinite(validation)):
+            best = int(np.nanargmin(validation))
+            ax.plot([epochs[best]], [validation[best]], "o", markersize=8,
+                    color=_CLASS_COLOURS[1], markeredgecolor="white",
+                    markeredgewidth=2,
+                    label=f"Lowest validation loss (epoch {epochs[best]})")
+        ax.legend(frameon=False)
+    ax.set_xlabel("Epoch")
+    ax.set_ylabel("Loss")
+    ax.grid(True, alpha=0.3)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    return fig
+
+
+def _relevance_vector(model):
+    """Relevance of every feature of a fitted model, as a 1-D float array."""
+    if getattr(model, "relevances_", None) is not None:
+        relevance = np.asarray(model.relevances_, dtype=float)
+        if relevance.ndim != 1:
+            raise ValueError(
+                "plot_relevances shows one relevance per feature; this model "
+                f"learns an array of shape {relevance.shape}. Plot one row of "
+                "it directly.")
+        return relevance
+    try:
+        matrix = getattr(model, "lambda_matrix", None)
+    except ValueError as error:
+        raise ValueError("Model is not fitted. Call .fit() first.") from error
+    if matrix is None:
+        raise ValueError(
+            f"{type(model).__name__} has no feature relevances (neither "
+            "relevances_ nor lambda_matrix).")
+    matrix = np.asarray(matrix, dtype=float)
+    if matrix.ndim != 2:
+        raise ValueError(
+            "plot_relevances shows one relevance per feature; this model "
+            "learns one matrix per prototype or class. Use the diagonal of "
+            "model.lambda_matrix[k] directly.")
+    return np.diag(matrix).copy()
+
+
+def plot_relevances(model, *, feature_names=None, sort=True, normalize=True,
+                    top=None, figsize=None, ax=None):
+    """Plot the relevance of every feature as bars, the largest on top.
+
+    For a model with a relevance matrix (GMLVQ and its variants) the bars
+    are the diagonal of ``lambda_matrix``; for a model with a relevance
+    vector (GRLVQ and its variants, IRMA) they are ``relevances_``.
+
+    Parameters
+    ----------
+    model : fitted model
+    feature_names : sequence of str, optional
+        One name per feature. By default ``F0``, ``F1``, ...
+    sort : bool, default=True
+        If True, order the bars by relevance; if False, keep the order of
+        the features.
+    normalize : bool, default=True
+        If True, divide by the sum, so the bars are shares that add up
+        to 1 over all features (also when ``top`` hides some).
+    top : int, optional
+        Show only the ``top`` most relevant features.
+    figsize : tuple, optional
+    ax : matplotlib.axes.Axes, optional
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+
+    Notes
+    -----
+    The diagonal of a relevance matrix leaves out the off-diagonal entries,
+    which describe how pairs of features act together;
+    :func:`plot_relevance_matrix` shows the whole matrix. Relevances
+    compare features only when the features are on the same scale, so
+    standardise the data before training.
+    """
+    relevance = _relevance_vector(model)
+    d = len(relevance)
+    if feature_names is None:
+        names = [f"F{i}" for i in range(d)]
+    else:
+        names = [str(name) for name in feature_names]
+        if len(names) != d:
+            raise ValueError(f"feature_names must have {d} entries, got {len(names)}")
+    if normalize:
+        total = relevance.sum()
+        if not total > 0:
+            raise ValueError("The relevances sum to zero and cannot be normalised.")
+        relevance = relevance / total
+    if top is not None and not 1 <= int(top) <= d:
+        raise ValueError(f"top must be between 1 and {d}, got {top!r}")
+
+    ranked = np.argsort(-relevance, kind="stable")
+    shown = ranked if top is None else ranked[:int(top)]
+    if not sort:
+        shown = np.sort(shown)
+
+    fig, ax = _get_ax(ax, figsize or (7, max(2.5, 0.32 * len(shown) + 1.2)))
+    rows = np.arange(len(shown))
+    ax.barh(rows, relevance[shown], height=0.7, color=_CLASS_COLOURS[0])
+    ax.set_yticks(rows)
+    ax.set_yticklabels([names[i] for i in shown])
+    ax.invert_yaxis()
+    ax.set_xlim(left=0)
+    ax.set_xlabel("Share of the total relevance" if normalize else "Relevance")
+    if top is not None and int(top) < d:
+        ax.set_title(f"The {int(top)} most relevant of {d} features", fontsize=10)
+    ax.grid(True, axis="x", alpha=0.3)
+    ax.set_axisbelow(True)
+    ax.tick_params(axis="y", length=0)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
     return fig
 
 

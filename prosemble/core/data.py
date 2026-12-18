@@ -53,8 +53,8 @@ def padded_batches(
     Returns arrays of shape ``(n_batches, batch_size, ...)`` suitable for
     ``jax.lax.scan``.  If the data length is not divisible by
     ``batch_size``, the last batch is filled up with the first samples again,
-starting over as often as needed when ``batch_size`` is larger than the
-data.
+    starting over as often as needed when ``batch_size`` is larger than the
+    data.
 
     Parameters
     ----------

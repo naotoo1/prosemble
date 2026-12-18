@@ -150,7 +150,7 @@ class KMeansPlusPlus:
             n_clusters=self.n_clusters,
             max_iter=self.max_iter,
             epsilon=self.epsilon,
-            random_seed=self.random_seed,
+            random_seed=seed,
             plot_steps=self.plot_steps
         )
 

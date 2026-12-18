@@ -215,6 +215,10 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
         # Model-specific validation first
         if fuzzifier <= 1.0:
             raise ValueError(f"fuzzifier must be > 1, got {fuzzifier}")
+        if init_method not in ('random', 'kmeans++'):
+            raise ValueError(
+                f"init_method must be 'random' or 'kmeans++', got {init_method!r}"
+            )
 
         super().__init__(
             n_clusters=n_clusters, max_iter=max_iter, epsilon=epsilon,
@@ -597,9 +601,15 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
             centroids_init = self._validate_initial_centroids(X, initial_centroids)
             U_init = self._update_U(X, centroids_init)
         else:
-            self.key, subkey = jax.random.split(self.key)
-            U_init = self._initialize_U(X, subkey)
-            centroids_init = self._compute_centroids(X, U_init)
+            # The key is not advanced: a second fit starts like the first.
+            _, subkey = jax.random.split(self.key)
+            if self.init_method == 'kmeans++':
+                from prosemble.core.initializers import kmeans_plusplus_centroids
+                centroids_init = kmeans_plusplus_centroids(X, self.n_clusters, subkey)
+                U_init = self._update_U(X, centroids_init)
+            else:
+                U_init = self._initialize_U(X, subkey)
+                centroids_init = self._compute_centroids(X, U_init)
         obj_init = self._compute_objective(X, centroids_init, U_init)
 
         initial_state = FCMState(

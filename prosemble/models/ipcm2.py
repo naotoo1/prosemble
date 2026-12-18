@@ -279,7 +279,12 @@ class IPCM2(FuzzyClusteringBase):
 
         .. math::
 
-            u_{ij} = \\frac{\\left(\\frac{1}{\\gamma_j (1 - \\exp(-d_{ij}^2/\\gamma_j))}\\right)^{2/(m_f-1)}}{\\sum_k \\left(\\frac{1}{\\gamma_k (1 - \\exp(-d_{ik}^2/\\gamma_k))}\\right)^{2/(m_f-1)}}
+            u_{ij} = \\frac{\\left(\\frac{1}{\\gamma_j (1 - \\exp(-d_{ij}^2/\\gamma_j))}\\right)^{1/(m_f-1)}}{\\sum_k \\left(\\frac{1}{\\gamma_k (1 - \\exp(-d_{ik}^2/\\gamma_k))}\\right)^{1/(m_f-1)}}
+
+        :math:`\\gamma_j (1 - \\exp(-d_{ij}^2/\\gamma_j))` is the cost of sample
+        :math:`i` in cluster :math:`j` at the typicalities of the current
+        centroids; the memberships minimise the objective under
+        :math:`\\sum_j u_{ij} = 1`.
         """
         D_sq = self.distance_fn(X, centroids)
         D_sq = jnp.maximum(D_sq, 1e-10)
@@ -294,7 +299,7 @@ class IPCM2(FuzzyClusteringBase):
         base_values = 1.0 / modified_dist
 
         # Compute power
-        power = 2.0 / (self.fuzzifier - 1.0)
+        power = 1.0 / (self.fuzzifier - 1.0)
 
         # Raise to power
         powered_values = jnp.power(base_values, power)

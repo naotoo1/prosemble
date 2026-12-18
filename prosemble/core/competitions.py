@@ -5,6 +5,7 @@ These functions determine class predictions from distance matrices
 and prototype labels using different strategies.
 """
 
+import jax
 import jax.numpy as jnp
 from jax import jit
 from functools import partial
@@ -32,7 +33,6 @@ def wtac(distances, prototype_labels):
     return prototype_labels[winning_indices]
 
 
-@partial(jit, static_argnums=(2, 3))
 def knnc(distances, prototype_labels, k=1, n_classes=None):
     """K-Nearest Neighbors Competition.
 
@@ -47,26 +47,36 @@ def knnc(distances, prototype_labels, k=1, n_classes=None):
     k : int
         Number of neighbors.
     n_classes : int or None
-        Number of classes. If None, inferred from prototype_labels.
+        Number of classes. If None, it is taken from the largest value in
+        ``prototype_labels``; inside compiled code, where the labels have
+        no values yet, it has to be given.
 
     Returns
     -------
     array of shape (n_samples,)
         Predicted labels.
     """
+    if n_classes is None:
+        if isinstance(prototype_labels, jax.core.Tracer):
+            raise ValueError(
+                "knnc needs n_classes when it is called inside compiled "
+                "code, because the labels have no values there."
+            )
+        n_classes = int(jnp.max(prototype_labels)) + 1
+    return _knnc(distances, prototype_labels, int(k), int(n_classes))
+
+
+@partial(jit, static_argnums=(2, 3))
+def _knnc(distances, prototype_labels, k, n_classes):
     sorted_indices = jnp.argsort(distances, axis=1)[:, :k]  # (n, k)
     k_labels = prototype_labels[sorted_indices]  # (n, k)
 
     # Majority vote via one-hot counting
-    if n_classes is None:
-        n_classes = int(jnp.max(prototype_labels)) + 1
-
     def _vote(labels_row):
         one_hot = jnp.eye(n_classes, dtype=jnp.int32)[labels_row]
         counts = jnp.sum(one_hot, axis=0)
         return jnp.argmax(counts)
 
-    import jax
     return jax.vmap(_vote)(k_labels)
 
 

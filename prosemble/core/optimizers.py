@@ -121,7 +121,7 @@ def hypergradient_descent(
     .. math::
 
         \\eta_k^{t+1} = \\text{clip}\\left(
-            \\eta_k^t - \\beta \\cdot \\langle g_k^t, g_k^{t-1} \\rangle
+            \\eta_k^t + \\beta \\cdot \\langle g_k^t, g_k^{t-1} \\rangle
         \\right)
 
     Parameters
@@ -132,8 +132,9 @@ def hypergradient_descent(
         Learning rate for the learning rate update (meta-learning rate).
         Default: 1e-4.
     inner_optimizer : str
-        Base optimizer to use ('sgd' applies raw scaled gradients).
-        Default: 'sgd'.
+        Base optimizer. Only ``'sgd'`` is available: the gradient is
+        multiplied by the adapted learning rate. Any other value raises a
+        ``ValueError``. Default: 'sgd'.
     min_lr : float
         Minimum allowed learning rate. Default: 1e-6.
     max_lr : float
@@ -153,6 +154,12 @@ def hypergradient_descent(
     >>> from prosemble.core.optimizers import hypergradient_descent
     >>> optimizer = hypergradient_descent(init_lr=0.01, hyper_lr=1e-4)
     """
+
+    if inner_optimizer != 'sgd':
+        raise ValueError(
+            f"hypergradient_descent has no inner optimizer "
+            f"'{inner_optimizer}'; only 'sgd' is available."
+        )
 
     def init_fn(params):
         learning_rates = jax.tree.map(

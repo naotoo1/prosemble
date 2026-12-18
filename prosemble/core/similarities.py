@@ -46,14 +46,11 @@ def cosine_similarity_matrix(X, Y):
     array of shape (n, m)
         Cosine similarities in [-1, 1].
     """
-    # Compute norms
-    norm_X = jnp.linalg.norm(X, axis=1, keepdims=True)  # (n, 1)
-    norm_Y = jnp.linalg.norm(Y, axis=1, keepdims=True)  # (m, 1)
-
-    # Avoid division by zero
+    # Norms, bounded from below before the square root: the root has no
+    # derivative at zero, and a zero row gave a NaN gradient.
     eps = jnp.finfo(X.dtype).eps
-    norm_X = jnp.maximum(norm_X, eps)
-    norm_Y = jnp.maximum(norm_Y, eps)
+    norm_X = jnp.sqrt(jnp.maximum(jnp.sum(X ** 2, axis=1, keepdims=True), eps ** 2))
+    norm_Y = jnp.sqrt(jnp.maximum(jnp.sum(Y ** 2, axis=1, keepdims=True), eps ** 2))
 
     # Dot product matrix / outer product of norms
     dot_product = X @ Y.T  # (n, m)
@@ -87,9 +84,13 @@ def euclidean_similarity(X, Y, variance=1.0):
 def rank_scaled_gaussian(distances, lambd=1.0):
     """Rank-scaled Gaussian similarity.
 
-    Combines distance magnitude with rank ordering: closer prototypes
-    (lower rank) receive a stronger signal, while farther ones are
-    exponentially suppressed.
+    A Gaussian of the distance whose decay rate shrinks with the rank of
+    the prototype. The nearest prototype (rank 0) gets :math:`\\exp(-d)`;
+    the further down a prototype is in the ranking, the flatter its
+    response, and for a high rank the value approaches 1 whatever the
+    distance. The values of one row are therefore not ordered like the
+    distances: use it where a response that fades out with the rank is
+    wanted, not as a measure of closeness.
 
     .. math::
 
@@ -102,18 +103,14 @@ def rank_scaled_gaussian(distances, lambd=1.0):
     distances : array of shape (n, m)
         Distance matrix (non-negative).
     lambd : float
-        Rank decay parameter. Larger values give more uniform weighting
-        across ranks; smaller values concentrate on nearest neighbours.
+        Rank decay parameter. For a large value every prototype gets
+        nearly :math:`\\exp(-d)`; for a small value only the nearest
+        does and the values of the others are close to 1.
 
     Returns
     -------
     array of shape (n, m)
         Rank-scaled similarity values in (0, 1].
-
-    Notes
-    -----
-    Used in Probabilistic LVQ (PLVQ) as a conditional
-    distribution P(x|prototype).
     """
     order = jnp.argsort(distances, axis=1)
     ranks = jnp.argsort(order, axis=1).astype(distances.dtype)

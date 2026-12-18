@@ -293,11 +293,6 @@ Unreleased
 * Fuzzy and possibilistic clustering, found by an audit of every update
   rule against the objective it belongs to:
 
-  * FPCM raised the ratio of squared distances to ``2/(m-1)`` in its
-    membership update, which is the FCM rule for the fuzzifier
-    ``(m+1)/2``. A sample at squared distances 2.25 and 6.25 from two
-    centroids got memberships 0.885 and 0.115 instead of 0.735 and 0.265.
-    IPCM2 and KIPCM2 had the same doubled exponent.
   * The membership update of IPCM and KIPCM had the typicality on the
     wrong side of the fraction and did not minimise the objective of the
     model (65.4 against 40.1 at the minimiser, on two well-separated
@@ -357,6 +352,25 @@ Unreleased
     with itself and corrected for one comparison too many.
   * ``load`` raised ``AttributeError`` for a ``pathlib.Path``.
 
+* Helper functions of ``prosemble.core`` shown in the training guide:
+  ``prototype_diversity_loss`` returned ``inf`` with a NaN gradient as
+  soon as a class had more than one prototype, the case it exists for
+  (the kernel of a class was padded with copies of one row);
+  ``curriculum_weights`` gave weights above 1 that grew with the loss
+  when the threshold was negative, as with the GLVQ mu, and
+  ``apply_curriculum_to_loss`` then returned NaN, and it ignored
+  ``schedule``; both take a ``width`` now. ``knnc`` failed without
+  ``n_classes``; ``padded_batches`` failed when ``batch_size`` was more
+  than twice the number of samples; the gradient of
+  ``cosine_similarity_matrix`` was NaN at a zero row;
+  ``hypergradient_descent`` accepted any ``inner_optimizer`` and used
+  none (it raises for anything but ``'sgd'`` now). The curriculum
+  example of the guide called the function with arguments it does not
+  have. Docstrings corrected: ``rank_scaled_gaussian`` (its value is
+  largest for the farthest prototype, and no model uses it),
+  ``sparse_relevance_proximal`` (it does not make softmax relevances
+  sparse), the update rule of ``hypergradient_descent`` (sign), and four
+  statements in ``prosemble.core.distance``.
 * Riemannian neural gas and the manifolds, compared equation by
   equation with the papers they follow:
 

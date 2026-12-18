@@ -689,3 +689,88 @@ class TestRandomizedSearch:
             assert search.best_params_ == result.best_params[i]
             accuracy = float(np.mean(np.asarray(search.predict(X[test])) == np.asarray(y[test])))
             assert accuracy == pytest.approx(float(result.scores[i]), abs=1e-7)
+
+
+# --- models without labels ---
+
+class TwoCentres:
+    """Unsupervised: two centres along the first feature, the lower one is cluster 0."""
+
+    def __init__(self, shift=0.0):
+        self.shift = shift
+
+    def get_params(self, deep=False):
+        return {'shift': self.shift}
+
+    def fit(self, X):
+        first = np.asarray(X, dtype=float)[:, 0]
+        self.threshold_ = float(np.median(first)) + self.shift
+        self.spread_ = float(np.mean((first - self.threshold_) ** 2))
+        return self
+
+    def predict(self, X):
+        return jnp.asarray((np.asarray(X, dtype=float)[:, 0] > self.threshold_).astype(int))
+
+
+@pytest.fixture(scope='module')
+def two_clusters():
+    rng = np.random.default_rng(8)
+    y = np.tile([0, 1], 30)
+    X = rng.normal(size=(60, 3))
+    X[:, 0] += 6 * y
+    return jnp.asarray(X, dtype=jnp.float32), jnp.asarray(y)
+
+
+class TestWithoutLabels:
+    def test_scored_against_known_labels(self, two_clusters):
+        X, y = two_clusters
+        cv = KFold(4, random_seed=1)
+        scores = cross_val_score(TwoCentres(), X, y, cv=cv)
+        expected = [float(np.mean(np.asarray(TwoCentres().fit(X[a]).predict(X[b])) == np.asarray(y)[b]))
+                    for a, b in cv.split(X)]
+        np.testing.assert_allclose(np.asarray(scores), expected, atol=1e-7)
+        assert float(scores.mean()) > 0.95
+
+    def test_scored_by_a_function_of_the_model(self, two_clusters):
+        X, _ = two_clusters
+        cv = KFold(3, random_seed=2)
+
+        def separation(model, X_test):
+            first = np.asarray(X_test, dtype=float)[:, 0]
+            return -float(np.mean(np.minimum(np.abs(first - first.min()), np.abs(first - first.max()))))
+
+        scores = cross_val_score(TwoCentres(), X, cv=cv, scoring=separation)
+        expected = [separation(TwoCentres().fit(X[a]), X[b]) for a, b in cv.split(X)]
+        np.testing.assert_allclose(np.asarray(scores), expected, atol=1e-7)
+        legacy = cross_val_score(TwoCentres(), X, cv=3, scoring=separation, random_seed=4)
+        by_hand = [separation(TwoCentres().fit(X[a]), X[b]) for a, b in k_fold_split_jax(60, 3, 4)]
+        np.testing.assert_allclose(np.asarray(legacy), by_hand, atol=1e-7)
+
+    def test_predictions_and_searches(self, two_clusters):
+        from prosemble.core.model_selection import RandomizedSearchCV
+        X, y = two_clusters
+        predicted = np.asarray(cross_val_predict(TwoCentres(), X, cv=KFold(4)))
+        assert predicted.shape == (60,) and np.mean(predicted == np.asarray(y)) > 0.95
+        grid = GridSearchCV(TwoCentres(), {'shift': [0.0, 50.0]}, cv=KFold(3)).fit(X, y)
+        assert grid.best_params_ == {'shift': 0.0}
+        np.testing.assert_array_equal(np.asarray(grid.predict(X)), np.asarray(TwoCentres().fit(X).predict(X)))
+        drawn = RandomizedSearchCV(TwoCentres(), {'shift': [0.0, 50.0, 60.0]}, n_iter=2, cv=KFold(3), random_seed=1).fit(X, y)
+        assert drawn.best_estimator_.threshold_ == pytest.approx(TwoCentres(**drawn.best_params_).fit(X).threshold_)
+        nested = nested_cross_val_score(TwoCentres(), {'shift': [0.0, 50.0]}, X, y, outer_cv=KFold(3), inner_cv=2)
+        assert nested.best_params == [{'shift': 0.0}] * 3 and float(nested.scores.mean()) > 0.95
+
+    def test_a_clustering_model_of_the_library(self, two_clusters):
+        from prosemble.models import FCM
+        X, _ = two_clusters
+        scores = cross_val_score(FCM(n_clusters=2, max_iter=30), X, cv=KFold(3),
+                                 scoring=lambda model, X_test: -float(model.objective_))
+        assert scores.shape == (3,) and np.isfinite(np.asarray(scores)).all()
+        labels = cross_val_predict(FCM(n_clusters=2, max_iter=30), X, cv=KFold(3))
+        assert labels.shape == (60,) and set(np.asarray(labels).tolist()) <= {0, 1}
+
+    def test_a_supervised_model_still_needs_labels(self, blobs):
+        X, _ = blobs
+        with pytest.raises(ValueError, match='y must be provided'):
+            cross_val_score(NearestMean(), X, cv=KFold(3))
+        with pytest.raises(ValueError, match='y must be provided'):
+            cross_val_predict(NearestMean(), X, cv=KFold(3))

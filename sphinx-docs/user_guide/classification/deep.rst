@@ -48,6 +48,15 @@ the same backbone as input data. This makes prototypes interpretable.
    model.fit(X_train, y_train)
    # model.prototypes_ is in the original input space
 
+``SiameseGTLVQ`` and ``ImageGTLVQ`` take ``subspace_bound``, the
+restricted tangent distance described for GTLVQ in
+:doc:`metric_learning`. The bound is then in the units of the latent
+space, whose scale the backbone sets while it trains, so look at the size
+of the coefficients :math:`\Omega_k^T (f(x) - f(w_k))` of a trained model
+before choosing one. On the handwritten digits a bound that clipped more
+than half of the coefficients moved the test accuracy by about a point
+(0.915 to 0.93 for ``SiameseGTLVQ``, 0.88 to 0.86 for ``ImageGTLVQ``).
+
 Image LVQ
 ---------
 

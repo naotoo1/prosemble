@@ -31,6 +31,7 @@ from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init, random_omega_init
 from prosemble.models.lvqmln import _cnn_init, _cnn_forward
 from prosemble.core.utils import orthogonalize
+from prosemble.core.distance import check_subspace_bound, tangent_residual
 
 
 class ImageGLVQ(SupervisedPrototypeModel):
@@ -593,6 +594,14 @@ class ImageGTLVQ(SupervisedPrototypeModel):
     subspace_dim : int
         Tangent subspace dimension per prototype. Each prototype gets a
         learned orthonormal basis of this rank in latent space.
+    subspace_bound : float, optional
+        Half-width :math:`c` of the restricted tangent distance of
+        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
+        The distance is then measured to the part of the subspace whose
+        coefficients lie in :math:`[-c, c]` instead of to the whole
+        subspace, so that a sample far along the subspace of a prototype
+        is no longer at distance zero from it. In the units of the latent space.
+        Default: None, the unrestricted tangent distance.
     activation : str
         Activation function for the CNN backbone. Supported values:
         'relu', 'sigmoid', 'tanh', 'leaky_relu', 'selu'.
@@ -701,7 +710,8 @@ class ImageGTLVQ(SupervisedPrototypeModel):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 subspace_bound=None):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -723,6 +733,7 @@ class ImageGTLVQ(SupervisedPrototypeModel):
         self.kernel_sizes = kernel_sizes or [3, 3]
         self.latent_dim = latent_dim
         self.subspace_dim = subspace_dim
+        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.activation = activation
         self.beta = beta
         self.backbone_params_ = None
@@ -778,9 +789,7 @@ class ImageGTLVQ(SupervisedPrototypeModel):
         latent_x = _cnn_forward(backbone, X_img, self.activation)
         latent_w = _cnn_forward(backbone, proto_img, self.activation)
         diff = latent_x[:, None, :] - latent_w[None, :, :]
-        proj = jnp.einsum('npd,pds->nps', diff, omegas)
-        recon = jnp.einsum('nps,pds->npd', proj, omegas)
-        tang_diff = diff - recon
+        tang_diff = tangent_residual(diff, omegas, self.subspace_bound)
         distances = jnp.sum(tang_diff ** 2, axis=2)
         return glvq_loss_with_transfer(
             distances, y, proto_labels,
@@ -809,9 +818,7 @@ class ImageGTLVQ(SupervisedPrototypeModel):
         latent_x = _cnn_forward(self.backbone_params_, X_img, self.activation)
         latent_w = _cnn_forward(self.backbone_params_, proto_img, self.activation)
         diff = latent_x[:, None, :] - latent_w[None, :, :]
-        proj = jnp.einsum('npd,pds->nps', diff, self.omegas_)
-        recon = jnp.einsum('nps,pds->npd', proj, self.omegas_)
-        tang_diff = diff - recon
+        tang_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
         distances = jnp.sum(tang_diff ** 2, axis=2)
         return wtac(distances, self.prototype_labels_)
 
@@ -833,6 +840,7 @@ class ImageGTLVQ(SupervisedPrototypeModel):
             'kernel_sizes': self.kernel_sizes,
             'latent_dim': self.latent_dim,
             'subspace_dim': self.subspace_dim,
+            'subspace_bound': self.subspace_bound,
             'activation': self.activation,
             'beta': self.beta,
         })

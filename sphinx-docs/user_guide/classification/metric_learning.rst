@@ -357,6 +357,10 @@ invariances of the class, as on the handwritten digits:
      - 0.86
      - 0.1
      - 0.98
+   * - TCELVQ_NG, hierarchy in the plane
+     - 0.98
+     - 0.1
+     - 0.98
    * - GTLVQ, handwritten digits
      - 0.94
      - 3
@@ -365,15 +369,15 @@ invariances of the class, as on the handwritten digits:
      - 0.93
      - 3
      - 0.87
+   * - TCELVQ_NG, handwritten digits
+     - 0.95
+     - 3
+     - 0.89
 
 The hierarchy is the tree data of the Riemannian tutorial read as points
 of the plane (five training sets, subspace of dimension 1); the digits
-are standardised (three splits, subspace of dimension 2). :class:`GTLVQ`,
-:class:`STNG` and the Riemannian tangent models (:doc:`../riemannian`)
-take the option. The other models with a tangent subspace
-(:class:`TCELVQ_NG`, :class:`OCGTLVQ`, :class:`OCGTLVQ_NG`,
-:class:`SVQOCC_T`, :class:`SiameseGTLVQ`, :class:`ImageGTLVQ`) do not: in
-our runs on the same data, on wine and on the digits a bound gained them
-at most 0.02 in test accuracy and cost TCELVQ_NG up to 0.09 on the
-digits, and the AUROC of the one-class models stayed within the spread
-between runs.
+are standardised (three splits, subspace of dimension 2). Every model
+with a tangent subspace takes the option: :class:`GTLVQ`, :class:`STNG`,
+:class:`TCELVQ_NG`, :class:`OCGTLVQ`, :class:`OCGTLVQ_NG`,
+:class:`SVQOCC_T`, :class:`SiameseGTLVQ`, :class:`ImageGTLVQ` and the
+Riemannian tangent models (:doc:`../riemannian`).

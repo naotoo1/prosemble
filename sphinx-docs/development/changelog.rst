@@ -89,10 +89,12 @@ Unreleased
   validation loss per epoch) and ``plot_relevances`` (feature relevances as
   sorted bars for every model with a relevance vector or matrix).
 * Restricted tangent distance (Saralajew and Villmann, 2016):
-  ``subspace_bound`` on :class:`GTLVQ`, :class:`STNG`,
-  :class:`RiemannianSTNG`, :class:`RiemannianDKSTNG`,
-  :class:`RiemannianDKMSTNG` and :class:`RiemannianDKRSTNG`. The tangent
-  distance measures the distance
+  ``subspace_bound`` on every model with a tangent subspace:
+  :class:`GTLVQ`, :class:`STNG`, :class:`TCELVQ_NG`, :class:`OCGTLVQ`,
+  :class:`OCGTLVQ_NG`, :class:`SVQOCC_T`, :class:`SiameseGTLVQ`,
+  :class:`ImageGTLVQ`, :class:`RiemannianSTNG`,
+  :class:`RiemannianDKSTNG`, :class:`RiemannianDKMSTNG` and
+  :class:`RiemannianDKRSTNG`. The tangent distance measures the distance
   to the whole subspace of a prototype, so a sample far away along it is
   at distance zero; with a bound :math:`c` the distance is to the part of
   the subspace with coefficients in :math:`[-c, c]`. In the Poincaré ball
@@ -100,10 +102,9 @@ Unreleased
   through the other classes; there the Riemannian models now use a bound
   of 1.0 by default, which raised the test accuracy on the tree data from
   0.54 to 0.98 (STNG), 0.44 to 0.97 (DKSTNG), 0.51 to 0.87 (DKMSTNG) and
-  0.29 to 0.90 (DKRSTNG). On the other manifolds and for :class:`GTLVQ`
-  and :class:`STNG` the default is no bound, as before; without a bound
-  STNG reached 0.86 on the tree data read as points of the plane and 0.98
-  with one. Models with a bound export to ONNX.
+  0.29 to 0.90 (DKRSTNG). On the other manifolds and for the Euclidean
+  models the default is no bound, as before. Models with a bound export
+  to ONNX.
 
 **Changed behaviour**
 

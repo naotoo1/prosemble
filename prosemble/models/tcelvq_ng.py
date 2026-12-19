@@ -39,15 +39,14 @@ from prosemble.models.crossentropy_lvq import CELVQ
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
+from prosemble.core.distance import check_subspace_bound, tangent_residual
 
 
 @jit
-def _predict_tcelvq_ng_jit(X, prototypes, omegas, proto_labels):
+def _predict_tcelvq_ng_jit(X, prototypes, omegas, proto_labels, bound=None):
     """JIT-compiled TCELVQ-NG prediction with tangent distance."""
     diff = X[:, None, :] - prototypes[None, :, :]
-    proj = jnp.einsum('npd,pds->nps', diff, omegas)
-    recon = jnp.einsum('nps,pds->npd', proj, omegas)
-    tang_diff = diff - recon
+    tang_diff = tangent_residual(diff, omegas, bound)
     distances = jnp.sum(tang_diff ** 2, axis=2)
     return wtac(distances, proto_labels)
 
@@ -77,6 +76,14 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
     ----------
     subspace_dim : int
         Dimension of each prototype's tangent subspace.
+    subspace_bound : float, optional
+        Half-width :math:`c` of the restricted tangent distance of
+        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
+        The distance is then measured to the part of the subspace whose
+        coefficients lie in :math:`[-c, c]` instead of to the whole
+        subspace, so that a sample far along the subspace of a prototype
+        is no longer at distance zero from it. In the units of the data.
+        Default: None, the unrestricted tangent distance.
     gamma_init : float, optional
         Initial neighborhood range for NG cooperation.
         Default: max prototypes per class / 2.
@@ -187,7 +194,8 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 subspace_bound=None):
         super().__init__(
             gamma_init=gamma_init, gamma_final=gamma_final,
             gamma_decay=gamma_decay,
@@ -207,6 +215,7 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.subspace_dim = subspace_dim
+        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.omegas_ = None
 
     def _get_resume_params(self, params):
@@ -226,9 +235,7 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
 
     def _compute_distances(self, params, X):
         diff = X[:, None, :] - params['prototypes'][None, :, :]  # (n, p, d)
-        proj_onto_subspace = jnp.einsum('npd,pds->nps', diff, params['omegas'])  # (n, p, s)
-        reconstruction = jnp.einsum('nps,pds->npd', proj_onto_subspace, params['omegas'])  # (n, p, d)
-        tangent_diff = diff - reconstruction  # (n, p, d)
+        tangent_diff = tangent_residual(diff, params['omegas'], self.subspace_bound)
         return jnp.sum(tangent_diff ** 2, axis=2)  # (n, p)
 
     def _post_update(self, params):
@@ -246,7 +253,8 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
         return _predict_tcelvq_ng_jit(
-            X, self.prototypes_, self.omegas_, self.prototype_labels_
+            X, self.prototypes_, self.omegas_, self.prototype_labels_,
+            self.subspace_bound,
         )
 
     def predict_proba(self, X):
@@ -268,9 +276,7 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
 
         # Compute tangent distances
         diff = X[:, None, :] - self.prototypes_[None, :, :]
-        proj = jnp.einsum('npd,pds->nps', diff, self.omegas_)
-        recon = jnp.einsum('nps,pds->npd', proj, self.omegas_)
-        tang_diff = diff - recon
+        tang_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
         distances = jnp.sum(tang_diff ** 2, axis=2)
 
         # Softmax over per-class min distances
@@ -300,4 +306,5 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['subspace_dim'] = self.subspace_dim
+        hp['subspace_bound'] = self.subspace_bound
         return hp

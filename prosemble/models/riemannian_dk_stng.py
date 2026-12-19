@@ -180,8 +180,7 @@ class RiemannianDKSTNG(RiemannianSTNG):
     """
 
     def __init__(self, manifold, sigma_init='median', sigma_min=1e-3,
-                 subspace_dim=None, subspace_bound='auto', beta=10.0,
-                 gamma_init=None,
+                 subspace_dim=None, beta=10.0, gamma_init=None,
                  gamma_final=0.01, gamma_decay=None, lr_ratio=0.5,
                  tau=0.95, update_rule='riemannian', log_map=None, tangent_norm=None,
                  n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -193,7 +192,8 @@ class RiemannianDKSTNG(RiemannianSTNG):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 subspace_bound='auto'):
         super().__init__(
             manifold=manifold, subspace_dim=subspace_dim,
             subspace_bound=subspace_bound, beta=beta,

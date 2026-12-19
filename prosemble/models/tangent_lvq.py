@@ -161,7 +161,7 @@ class GTLVQ(SupervisedPrototypeModel):
         the number of devices. Default: None (single-device).
     """
 
-    def __init__(self, subspace_dim=2, subspace_bound=None, beta=10.0,
+    def __init__(self, subspace_dim=2, beta=10.0,
                  n_prototypes_per_class=1, max_iter=100, lr=0.01,
                  epsilon=1e-6, random_seed=42, distance_fn=None,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -171,7 +171,8 @@ class GTLVQ(SupervisedPrototypeModel):
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 subspace_bound=None):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,

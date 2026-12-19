@@ -319,3 +319,65 @@ distance only in directions orthogonal to the invariance subspace:
        lr=0.001,
    )
    model.fit(X_train, y_train)
+
+The subspace of a prototype has no end, so a sample that lies far away
+along it is at distance zero from that prototype. ``subspace_bound``
+:math:`= c` measures the distance to the part of the subspace near the
+prototype instead, the restricted tangent distance of Saralajew and
+Villmann (2016):
+
+.. math::
+
+   d_c(x, w_k) = \min_{\theta \in [-c, c]^s}
+   \|x - w_k - \Omega_k \theta\|^2
+   = \|x - w_k - \Omega_k\, \text{clip}(\Omega_k^T (x - w_k), -c, c)\|^2
+
+.. code-block:: python
+
+   model = GTLVQ(subspace_dim=1, subspace_bound=0.1)
+
+The bound is in the units of the data and there is none by default. Try
+one when a class varies along a direction that leads into other classes.
+It costs accuracy when the directions of the subspace are real
+invariances of the class, as on the handwritten digits:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 52 16 16 16
+
+   * - Test accuracy
+     - No bound
+     - Bound
+     - With bound
+   * - GTLVQ, hierarchy in the plane
+     - 0.82
+     - 0.1
+     - 0.98
+   * - STNG, hierarchy in the plane
+     - 0.86
+     - 0.1
+     - 0.98
+   * - TCELVQ_NG, hierarchy in the plane
+     - 0.98
+     - 0.1
+     - 0.98
+   * - GTLVQ, handwritten digits
+     - 0.94
+     - 3
+     - 0.88
+   * - STNG, handwritten digits
+     - 0.93
+     - 3
+     - 0.87
+   * - TCELVQ_NG, handwritten digits
+     - 0.95
+     - 3
+     - 0.89
+
+The hierarchy is the tree data of the Riemannian tutorial read as points
+of the plane (five training sets, subspace of dimension 1); the digits
+are standardised (three splits, subspace of dimension 2). Every model
+with a tangent subspace takes the option: :class:`GTLVQ`, :class:`STNG`,
+:class:`TCELVQ_NG`, :class:`OCGTLVQ`, :class:`OCGTLVQ_NG`,
+:class:`SVQOCC_T`, :class:`SiameseGTLVQ`, :class:`ImageGTLVQ` and the
+Riemannian tangent models (:doc:`../riemannian`).

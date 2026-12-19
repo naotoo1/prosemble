@@ -300,6 +300,30 @@ class TestRestrictedTangentExport:
         model.fit(X, y)
         self._check(model, X)
 
+    @pytest.mark.parametrize('name, bound', [
+        ('STNG', 0.05), ('TCELVQ_NG', 0.05), ('OCGTLVQ', 0.05),
+        ('OCGTLVQ_NG', 0.05), ('SVQOCC_T', 0.05), ('SiameseGTLVQ', 0.05),
+        ('ImageGTLVQ', 0.05),
+    ])
+    def test_other_tangent_models(self, name, bound):
+        import prosemble.models as models
+        settings = dict(subspace_dim=2, subspace_bound=bound, max_iter=10, random_seed=42)
+        if name in ('OCGTLVQ', 'OCGTLVQ_NG', 'SVQOCC_T'):
+            X, y = _make_oc_data()
+            settings['n_prototypes'] = 3
+        elif name == 'ImageGTLVQ':
+            X, y = _make_image_data(40, (8, 8, 1), n_classes=2)
+            X = 3.0 * X
+            settings.update(input_shape=(8, 8, 1), channels=[4], kernel_sizes=[3],
+                            latent_dim=6, subspace_dim=4)
+        else:
+            X, y = _make_supervised_data(60, 4)
+            if name == 'SiameseGTLVQ':
+                settings.update(hidden_sizes=[8], latent_dim=3)
+        model = getattr(models, name)(**settings)
+        model.fit(X, y)
+        self._check(model, X)
+
 
 class TestSLNGExport:
     """SLNG: same local omega distance as LGMLVQ, NG training only."""

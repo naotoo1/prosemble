@@ -9,9 +9,13 @@ Neural Gas with Gaussian kernel distance in feature space:
         -\\frac{\\|x - w_k\\|^2}{2\\sigma^2}
     \\right)\\right)
 
+The prototypes follow the gradient of this distance [1]_, eq. (2.6),
+:math:`\\Delta w_k = -\\varepsilon\\, h_\\lambda(\\text{rank}_k)\\,
+\\partial d_\\kappa^2(x, w_k) / \\partial w_k`. For the Gaussian kernel
+this is the neural gas step multiplied by the kernel value, so a sample
+far from a prototype (in units of :math:`\\sigma`) hardly moves it.
 The kernel bandwidth :math:`\\sigma` is a fixed hyperparameter.
-All other NG mechanics (ranking, neighborhood, exponential decay)
-remain unchanged. Prototypes live in the original data space.
+Prototypes live in the original data space.
 
 References
 ----------
@@ -19,22 +23,37 @@ References
        quantization in gradient-descent learning. Neurocomputing.
 """
 
-from functools import partial
-
 import jax.numpy as jnp
-from jax import jit
 
-from prosemble.models.neural_gas import NeuralGas, NGState
+from prosemble.models.neural_gas import NeuralGas
 from prosemble.core.kernel import kernel_distance_squared_per_proto
 
 
 class DKNeuralGas(NeuralGas):
     """Differentiating Kernel Neural Gas.
 
-    Neural Gas with Gaussian kernel distance for ranking. The kernel
-    bandwidth :math:`\\sigma` is a fixed hyperparameter (not learned).
-    The competitive Hebbian update rule operates in the original data
-    space — only the distance metric changes.
+    Neural gas whose distance is the Gaussian kernel distance
+    :math:`d_\\kappa^2(x, w) = 2(1 - \\kappa(x, w))`,
+    :math:`\\kappa(x, w) = \\exp(-\\|x - w\\|^2 / 2\\sigma^2)`. The distance
+    ranks the prototypes, and the prototypes descend along its gradient
+    [1]_, eq. (2.6):
+
+    .. math::
+
+        w_k \\leftarrow w_k + \\varepsilon \\cdot h_\\lambda(\\text{rank}_k)
+        \\cdot \\kappa(x, w_k) \\cdot (x - w_k)
+
+    The gradient of :math:`d_\\kappa^2` is
+    :math:`-(2/\\sigma^2)\\,\\kappa(x, w_k)\\,(x - w_k)`; its constant
+    :math:`2/\\sigma^2` is taken into the learning rate
+    :math:`\\varepsilon`, so that ``lr_init`` and ``lr_final`` keep their
+    meaning for every bandwidth and the model becomes :class:`NeuralGas`
+    as :math:`\\sigma \\to \\infty`. The factor :math:`\\kappa` makes
+    samples far from a prototype, such as outliers, pull it less.
+    ``update='batch'`` takes one step per epoch along the mean of the
+    same weighted differences. The kernel bandwidth :math:`\\sigma` is a
+    fixed hyperparameter (not learned), and the prototypes live in the
+    original data space.
 
     Parameters
     ----------
@@ -64,6 +83,9 @@ class DKNeuralGas(NeuralGas):
         Epochs with no improvement before early stopping.
     restore_best : bool
         If True, restore best parameters after training.
+    update : {'online', 'batch'}
+        One prototype update per sample (default) or one step per epoch,
+        see :class:`NeuralGas`.
 
     References
     ----------
@@ -79,14 +101,14 @@ class DKNeuralGas(NeuralGas):
                  lr_final=0.01, lambda_init=None, lambda_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False):
+                 patience=None, restore_best=False, update='online'):
         super().__init__(
             n_prototypes=n_prototypes, lr_init=lr_init, lr_final=lr_final,
             lambda_init=lambda_init, lambda_final=lambda_final,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
             random_seed=random_seed, distance_fn=distance_fn,
             callbacks=callbacks, use_scan=use_scan,
-            patience=patience, restore_best=restore_best,
+            patience=patience, restore_best=restore_best, update=update,
         )
         self.kernel_sigma = kernel_sigma
 
@@ -95,78 +117,13 @@ class DKNeuralGas(NeuralGas):
         sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma)
         return kernel_distance_squared_per_proto(X, prototypes, sigmas)
 
-    @partial(jit, static_argnums=(0,))
-    def _ng_step(self, state, X, lambda_init):
-        """Single JIT-compiled DK Neural Gas training step."""
-        t = state.iteration
-        max_t = jnp.array(max(self.max_iter - 1, 1), dtype=jnp.float32)
-        frac = t.astype(jnp.float32) / max_t
+    def _distances(self, X, prototypes):
+        """Kernel distances rank the prototypes."""
+        return self._kernel_distances(X, prototypes)
 
-        lr_t = self.lr_init * (self.lr_final / self.lr_init) ** frac
-        lam_t = lambda_init * (self.lambda_final / lambda_init) ** frac
-
-        prototypes = state.prototypes
-        distances = self._kernel_distances(X, prototypes)
-
-        # Rank prototypes for each sample
-        order = jnp.argsort(distances, axis=1)
-        ranks = jnp.argsort(order, axis=1).astype(jnp.float32)
-        h = jnp.exp(-ranks / lam_t)
-
-        # Weighted update in data space
-        diffs = X[:, None, :] - prototypes[None, :, :]
-        weighted_diffs = h[:, :, None] * diffs
-        update = lr_t * jnp.mean(weighted_diffs, axis=0)
-
-        new_prototypes = prototypes + update
-        energy = jnp.sum(h * distances)
-
-        # Convergence
-        has_converged = state.converged | (
-            jnp.abs(energy - state.prev_loss) < self.epsilon
-        )
-        frozen_prototypes = jnp.where(state.converged, prototypes, new_prototypes)
-        frozen_energy = jnp.where(state.converged, state.loss, energy)
-
-        new_state = NGState(
-            prototypes=frozen_prototypes,
-            loss=frozen_energy,
-            prev_loss=energy,
-            converged=has_converged,
-            iteration=t + 1,
-        )
-        return new_state, frozen_energy
-
-    def _fit_with_python_loop(self, X, prototypes, lambda_init_val):
-        """Python for-loop training with kernel distance."""
-        loss_history = []
-
-        for t in range(self.max_iter):
-            frac = t / max(self.max_iter - 1, 1)
-            lr_t = self.lr_init * (self.lr_final / self.lr_init) ** frac
-            lam_t = lambda_init_val * (self.lambda_final / lambda_init_val) ** frac
-
-            distances = self._kernel_distances(X, prototypes)
-            order = jnp.argsort(distances, axis=1)
-            ranks = jnp.argsort(order, axis=1).astype(jnp.float32)
-            h = jnp.exp(-ranks / lam_t)
-
-            diffs = X[:, None, :] - prototypes[None, :, :]
-            weighted_diffs = h[:, :, None] * diffs
-            update = lr_t * jnp.mean(weighted_diffs, axis=0)
-            prototypes = prototypes + update
-
-            energy = float(jnp.sum(h * distances))
-            loss_history.append(energy)
-
-            if t > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
-                break
-
-        self.prototypes_ = prototypes
-        self.n_iter_ = t + 1
-        self.loss_ = loss_history[-1]
-        self.loss_history_ = jnp.array(loss_history)
-        return self
+    def _step_weights(self, distances, lam):
+        """Neighbourhood times the kernel value, kappa = 1 - d_kappa^2 / 2."""
+        return self._neighbourhood(distances, lam) * (1.0 - 0.5 * distances)
 
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()

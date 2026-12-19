@@ -248,6 +248,14 @@ class TCELVQ_NG(CELVQNGMixin, CELVQ):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.omegas_ = params['omegas']
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        diff = X[:, None, :] - self.prototypes_[None, :, :]
+        residual = tangent_residual(diff, self.omegas_, self.subspace_bound)
+        return jnp.sum(residual ** 2, axis=2)
+
     def predict(self, X):
         """Predict using tangent distance."""
         self._check_fitted()

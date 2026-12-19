@@ -338,6 +338,24 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.omega_hat_ @ self.omega_hat_.T
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        n = X.shape[0]
+        p = self.prototypes_.shape[0]
+        X_m = self._reshape_to_manifold(X, n)
+        W_m = self._reshape_to_manifold(self.prototypes_, p)
+
+        tangent_flat = self._compute_tangent_vectors(X_m, W_m)
+        lambda_hat = jnp.dot(self.omega_hat_, self.omega_hat_.T)
+        Lv = jnp.einsum('npd,de->npe', tangent_flat, lambda_hat)
+        vLv = jnp.sum(tangent_flat * Lv, axis=2)
+        vLv = jnp.clip(vLv, None, 20.0)
+        distances = jnp.maximum(jnp.exp(vLv) - 1.0, 0.0)
+
+        return distances
+
     def predict(self, X):
         """Predict using exponential kernel distance in tangent space.
 
@@ -351,18 +369,7 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
-        n = X.shape[0]
-        p = self.prototypes_.shape[0]
-        X_m = self._reshape_to_manifold(X, n)
-        W_m = self._reshape_to_manifold(self.prototypes_, p)
-
-        tangent_flat = self._compute_tangent_vectors(X_m, W_m)
-        lambda_hat = jnp.dot(self.omega_hat_, self.omega_hat_.T)
-        Lv = jnp.einsum('npd,de->npe', tangent_flat, lambda_hat)
-        vLv = jnp.sum(tangent_flat * Lv, axis=2)
-        vLv = jnp.clip(vLv, None, 20.0)
-        distances = jnp.maximum(jnp.exp(vLv) - 1.0, 0.0)
-
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def _get_quantizable_attrs(self):

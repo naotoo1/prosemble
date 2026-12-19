@@ -1838,14 +1838,28 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
+        if self._has_trained_distance():
+            return wtac(self._compute_distances_for_rejection(X),
+                        self.prototype_labels_)
         return _predict_supervised_jit(
             X, self.prototypes_, self.prototype_labels_, self.distance_fn
         )
 
     predict = _decode_predictions(predict)
 
+    def _has_trained_distance(self):
+        """Whether the model measures distances in its own way (a learned
+        metric, a backbone, a kernel, a manifold), through
+        ``_compute_distances_for_rejection``, instead of with
+        ``distance_fn`` alone."""
+        return (type(self)._compute_distances_for_rejection
+                is not RejectOptionMixin._compute_distances_for_rejection)
+
     def predict_proba(self, X):
         """Predict class probabilities via softmin of distances.
+
+        The distances are those of the trained model (its learned metric,
+        backbone, kernel or manifold), the same that ``predict`` uses.
 
         Parameters
         ----------
@@ -1858,6 +1872,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
+        if self._has_trained_distance():
+            class_dists = stratified_min_pooling(
+                self._compute_distances_for_rejection(X),
+                self.prototype_labels_, self.n_classes_)
+            return jax.nn.softmax(-class_dists, axis=1)
         return _predict_proba_supervised_jit(
             X, self.prototypes_, self.prototype_labels_,
             self.distance_fn, self.n_classes_
@@ -1869,6 +1888,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         For each sample, find the closest prototype. A prototype "wins" when it
         is the nearest prototype and its label matches the sample label. The win
         ratio is the fraction of total samples each prototype wins on.
+        "Nearest" is meant in the distance of the trained model.
 
         Useful for identifying "dead" prototypes that never win, which may
         be candidates for removal or reinitialization.
@@ -1885,7 +1905,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
         y = self._encode_y(y)
-        distances = self.distance_fn(X, self.prototypes_)
+        distances = self._compute_distances_for_rejection(X)
         nearest = jnp.argmin(distances, axis=1)
         nearest_labels = self.prototype_labels_[nearest]
         correct = (nearest_labels == y)
@@ -1895,12 +1915,26 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             wins = wins.at[j].set(jnp.sum((nearest == j) & correct))
         return wins / len(X)
 
+    def _n_input_features(self):
+        """Number of features of one input row. Differs from the width of
+        the prototypes when they live in a latent space or are stored as
+        images."""
+        input_shape = getattr(self, 'input_shape', None)
+        if input_shape is not None:
+            return int(np.prod(input_shape))
+        backbone = getattr(self, 'backbone_params_', None)
+        if backbone is not None and not isinstance(backbone, dict):
+            return int(np.asarray(backbone[0][0]).shape[0])
+        return int(np.prod(self.prototypes_.shape[1:]))
+
     def export_predict(self, batch_size=1):
         """Export JIT-compiled predict function for deployment.
 
         Returns a jax.export.Exported object that can be serialized
         with `exported.serialize()` and later deserialized with
         `jax.export.deserialize()` for inference without the model.
+        The exported function is the model's own ``predict``, with its
+        learned metric, backbone, kernel or manifold.
 
         Parameters
         ----------
@@ -1924,16 +1958,28 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         from jax import export as jax_export
 
         self._check_fitted()
-        n_features = self.prototypes_.shape[1]
+        n_features = self._n_input_features()
 
-        prototypes = self.prototypes_
-        proto_labels = self._decode_y(self.prototype_labels_)
-        distance_fn = self.distance_fn
+        decoded = np.asarray(self._decode_y(np.arange(self.n_classes_)))
+        if decoded.dtype.kind not in 'iufb':
+            raise ValueError(
+                "export_predict returns class labels as numbers; the labels "
+                f"of this model are {decoded.dtype}. Fit with numeric labels "
+                "to export it."
+            )
+        classes = jnp.asarray(decoded)
 
         @jit
         def predict_fn(X):
-            distances = distance_fn(X, prototypes)
-            return wtac(distances, proto_labels)
+            # the model's own predict, so the exported function answers as
+            # the model does; the inner call returns indices into classes_
+            depth = getattr(self, '_predict_depth', 0)
+            self._predict_depth = depth + 1
+            try:
+                encoded = self.predict(X)
+            finally:
+                self._predict_depth = depth
+            return classes[encoded]
 
         input_spec = jax.ShapeDtypeStruct(
             (batch_size, n_features), jnp.float32

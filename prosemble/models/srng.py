@@ -297,6 +297,13 @@ class SRNG(SupervisedPrototypeModel):
         new_gamma = jnp.maximum(new_gamma, self.gamma_final)
         return {**params, 'gamma': new_gamma}
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        diff = X[:, None, :] - self.prototypes_[None, :, :]
+        return jnp.sum(self.relevances_[None, None, :] * diff ** 2, axis=2)
+
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.relevances_ = jax.nn.softmax(params['relevances'])

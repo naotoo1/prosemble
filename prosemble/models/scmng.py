@@ -249,6 +249,15 @@ class SCMNG(SupervisedPrototypeModel):
         self.omegas_ = params['omegas']
         self.gamma_ = float(params['gamma'])
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        diff = X[:, None, :] - self.prototypes_[None, :, :]
+        projected = jnp.einsum(
+            'npd,pdl->npl', diff, self.omegas_[self.prototype_labels_])
+        return jnp.sum(projected ** 2, axis=2)
+
     def predict(self, X):
         """Predict using class-wise :math:`\\Omega_c` distances."""
         self._check_fitted()

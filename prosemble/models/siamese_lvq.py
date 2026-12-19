@@ -257,12 +257,19 @@ class SiameseGLVQ(SupervisedPrototypeModel):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.backbone_params_ = params['backbone']
 
-    def predict(self, X):
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
         latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
         latent_w = _mlp_forward(self.backbone_params_, self.prototypes_, self.activation)
         distances = squared_euclidean_distance_matrix(latent_x, latent_w)
+        return distances
+
+    def predict(self, X):
+        self._check_fitted()
+        X = jnp.asarray(X, dtype=jnp.float32)
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def predict_proba(self, X):
@@ -536,14 +543,21 @@ class SiameseGMLVQ(SupervisedPrototypeModel):
         self.backbone_params_ = params['backbone']
         self.omega_ = params['omega']
 
-    def predict(self, X):
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
         latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
         latent_w = _mlp_forward(self.backbone_params_, self.prototypes_, self.activation)
         diff = latent_x[:, None, :] - latent_w[None, :, :]
         projected = jnp.einsum('npd,dl->npl', diff, self.omega_)
         distances = jnp.sum(projected ** 2, axis=2)
+        return distances
+
+    def predict(self, X):
+        self._check_fitted()
+        X = jnp.asarray(X, dtype=jnp.float32)
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def transform(self, X):
@@ -832,14 +846,21 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
         self.backbone_params_ = params['backbone']
         self.omegas_ = params['omegas']
 
-    def predict(self, X):
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
         latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
         latent_w = _mlp_forward(self.backbone_params_, self.prototypes_, self.activation)
         diff = latent_x[:, None, :] - latent_w[None, :, :]
         tang_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
         distances = jnp.sum(tang_diff ** 2, axis=2)
+        return distances
+
+    def predict(self, X):
+        self._check_fitted()
+        X = jnp.asarray(X, dtype=jnp.float32)
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def transform(self, X):

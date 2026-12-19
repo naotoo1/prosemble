@@ -268,6 +268,14 @@ class MRSLVQ(SupervisedPrototypeModel):
             raise ValueError("Model not fitted.")
         return self.omega_ @ self.omega_.T
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        diff = X[:, None, :] - self.prototypes_[None, :, :]
+        projected = jnp.einsum('npd,dl->npl', diff, self.omega_)
+        return jnp.sum(projected ** 2, axis=2)
+
     def predict(self, X):
         """Predict using learned :math:`\\Omega` distance."""
         self._check_fitted()
@@ -534,6 +542,14 @@ class LMRSLVQ(SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.omegas_ = params['omegas']
+
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        diff = X[:, None, :] - self.prototypes_[None, :, :]
+        projected = jnp.einsum('npd,pdl->npl', diff, self.omegas_)
+        return jnp.sum(projected ** 2, axis=2)
 
     def predict(self, X):
         """Predict using local :math:`\\Omega` distances."""

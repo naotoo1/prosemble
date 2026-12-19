@@ -508,6 +508,22 @@ Unreleased
   weights, and at ``batch_size=1`` the weights had no effect. The rows
   of an epoch are now drawn with probability proportional to their
   weight over the whole data set, as in full-batch training.
+* Outputs other than ``predict`` used the plain distance of the base
+  class in the models that measure distances in their own way (a learned
+  matrix or subspace, a backbone, a kernel, a manifold):
+  ``predict_proba``, ``prototype_win_ratios``, ``confidence`` and
+  ``predict_with_rejection`` of the reject option, and
+  ``export_predict``. For 53 of the 72 classifiers at least one of them
+  disagreed with ``predict``; a GMLVQ could predict one class and give
+  probability 1 to another. Every model now has one function for the
+  distance it was trained with, and all these outputs use it.
+  ``export_predict`` exports the model's own ``predict`` and takes the
+  input size from the data, where it took the width of the prototypes
+  and failed for the models with a backbone.
+* :class:`GRLVQ` and :class:`SRNG` predicted without their relevances
+  (plain Euclidean distance). ``predict`` and ``predict_proba`` now weigh
+  the features by the learned relevances, as the training does;
+  predictions of fitted models of these two classes can change.
 
 **Documentation**
 

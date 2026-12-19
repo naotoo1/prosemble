@@ -306,12 +306,16 @@ def _grassmannian_log_map_exact(Q1, Q2):
 
 
 def _hyperbolic_distance_squared_diff(x, y, eps=1e-5):
-    """Differentiable squared geodesic distance on the Poincare ball.
+    """Squared geodesic distance on the Poincare ball.
 
     .. math::
 
         d^2(x, y) = \\left(\\text{arcosh}\\left(1 + \\frac{2\\|x - y\\|^2}
         {(1 - \\|x\\|^2)(1 - \\|y\\|^2)}\\right)\\right)^2
+
+    This is :meth:`HyperbolicPoincare.distance_squared`, so the supervised
+    models train and predict with the same distance as the manifold. Its
+    gradient is finite everywhere inside the ball and zero at ``x = y``.
 
     Parameters
     ----------
@@ -320,23 +324,14 @@ def _hyperbolic_distance_squared_diff(x, y, eps=1e-5):
     y : array of shape (d,)
         Point in the Poincare ball.
     eps : float
-        Numerical stability constant.
+        Not used; kept so that earlier calls keep working.
 
     Returns
     -------
     float
         Squared geodesic distance.
     """
-    diff_sq = jnp.sum((x - y) ** 2)
-    x_sq = jnp.sum(x ** 2)
-    y_sq = jnp.sum(y ** 2)
-    denom = (1.0 - x_sq) * (1.0 - y_sq)
-    arg = 1.0 + 2.0 * diff_sq / (denom + eps)
-    # Clamp arg >= 1 + eps to prevent gradient blow-up at z=1
-    # where d/dz arcosh(z) = 1/sqrt(z^2 - 1) diverges
-    arg = jnp.maximum(arg, 1.0 + 1e-6)
-    dist = jnp.arccosh(arg)
-    return dist ** 2
+    return HyperbolicPoincare(x.shape[-1]).distance_squared(x, y)
 
 
 def _hyperbolic_log_map_diff(x, y, eps=1e-5):
@@ -441,6 +436,38 @@ def _tangent_coordinates(manifold, w, x, log_map='exact'):
         from prosemble.core.manifolds import _conformal_factor
         return _conformal_factor(w, eps=manifold.eps) * xi
     return xi
+
+
+#: Accepted values of the ``tangent_norm`` option of the matrix models.
+TANGENT_NORMS = ('manifold', 'ambient')
+
+
+def _check_tangent_norm(tangent_norm, manifold, manifold_norm_on):
+    """Validate ``tangent_norm`` and resolve its default.
+
+    ``manifold_norm_on`` lists the manifold classes on which the model
+    measures the tangent vector in the norm of the manifold by default.
+    """
+    if tangent_norm is None:
+        return 'manifold' if isinstance(manifold, manifold_norm_on) else 'ambient'
+    if tangent_norm not in TANGENT_NORMS:
+        raise ValueError(
+            f"tangent_norm must be one of {TANGENT_NORMS} or None, "
+            f"got {tangent_norm!r}"
+        )
+    return tangent_norm
+
+
+def _tangent(manifold, w, x, log_map='exact', tangent_norm='ambient'):
+    """Tangent vector at ``w`` pointing to ``x`` as the matrix models use it.
+
+    ``'manifold'``: orthonormal coordinates, whose squared length is the
+    squared Riemannian norm (:func:`_tangent_coordinates`). ``'ambient'``:
+    the tangent vector as stored (:func:`_tangent_vector`).
+    """
+    if tangent_norm == 'manifold':
+        return _tangent_coordinates(manifold, w, x, log_map)
+    return _tangent_vector(manifold, w, x, log_map)
 
 
 class RiemannianSRNG(SupervisedPrototypeModel):
@@ -663,7 +690,7 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         elif isinstance(self.manifold, Grassmannian):
             return _grassmannian_distance_squared_diff(x, w)
         elif isinstance(self.manifold, HyperbolicPoincare):
-            return _hyperbolic_distance_squared_diff(x, w, eps=self.manifold.eps)
+            return self.manifold.distance_squared(x, w)
         else:
             return self.manifold.distance_squared(x, w)
 
@@ -874,6 +901,9 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         # Likewise for the log map of the tangent-space models.
         if getattr(cls, '_uses_log_map', False):
             hyperparams.setdefault('log_map', 'first_order')
+            # Files written before tangent_norm existed measured the
+            # tangent vector as stored.
+            hyperparams.setdefault('tangent_norm', 'ambient')
         hyperparams.pop('manifold_type', None)
         hyperparams.pop('manifold_n', None)
         hyperparams.pop('manifold_k', None)

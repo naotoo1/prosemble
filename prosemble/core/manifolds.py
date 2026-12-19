@@ -156,14 +156,18 @@ class SO:
         return R @ jsl.expm(R.T @ V)
 
     def random_point(self, key):
-        """Generate a random rotation matrix via QR decomposition.
+        """Draw a rotation from the uniform (Haar) distribution on SO(n).
 
-        Flips only the last column to ensure det = +1, preserving
-        the Haar-uniform distribution on SO(n).
+        The Q factor of a matrix of independent normal numbers is uniform
+        on O(n) once its columns are signed so that R has a positive
+        diagonal. The QR routine does not sign them: left as it returns
+        it, the first entry of Q is never positive. Where the determinant
+        is -1 the last column is flipped, which maps the uniform
+        distribution on that half of O(n) onto SO(n).
         """
         A = jax.random.normal(key, (self.n, self.n))
-        Q, _ = jnp.linalg.qr(A)
-        # Flip only last column to ensure det = +1 (Haar measure)
+        Q, R = jnp.linalg.qr(A)
+        Q = Q * jnp.where(jnp.diagonal(R) < 0, -1.0, 1.0)[None, :]
         Q = Q.at[:, -1].mul(jnp.sign(jnp.linalg.det(Q)))
         return Q
 

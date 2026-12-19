@@ -294,3 +294,218 @@ def test_stopping_test_is_on_the_unnormalised_sum():
 
     model = RiemannianNeuralGas(epsilon=epsilon, **settings).fit(X)
     assert model.n_iter_ == stop_total
+
+
+# ---------------------------------------------------------------------------
+# The supervised models on the Poincare ball train with the same distance
+# ---------------------------------------------------------------------------
+
+def _ball_model_distance(p, q):
+    p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+    return np.arccosh(1.0 + 2.0 * np.sum((p - q) ** 2)
+                      / ((1.0 - p @ p) * (1.0 - q @ q)))
+
+
+@pytest.mark.parametrize('radius', [0.5, 0.9, 0.99, 0.999])
+def test_classifiers_use_the_ball_model_distance(radius):
+    """[Lee] The distance the classifiers train and predict with is the
+    distance of the ball model, also near the boundary.
+
+    RiemannianSRNG, RiemannianRSLVQ, RiemannianDKGLVQ and the one-class
+    model built on them all take it from ``_geodesic_distances``.
+    """
+    from prosemble.models import RiemannianSRNG, RiemannianRSLVQ
+    p = np.array([radius, 0.0], dtype=np.float32)
+    q = np.array([0.0, radius], dtype=np.float32)
+    expected = _ball_model_distance(p, q) ** 2
+    for cls in (RiemannianSRNG, RiemannianRSLVQ):
+        model = cls(manifold=HyperbolicPoincare(2))
+        got = model._geodesic_distances(jnp.asarray(p)[None], jnp.asarray(q)[None])
+        np.testing.assert_allclose(float(got[0, 0]), expected, rtol=2e-4)
+
+
+def test_classifier_distance_is_exact_for_close_points_and_zero_at_a_point():
+    """Two points 1e-4 apart are not held at a fixed smallest distance, and
+    the gradient of the squared distance at a point itself is zero."""
+    from prosemble.models import RiemannianSRNG
+    model = RiemannianSRNG(manifold=HyperbolicPoincare(2))
+    p = jnp.asarray([0.3, 0.0], dtype=jnp.float32)
+    q = jnp.asarray([0.3001, 0.0], dtype=jnp.float32)
+    got = float(model._diff_distance_squared(p, q))
+    # float32 rounds 0.3001 - 0.3; compare with the rounded points
+    np.testing.assert_allclose(got, _ball_model_distance(p, q) ** 2, rtol=1e-3)
+    assert float(model._diff_distance_squared(p, p)) == 0.0
+    gradient = jax.grad(model._diff_distance_squared)(p, p)
+    np.testing.assert_array_equal(np.asarray(gradient), 0.0)
+    near = jax.grad(model._diff_distance_squared)(p, q)
+    assert np.all(np.isfinite(np.asarray(near)))
+
+
+def test_tangent_coordinates_have_the_length_of_the_distance_near_the_boundary():
+    """||Log_w(x)||_w = d(w, x): the matrix models and the models without a
+    matrix measure the same length, also at radius 0.999."""
+    from prosemble.models.riemannian_srng import _tangent_coordinates
+    manifold = HyperbolicPoincare(2)
+    w = jnp.asarray([0.999, 0.0], dtype=jnp.float32)
+    x = jnp.asarray([0.0, 0.9], dtype=jnp.float32)
+    coords = _tangent_coordinates(manifold, w, x)
+    np.testing.assert_allclose(float(jnp.sum(coords ** 2)),
+                               _ball_model_distance(w, x) ** 2, rtol=2e-3)
+
+
+# ---------------------------------------------------------------------------
+# Random rotations are uniform
+# ---------------------------------------------------------------------------
+
+def test_random_rotations_are_uniform_on_so3():
+    """Under the uniform distribution on SO(3) the rotation angle t has the
+    density (1 - cos t) / pi on [0, pi], and no entry has a preferred sign.
+
+    Without the signs of the QR factor the first entry of every draw is
+    negative and the Kolmogorov distance of the angle is 0.22.
+    """
+    from scipy import stats
+    keys = jax.random.split(jax.random.PRNGKey(0), 4000)
+    Q = np.asarray(jax.vmap(SO(3).random_point)(keys), dtype=np.float64)
+    np.testing.assert_allclose(np.linalg.det(Q), 1.0, atol=1e-4)
+    assert abs(np.mean(Q[:, 0, 0] < 0) - 0.5) < 0.04
+    angle = np.arccos(np.clip((np.trace(Q, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0))
+    result = stats.kstest(angle, lambda t: (t - np.sin(t)) / np.pi)
+    assert result.statistic < 0.035
+
+
+def test_random_rotations_are_uniform_on_so4():
+    """The trace of the draws has the distribution of the trace under the
+    Haar measure, sampled independently (Kolmogorov distance 0.72 without
+    the signs of the QR factor)."""
+    from scipy import stats
+    keys = jax.random.split(jax.random.PRNGKey(1), 4000)
+    Q = np.asarray(jax.vmap(SO(4).random_point)(keys), dtype=np.float64)
+    reference = stats.special_ortho_group.rvs(4, size=4000, random_state=2)
+    result = stats.ks_2samp(np.trace(Q, axis1=1, axis2=2),
+                            np.trace(reference, axis1=1, axis2=2))
+    assert result.statistic < 0.045
+
+
+# ---------------------------------------------------------------------------
+# Length of the tangent vector in the matrix models
+# ---------------------------------------------------------------------------
+
+def test_matrix_model_with_identity_matrix_on_rotations_and_subspaces():
+    """With Omega = I and the exact log map the distance of the matrix
+    models is twice the squared geodesic distance on SO(n) and the squared
+    geodesic distance on the Grassmannian, as their description states."""
+    from prosemble.models import RiemannianSMNG
+    rng = np.random.default_rng(8)
+    R, S = random_rotation(rng, 3), random_rotation(rng, 3)
+    model = RiemannianSMNG(manifold=SO(3), log_map='exact')
+    xi = model._compute_tangent_vectors(f32(S)[None], f32(R)[None])
+    angle = np.arccos(np.clip((np.trace(R.T @ S) - 1.0) / 2.0, -1.0, 1.0))
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), 2.0 * angle ** 2, rtol=1e-3)
+
+    Q1 = np.linalg.qr(rng.normal(size=(5, 2)))[0]
+    Q2 = np.linalg.qr(rng.normal(size=(5, 2)))[0]
+    model = RiemannianSMNG(manifold=Grassmannian(5, 2), log_map='exact')
+    xi = model._compute_tangent_vectors(f32(Q2)[None], f32(Q1)[None])
+    angles = np.arccos(np.clip(np.linalg.svd(Q1.T @ Q2, compute_uv=False), -1.0, 1.0))
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), np.sum(angles ** 2), rtol=1e-3)
+
+
+MATRIX_MODELS = ['RiemannianSMNG', 'RiemannianDKGMLVQ', 'RiemannianDKGRLVQ']
+
+
+def _matrix_model(name, manifold, **kwargs):
+    import prosemble.models as models
+    return getattr(models, name)(manifold=manifold, **kwargs)
+
+
+def _pair_and_distance(kind, rng):
+    """A prototype, a sample and their geodesic distance in float64."""
+    if kind == 'so':
+        w, x = random_rotation(rng, 3), random_rotation(rng, 3)
+        angle = np.arccos(np.clip((np.trace(w.T @ x) - 1.0) / 2.0, -1.0, 1.0))
+        return SO(3), w, x, angle
+    if kind == 'spd':
+        a, b = rng.normal(size=(3, 3)), rng.normal(size=(3, 3))
+        w, x = a @ a.T + 0.5 * np.eye(3), 4.0 * (b @ b.T) + 0.5 * np.eye(3)
+        return SPD(3), w, x, spd_distance(w, x)
+    w, x = np.array([0.85, 0.2]), np.array([-0.3, 0.6])
+    return HyperbolicPoincare(2), w, x, _ball_model_distance(w, x)
+
+
+@pytest.mark.parametrize('name', MATRIX_MODELS)
+@pytest.mark.parametrize('kind', ['so', 'spd', 'ball'])
+def test_manifold_norm_gives_the_geodesic_distance(name, kind):
+    """With tangent_norm='manifold' the squared length of the tangent
+    vector is the squared geodesic distance, so the identity matrix
+    reproduces the distance of the manifold."""
+    manifold, w, x, distance = _pair_and_distance(kind, np.random.default_rng(12))
+    model = _matrix_model(name, manifold, tangent_norm='manifold', log_map='exact')
+    xi = model._compute_tangent_vectors(f32(x)[None], f32(w)[None])
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), distance ** 2, rtol=2e-3)
+
+
+@pytest.mark.parametrize('radius', [0.0, 0.5, 0.9])
+def test_ambient_norm_in_the_ball_shrinks_with_the_radius_of_the_prototype(radius):
+    """The stored tangent vector has the squared length
+    d^2 * (1 - |w|^2)^2 / 4, the factor the docstring states."""
+    w, x = np.array([radius, 0.0]), np.array([-0.2, 0.4])
+    model = _matrix_model('RiemannianSMNG', HyperbolicPoincare(2), tangent_norm='ambient')
+    xi = model._compute_tangent_vectors(f32(x)[None], f32(w)[None])
+    expected = _ball_model_distance(w, x) ** 2 * (1.0 - radius ** 2) ** 2 / 4.0
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), expected, rtol=2e-3)
+
+
+def test_default_tangent_norm_follows_the_model_and_the_manifold():
+    """The defaults are the forms that classified better: the manifold norm
+    in the ball for every matrix model, on SPD for the two kernel models."""
+    manifolds = {'so': SO(3), 'spd': SPD(3), 'gr': Grassmannian(4, 2),
+                 'ball': HyperbolicPoincare(2)}
+    expected = {
+        'RiemannianSMNG': {'ball'}, 'RiemannianSLNG': {'ball'}, 'RiemannianSTNG': {'ball'},
+        'RiemannianDKSMNG': {'ball'}, 'RiemannianDKMSLNG': {'ball'}, 'RiemannianDKRSTNG': {'ball'},
+        'RiemannianDKGMLVQ': {'ball', 'spd'}, 'RiemannianDKGRLVQ': {'ball', 'spd'},
+    }
+    for name, with_manifold_norm in expected.items():
+        for key, manifold in manifolds.items():
+            model = _matrix_model(name, manifold)
+            assert model.tangent_norm == ('manifold' if key in with_manifold_norm else 'ambient'), (name, key)
+    assert _matrix_model('RiemannianSLNG', SPD(3), tangent_norm='manifold').tangent_norm == 'manifold'
+    with pytest.raises(ValueError, match='tangent_norm'):
+        _matrix_model('RiemannianSMNG', SPD(3), tangent_norm='frobenius')
+
+
+def test_tangent_norm_is_kept_on_save_and_load_and_old_files_stay_ambient(tmp_path):
+    """A file written before the option existed was trained with the stored
+    tangent vector and must keep predicting with it."""
+    import json
+    from prosemble.models import RiemannianSLNG
+    rng = np.random.default_rng(4)
+    centres = np.array([[0.7, 0.0], [-0.5, 0.5], [0.0, -0.8]])
+    X = f32(np.concatenate([c + 0.05 * rng.normal(size=(10, 2)) for c in centres]))
+    y = np.repeat(np.arange(3), 10)
+    manifold = HyperbolicPoincare(2)
+
+    model = RiemannianSLNG(manifold=manifold, max_iter=5).fit(X, y)
+    assert model.tangent_norm == 'manifold'
+    path = str(tmp_path / 'model.npz')
+    model.save(path)
+    loaded = RiemannianSLNG.load(path)
+    assert loaded.tangent_norm == 'manifold'
+    np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(model.predict(X)))
+
+    old = RiemannianSLNG(manifold=manifold, max_iter=5, tangent_norm='ambient').fit(X, y)
+    old.save(path)
+    data = dict(np.load(path, allow_pickle=False))
+    metadata = json.loads(str(data['__metadata__']))
+    del metadata['hyperparams']['tangent_norm']
+    data['__metadata__'] = np.array(json.dumps(metadata))
+    legacy = str(tmp_path / 'legacy.npz')
+    np.savez_compressed(legacy, **data)
+    loaded = RiemannianSLNG.load(legacy)
+    assert loaded.tangent_norm == 'ambient'
+    d_old = old._compute_tangent_vectors(X.reshape(30, 2), np.asarray(old.prototypes_).reshape(-1, 2))
+    d_new = loaded._compute_tangent_vectors(X.reshape(30, 2), np.asarray(loaded.prototypes_).reshape(-1, 2))
+    np.testing.assert_array_equal(np.asarray(d_new), np.asarray(d_old))
+    np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(old.predict(X)))
+

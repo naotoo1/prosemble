@@ -498,6 +498,9 @@ Not Supported
    * - RiemannianSMNG/SLNG/STNG with ``log_map='exact'`` on the Grassmannian or on SO(n), n > 3
      - (config)
      - The exact log map needs an eigendecomposition (eigh), which has no ONNX operator; train with ``log_map='first_order'`` to export
+   * - RiemannianSMNG/SLNG/STNG on SO(n) with ``tangent_norm='manifold'``
+     - (config)
+     - The exported graph holds the tangent vector as stored; train with ``tangent_norm='ambient'`` (the default on SO(n)) to export
    * - KNN
      - 1
      - k-nearest-neighbor logic, not prototype-based

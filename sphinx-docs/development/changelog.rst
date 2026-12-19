@@ -379,7 +379,13 @@ Unreleased
     boundary it came out too short (13.72 instead of 14.98 for two points
     at radius 0.999) and the distance of a point to itself was 0.0014. It
     is now the distance of the ball model as printed in the guide, with
-    ``d(x, x) = 0``.
+    ``d(x, x) = 0``. The supervised models on the ball
+    (:class:`RiemannianSRNG`, :class:`RiemannianRSLVQ`,
+    :class:`RiemannianDKGLVQ`, :class:`OCRiemannianRSLVQ` and the models
+    built on them) trained and predicted with a second copy of the old
+    formula, which also held two points closer than 0.0014 at that
+    distance with a zero gradient; they now take the distance from the
+    manifold.
   * ``SO(n).distance`` returned 0 for two rotations that differ by exactly
     180 degrees in a plane. It is computed from the rotation angles and
     returns :math:`\pi` there; for all other rotations the value agrees
@@ -401,6 +407,38 @@ Unreleased
     samples. ``adjacency_`` and ``topology(X)`` give the neighbourhood
     graph of the trained prototypes. Results of this model change with
     the new default.
+  * ``SO(n).random_point`` was described as uniform but was not: the
+    first entry of every rotation it returned was negative, and the mean
+    rotation angle on SO(3) was 2.52 instead of 2.21. The columns of the
+    QR factor are now signed, which gives the uniform distribution.
+    :class:`OCRiemannianRSLVQ` draws its reference samples on SO(n) from
+    it; its accuracy on a test with three target groups did not change
+    (AUC 0.994 to 0.996 before and after).
+  * Described more exactly, with no change of the models: what the
+    kernel distance of :class:`RiemannianDKGLVQ` is on each manifold
+    (a feature-space distance only on SO(n)), and which length the
+    matrix models :class:`RiemannianSMNG`, :class:`RiemannianSLNG` and
+    :class:`RiemannianSTNG` give the tangent vector.
+  * The matrix models on manifolds take the new option ``tangent_norm``:
+    the length of the tangent vector before the matrix acts on it.
+    ``'manifold'`` is the Riemannian norm at the prototype, with which
+    the identity matrix gives the geodesic distance; ``'ambient'`` is the
+    former behaviour, the entries of the vector as stored. In the
+    Poincaré ball the stored length is the geodesic length times
+    :math:`(1 - \|w\|^2)/2`, so a prototype near the boundary saw every
+    sample as close. The default is now ``'manifold'`` in the Poincaré
+    ball for :class:`RiemannianSMNG`, :class:`RiemannianSLNG`,
+    :class:`RiemannianSTNG`, :class:`RiemannianDKGMLVQ`,
+    :class:`RiemannianDKGRLVQ` and the kernel models built on them, and
+    on SPD(n) for :class:`RiemannianDKGMLVQ` and
+    :class:`RiemannianDKGRLVQ`; elsewhere it stays ``'ambient'``, which
+    classified at least as well there. Test accuracy on the tree data in
+    the ball rose from 0.40 to 0.81 (SMNG), 0.16 to 0.87 (SLNG) and
+    0.15 to 0.54 (STNG), and on covariance matrices from 0.59 to 0.95
+    (DKGMLVQ) and 0.90 to 0.96 (DKGRLVQ). Results of these models on
+    these manifolds change; ``tangent_norm='ambient'`` gives the former
+    ones. Model files written before load with ``'ambient'`` and predict
+    as they did. ONNX export on SO(n) is for ``'ambient'``, its default.
 
 * :class:`NeuralGas` and :class:`DKNeuralGas` follow the reference of
   the algorithm in the two points corrected in the Riemannian neural gas.

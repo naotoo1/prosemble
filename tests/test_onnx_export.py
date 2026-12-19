@@ -1127,6 +1127,20 @@ class TestRiemannianLogMapExport:
         npt.assert_array_equal(np.asarray(model.predict(X)),
                                _onnx_predict(model, X))
 
+    def test_manifold_norm_on_rotations_is_not_exported(self):
+        """The exported graph holds the tangent vector as stored; a model
+        trained with the other length must not be exported as if it were."""
+        from prosemble.models import RiemannianSMNG
+        from prosemble.core.manifolds import SO
+        X, y = _make_so_data(3)
+        model = RiemannianSMNG(
+            manifold=SO(3), n_prototypes_per_class=1, max_iter=3,
+            random_seed=42, tangent_norm='manifold',
+        )
+        model.fit(X, y)
+        with pytest.raises(NotImplementedError, match='tangent_norm'):
+            _onnx_predict(model, X)
+
     def test_first_order_so4_still_exports(self):
         from prosemble.models import RiemannianSMNG
         from prosemble.core.manifolds import SO

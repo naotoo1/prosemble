@@ -88,9 +88,9 @@ angular sectors of the disk, which the Euclidean distance separates as
 well. The difference is in the prototypes.
 
 * GLVQ places its prototypes at the rim (radius 0.97 on average), among
-  the leaves of each subtree, 1.85 away from the subtree's root in
+  the leaves of each subtree, 1.83 away from the subtree's root in
   hyperbolic distance.
-* The hyperbolic prototypes stay at radius 0.89, on average 0.45 from the
+* The hyperbolic prototypes stay at radius 0.89, on average 0.43 from the
   root of their subtree, less than half the length of one edge of the tree
   (1.2). Each prototype marks the common ancestor of its class.
 

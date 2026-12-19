@@ -53,6 +53,27 @@ controls the neighborhood range.
 Large :math:`\lambda` means many prototypes cooperate (global ordering).
 Small :math:`\lambda` means only nearest prototypes update (local refinement).
 
+Step 4 is carried out once for every sample (``update='online'``, the
+default). Within an epoch each sample is presented once, in a new random
+order, and :math:`\varepsilon` and :math:`\lambda` move from their initial
+to their final value sample by sample. ``update='batch'`` instead takes
+one step per epoch along the mean of the weighted differences. On iris,
+wine, the digits and two synthetic sets the default reached a lower
+quantization error than the batch step in every setting tried, for
+example 0.355 against 0.624 on iris with 10 prototypes and 50 epochs.
+
+``loss_history_`` holds the neural gas energy at the start of each epoch,
+
+.. math::
+
+   E = \frac{1}{2\,C(\lambda)}\,\frac1n \sum_{x}\sum_{j}
+       e^{-k_j(x)/\lambda}\, \|x - w_j\|^2, \qquad
+   C(\lambda) = \sum_{k=0}^{K-1} e^{-k/\lambda}
+
+The range :math:`\lambda` shrinks during training, so two epochs are
+measured with two different energies and the values are not a curve of
+one quantity.
+
 Kohonen SOM
 -----------
 

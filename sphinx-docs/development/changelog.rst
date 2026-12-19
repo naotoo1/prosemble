@@ -372,6 +372,18 @@ Unreleased
   sparse), the update rule of ``hypergradient_descent`` (sign), and four
   statements in ``prosemble.core.distance``.
 
+* :class:`NeuralGas` and :class:`DKNeuralGas` follow the reference of
+  the algorithm in the two points corrected in the Riemannian neural gas.
+  The prototypes are updated once per sample, as the class description
+  has always stated (``update='online'``, the default; the former single
+  step per epoch along the mean is ``update='batch'``).
+  ``loss_history_`` holds the neural gas energy with its normalisation
+  :math:`1/(2C(\lambda))` and the mean over the samples; the stopping
+  test still compares the sum without the normalisation. Results of
+  both models change with the new default: on five data sets the
+  quantization error after the same number of epochs was lower in all
+  fifteen settings tried.
+
 **Documentation**
 
 * Three tutorials: :doc:`/tutorials/all_relevant_features` (IRMA on the

@@ -35,15 +35,15 @@ class NGState(NamedTuple):
 class NeuralGas(UnsupervisedPrototypeModel):
     """Neural Gas.
 
-    Updates all prototypes based on rank-distance:
+    Every sample :math:`x` moves every prototype towards it, by a share
+    that falls with the rank of the prototype among all prototypes ordered
+    by their distance to :math:`x` [1]_:
 
     .. math::
 
-        h(\\text{rank}, \\lambda) = \\exp(-\\text{rank} / \\lambda)
-
-    .. math::
-
-        w_k \\leftarrow w_k + \\varepsilon \\cdot h(\\text{rank}_k) \\cdot (x - w_k)
+        w_k \\leftarrow w_k + \\varepsilon \\cdot h_\\lambda(\\text{rank}_k)
+        \\cdot (x - w_k), \\qquad
+        h_\\lambda(\\text{rank}) = \\exp(-\\text{rank} / \\lambda)
 
     Both :math:`\\varepsilon` and :math:`\\lambda` decay exponentially during training.
 
@@ -62,9 +62,12 @@ class NeuralGas(UnsupervisedPrototypeModel):
     max_iter : int
         Maximum training iterations.
     lr : float
-        Initial learning rate.
+        Not used. The step size is set by ``lr_init`` and ``lr_final``.
     epsilon : float
-        Convergence threshold.
+        Training ends when the sum of :math:`h_\\lambda(\\text{rank}_k)\\, d(x, w_k)`
+        over all samples and prototypes (the energy without its
+        normalisation) changes by less than this from one epoch to the
+        next.
     random_seed : int
         Random seed.
     distance_fn : callable, optional
@@ -79,13 +82,44 @@ class NeuralGas(UnsupervisedPrototypeModel):
         Epochs with no improvement before early stopping. Default: None.
     restore_best : bool
         If True, restore parameters from the lowest-loss epoch. Default: False.
+    update : {'online', 'batch'}
+        ``'online'`` (default) is the update of the reference: every
+        sample moves the prototypes once, and the step size and the
+        neighbourhood range decay from their initial to their final value
+        with every sample. The samples of an epoch are presented in a new
+        random order, each once. ``'batch'`` takes one step per epoch
+        along the mean of the weighted differences of all samples, with
+        the step size and the range decaying per epoch.
+
+    Attributes
+    ----------
+    prototypes_ : array of shape (n_prototypes, n_features)
+        Learned prototypes.
+    loss_history_ : array
+        Neural gas energy at the start of every epoch,
+        :math:`\\frac{1}{2C(\\lambda)}` times the mean over the samples of
+        :math:`\\sum_k h_\\lambda(\\text{rank}_k)\\, d(x, w_k)` with
+        :math:`C(\\lambda) = \\sum_{k=0}^{N-1} h_\\lambda(k)` and the squared
+        distance :math:`d`. The range :math:`\\lambda` shrinks during
+        training, so the values of different epochs belong to different
+        energies.
+
+    References
+    ----------
+    .. [1] Martinetz, T. M., Berkovich, S. G., & Schulten, K. J. (1993).
+           "Neural-gas" network for vector quantization and its application
+           to time-series prediction. IEEE Trans. Neural Networks.
     """
 
     def __init__(self, n_prototypes, lr_init=0.5, lr_final=0.01,
                  lambda_init=None, lambda_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False):
+                 patience=None, restore_best=False, update='online'):
+        if update not in ('batch', 'online'):
+            raise ValueError(
+                f"update must be 'batch' or 'online', got {update!r}."
+            )
         super().__init__(
             n_prototypes=n_prototypes, max_iter=max_iter, lr=lr,
             epsilon=epsilon, random_seed=random_seed, distance_fn=distance_fn,
@@ -96,51 +130,113 @@ class NeuralGas(UnsupervisedPrototypeModel):
         self.lr_final = lr_final
         self.lambda_init = lambda_init  # defaults to n_prototypes/2
         self.lambda_final = lambda_final
+        self.update = update
 
-    @partial(jit, static_argnums=(0,))
-    def _ng_step(self, state, X, lambda_init):
-        """Single JIT-compiled Neural Gas training step."""
-        t = state.iteration
-        max_t = jnp.array(max(self.max_iter - 1, 1), dtype=jnp.float32)
-        frac = t.astype(jnp.float32) / max_t
+    def _distances(self, X, prototypes):
+        """Squared distances that rank the prototypes, shape (n, p)."""
+        return squared_euclidean_distance_matrix(X, prototypes)
 
+    @staticmethod
+    def _neighbourhood(distances, lam):
+        """h(k) = exp(-k / lam), with k the rank of each prototype by distance."""
+        order = jnp.argsort(distances, axis=-1)
+        ranks = jnp.argsort(order, axis=-1).astype(distances.dtype)
+        return jnp.exp(-ranks / lam)
+
+    @staticmethod
+    def _energy(h, distances, lam):
+        """Neural gas energy for the given squared distances.
+
+        .. math::
+            E = \\frac{1}{2 C(\\lambda)} \\frac{1}{n} \\sum_x \\sum_k
+                h_\\lambda(\\text{rank}_k(x)) \\, d(x, w_k),
+            \\qquad C(\\lambda) = \\sum_{k=0}^{N-1} h_\\lambda(k)
+
+        with the mean over the samples in place of the integral over the
+        data density.
+        """
+        n_prototypes = distances.shape[-1]
+        normaliser = jnp.sum(jnp.exp(-jnp.arange(n_prototypes) / lam))
+        return jnp.mean(jnp.sum(h * distances, axis=-1)) / (2.0 * normaliser)
+
+    def _schedule(self, frac, lambda_init):
         lr_t = self.lr_init * (self.lr_final / self.lr_init) ** frac
         lam_t = lambda_init * (self.lambda_final / lambda_init) ** frac
+        return lr_t, lam_t
 
-        prototypes = state.prototypes
-        distances = squared_euclidean_distance_matrix(X, prototypes)
+    def _online_epoch(self, prototypes, X, order, first_step, total_steps,
+                      lambda_init):
+        """One pass over the data, one prototype update per sample."""
+        def adapt(carry, index):
+            prototypes, step = carry
+            frac = step / jnp.maximum(total_steps - 1, 1)
+            lr_t, lam_t = self._schedule(frac, lambda_init)
+            x = X[index]
+            distances = self._distances(x[None, :], prototypes)[0]
+            h = self._neighbourhood(distances, lam_t)
+            prototypes = prototypes + lr_t * h[:, None] * (x[None, :] - prototypes)
+            return (prototypes, step + 1), None
 
-        # Rank prototypes for each sample
-        order = jnp.argsort(distances, axis=1)
-        ranks = jnp.argsort(order, axis=1).astype(jnp.float32)
-        h = jnp.exp(-ranks / lam_t)
+        (prototypes, _), _ = lax.scan(adapt, (prototypes, first_step), order)
+        return prototypes
 
-        # Weighted update
-        diffs = X[:, None, :] - prototypes[None, :, :]
-        weighted_diffs = h[:, :, None] * diffs
-        update = lr_t * jnp.mean(weighted_diffs, axis=0)
+    def _epoch(self, prototypes, X, t, key, lambda_init):
+        """One epoch from ``prototypes``.
 
-        new_prototypes = prototypes + update
-        energy = jnp.sum(h * distances)
+        Returns the new prototypes, the energy of the prototypes the epoch
+        started from, and the same sum without its normalisation, which
+        the stopping test compares.
+        """
+        n_samples = X.shape[0]
+        total_steps = self.max_iter * n_samples
+        online = self.update == 'online'
+        if online:
+            # step size and range decay with every sample presented
+            frac = t * n_samples / max(total_steps - 1, 1)
+        else:
+            frac = t / max(self.max_iter - 1, 1)
+        lr_t, lam_t = self._schedule(frac, lambda_init)
 
-        # Convergence
+        distances = self._distances(X, prototypes)
+        h = self._neighbourhood(distances, lam_t)
+        energy = self._energy(h, distances, lam_t)
+        total = jnp.sum(h * distances)
+
+        if online:
+            order = jax.random.permutation(key, n_samples)
+            new_prototypes = self._online_epoch(
+                prototypes, X, order, t * n_samples, total_steps, lambda_init)
+        else:
+            diffs = X[:, None, :] - prototypes[None, :, :]
+            new_prototypes = prototypes + lr_t * jnp.mean(
+                h[:, :, None] * diffs, axis=0)
+        return new_prototypes, energy, total
+
+    def _ng_step(self, state, X, lambda_init, key):
+        """One epoch of the ``lax.scan`` loop."""
+        new_prototypes, energy, total = self._epoch(
+            state.prototypes, X, state.iteration, key, lambda_init)
+
+        # Convergence, on the sum without its normalisation
         has_converged = state.converged | (
-            jnp.abs(energy - state.prev_loss) < self.epsilon
+            jnp.abs(total - state.prev_loss) < self.epsilon
         )
-        frozen_prototypes = jnp.where(state.converged, prototypes, new_prototypes)
+        frozen_prototypes = jnp.where(
+            state.converged, state.prototypes, new_prototypes)
         frozen_energy = jnp.where(state.converged, state.loss, energy)
+        frozen_total = jnp.where(state.converged, state.prev_loss, total)
 
         new_state = NGState(
             prototypes=frozen_prototypes,
             loss=frozen_energy,
-            prev_loss=energy,
+            prev_loss=frozen_total,
             converged=has_converged,
-            iteration=t + 1,
+            iteration=state.iteration + 1,
         )
-        return new_state, frozen_energy
+        return new_state, (frozen_energy, frozen_total)
 
     @partial(jit, static_argnums=(0,))
-    def _fit_scan(self, X, prototypes, lambda_init):
+    def _fit_scan(self, X, prototypes, lambda_init, keys):
         """Scan-based training loop."""
         initial_state = NGState(
             prototypes=prototypes,
@@ -150,13 +246,13 @@ class NeuralGas(UnsupervisedPrototypeModel):
             iteration=jnp.array(0),
         )
 
-        def scan_fn(state, _):
-            return self._ng_step(state, X, lambda_init)
+        def scan_fn(state, key):
+            return self._ng_step(state, X, lambda_init, key)
 
-        final_state, loss_history = lax.scan(
-            scan_fn, initial_state, None, length=self.max_iter
+        final_state, (loss_history, totals) = lax.scan(
+            scan_fn, initial_state, keys
         )
-        return final_state, loss_history
+        return final_state, loss_history, totals
 
     def fit(self, X):
         """Fit Neural Gas."""
@@ -166,20 +262,23 @@ class NeuralGas(UnsupervisedPrototypeModel):
         key = self.key
         indices = jax.random.choice(key, n_samples, (self.n_prototypes,), replace=False)
         prototypes = X[indices]
+        # one key per epoch for the order of the samples
+        keys = jax.random.split(jax.random.fold_in(key, 1), self.max_iter)
 
         lambda_init_val = self.lambda_init if self.lambda_init else self.n_prototypes / 2.0
 
         if self.use_scan:
-            return self._fit_with_scan(X, prototypes, lambda_init_val)
+            return self._fit_with_scan(X, prototypes, lambda_init_val, keys)
         else:
-            return self._fit_with_python_loop(X, prototypes, lambda_init_val)
+            return self._fit_with_python_loop(X, prototypes, lambda_init_val, keys)
 
-    def _fit_with_scan(self, X, prototypes, lambda_init_val):
+    def _fit_with_scan(self, X, prototypes, lambda_init_val, keys):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
-        final_state, loss_history = self._fit_scan(X, prototypes, lambda_init)
+        final_state, loss_history, totals = self._fit_scan(
+            X, prototypes, lambda_init, keys)
 
-        n_iter = scan_iterations(loss_history, self.max_iter, self.epsilon)
+        n_iter = scan_iterations(totals, self.max_iter, self.epsilon)
 
         self.prototypes_ = final_state.prototypes
         self.n_iter_ = int(n_iter)
@@ -187,29 +286,22 @@ class NeuralGas(UnsupervisedPrototypeModel):
         self.loss_history_ = loss_history
         return self
 
-    def _fit_with_python_loop(self, X, prototypes, lambda_init_val):
+    def _fit_with_python_loop(self, X, prototypes, lambda_init_val, keys):
         """Python for-loop training: true early stopping, no wasted compute."""
+        lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
+        epoch = jax.jit(self._epoch)
         loss_history = []
+        # the stopping test keeps the scale it always had: the sum over all
+        # samples, without the normalisation of the recorded energy
+        totals = []
 
         for t in range(self.max_iter):
-            frac = t / max(self.max_iter - 1, 1)
-            lr_t = self.lr_init * (self.lr_final / self.lr_init) ** frac
-            lam_t = lambda_init_val * (self.lambda_final / lambda_init_val) ** frac
+            prototypes, energy, total = epoch(
+                prototypes, X, jnp.asarray(t), keys[t], lambda_init)
+            loss_history.append(float(energy))
+            totals.append(float(total))
 
-            distances = squared_euclidean_distance_matrix(X, prototypes)
-            order = jnp.argsort(distances, axis=1)
-            ranks = jnp.argsort(order, axis=1).astype(jnp.float32)
-            h = jnp.exp(-ranks / lam_t)
-
-            diffs = X[:, None, :] - prototypes[None, :, :]
-            weighted_diffs = h[:, :, None] * diffs
-            update = lr_t * jnp.mean(weighted_diffs, axis=0)
-            prototypes = prototypes + update
-
-            energy = float(jnp.sum(h * distances))
-            loss_history.append(energy)
-
-            if t > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
+            if t > 0 and abs(totals[-1] - totals[-2]) < self.epsilon:
                 break
 
         self.prototypes_ = prototypes
@@ -224,6 +316,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
             'lr_init': self.lr_init,
             'lr_final': self.lr_final,
             'lambda_final': self.lambda_final,
+            'update': self.update,
         })
         if self.lambda_init is not None:
             hp['lambda_init'] = self.lambda_init

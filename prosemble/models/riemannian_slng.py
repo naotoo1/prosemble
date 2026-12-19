@@ -255,6 +255,21 @@ class RiemannianSLNG(RiemannianSMNG):
         )
         self.omegas_ = params['omegas']
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        n = X.shape[0]
+        p = self.prototypes_.shape[0]
+        X_m = self._reshape_to_manifold(X, n)
+        W_m = self._reshape_to_manifold(self.prototypes_, p)
+
+        tangent_flat = self._compute_tangent_vectors(X_m, W_m)
+        projected = jnp.einsum('npd,pdl->npl', tangent_flat, self.omegas_)
+        distances = jnp.sum(projected ** 2, axis=2)
+
+        return distances
+
     def predict(self, X):
         """Predict using per-prototype tangent-space omega metric.
 
@@ -268,16 +283,8 @@ class RiemannianSLNG(RiemannianSMNG):
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
-        n = X.shape[0]
-        p = self.prototypes_.shape[0]
-        X_m = self._reshape_to_manifold(X, n)
-        W_m = self._reshape_to_manifold(self.prototypes_, p)
-
-        tangent_flat = self._compute_tangent_vectors(X_m, W_m)
-        projected = jnp.einsum('npd,pdl->npl', tangent_flat, self.omegas_)
-        distances = jnp.sum(projected ** 2, axis=2)
-
         from prosemble.core.competitions import wtac
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def _get_quantizable_attrs(self):

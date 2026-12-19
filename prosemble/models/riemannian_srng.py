@@ -832,6 +832,17 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.gamma_ = float(params['gamma'])
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        n = X.shape[0]
+        p = self.prototypes_.shape[0]
+        X_m = self._reshape_to_manifold(X, n)
+        W_m = self._reshape_to_manifold(self.prototypes_, p)
+        distances = self._geodesic_distances(X_m, W_m)
+        return distances
+
     def predict(self, X):
         """Predict class labels using geodesic distance.
 
@@ -845,12 +856,8 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
-        n = X.shape[0]
-        p = self.prototypes_.shape[0]
-        X_m = self._reshape_to_manifold(X, n)
-        W_m = self._reshape_to_manifold(self.prototypes_, p)
-        distances = self._geodesic_distances(X_m, W_m)
         from prosemble.core.competitions import wtac
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def _get_quantizable_attrs(self):

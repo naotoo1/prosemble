@@ -252,6 +252,13 @@ class PLVQ(SupervisedPrototypeModel):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.backbone_params_ = params['backbone']
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
+        return squared_euclidean_distance_matrix(latent_x, self.prototypes_)
+
     def predict(self, X):
         """Predict via most probable class."""
         proba = self.predict_proba(X)

@@ -122,6 +122,12 @@ class SoftAssignmentMixin:
     # Prediction
     # ------------------------------------------------------------------
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances of the trained model: the component scores with the
+        sign turned, :math:`d_k(x) / (2 \\sigma_k^2)`, in the metric the
+        model has learned."""
+        return -self._logits(self._fitted_params(), X)
+
     def _class_log_posterior(self, X, calibrated=True):
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)

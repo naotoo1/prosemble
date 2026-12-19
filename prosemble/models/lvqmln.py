@@ -413,6 +413,14 @@ class LVQMLN(SupervisedPrototypeModel):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.backbone_params_ = params['backbone']
 
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
+        latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
+        distances = squared_euclidean_distance_matrix(latent_x, self.prototypes_)
+        return distances
+
     def predict(self, X):
         """Predict class labels.
 
@@ -420,9 +428,8 @@ class LVQMLN(SupervisedPrototypeModel):
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
-        latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
-        distances = squared_euclidean_distance_matrix(latent_x, self.prototypes_)
         from prosemble.core.competitions import wtac
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def predict_proba(self, X):

@@ -485,6 +485,29 @@ Unreleased
   distortion changed by less than 3 % in all nine settings tried; with
   points far outside the data added to the training set, a tenth of its
   size, it was lower in all nine.
+* ``restore_best=True`` restored the prototypes of the best epoch
+  together with the metric, relevances, widths, thresholds or backbone
+  of the last epoch. All learned quantities now come from the best
+  epoch. Without validation data the restored parameters were also one
+  step later than the recorded lowest training loss; they are now the
+  parameters that loss was computed at.
+* :class:`GRLVQ` and :class:`SRNG`: ``partial_fit`` and
+  ``fit(resume=True)`` applied the softmax to the relevances a second
+  time, which spread them towards equal values (relevances of 0.999 on
+  one of four features became about 0.29 after five calls). Training
+  now goes on from the relevances that were learned.
+* Mini-batch training in the compiled loop filled the last batch with
+  the first rows of the data when the number of samples was not a
+  multiple of ``batch_size``, so these rows counted twice in every
+  epoch, and a ``batch_size`` above the number of samples did not give
+  full-batch training. Every row is now used once per epoch: full
+  batches, then one smaller batch with the rest, as in the Python loop.
+  Results of such trainings change.
+* ``sample_weight`` and ``class_weight`` with mini-batches were applied
+  inside each batch, so every batch counted the same whatever its
+  weights, and at ``batch_size=1`` the weights had no effect. The rows
+  of an epoch are now drawn with probability proportional to their
+  weight over the whole data set, as in full-batch training.
 
 **Documentation**
 

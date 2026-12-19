@@ -151,7 +151,10 @@ class GRLVQ(SupervisedPrototypeModel):
         self.relevances_ = None
 
     def _get_resume_params(self, params):
-        params['relevances'] = self.relevances_
+        # relevances_ = softmax(parameter); log gives back a parameter with
+        # the same softmax, where passing relevances_ applied it twice
+        params['relevances'] = jnp.log(jnp.maximum(
+            self.relevances_, jnp.finfo(jnp.float32).tiny))
         return params
 
     def _init_state(self, X, y, key):

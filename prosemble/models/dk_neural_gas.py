@@ -9,9 +9,13 @@ Neural Gas with Gaussian kernel distance in feature space:
         -\\frac{\\|x - w_k\\|^2}{2\\sigma^2}
     \\right)\\right)
 
+The prototypes follow the gradient of this distance [1]_, eq. (2.6),
+:math:`\\Delta w_k = -\\varepsilon\\, h_\\lambda(\\text{rank}_k)\\,
+\\partial d_\\kappa^2(x, w_k) / \\partial w_k`. For the Gaussian kernel
+this is the neural gas step multiplied by the kernel value, so a sample
+far from a prototype (in units of :math:`\\sigma`) hardly moves it.
 The kernel bandwidth :math:`\\sigma` is a fixed hyperparameter.
-All other NG mechanics (ranking, neighborhood, exponential decay)
-remain unchanged. Prototypes live in the original data space.
+Prototypes live in the original data space.
 
 References
 ----------
@@ -28,10 +32,28 @@ from prosemble.core.kernel import kernel_distance_squared_per_proto
 class DKNeuralGas(NeuralGas):
     """Differentiating Kernel Neural Gas.
 
-    Neural Gas with Gaussian kernel distance for ranking. The kernel
-    bandwidth :math:`\\sigma` is a fixed hyperparameter (not learned).
-    The competitive Hebbian update rule operates in the original data
-    space — only the distance metric changes.
+    Neural gas whose distance is the Gaussian kernel distance
+    :math:`d_\\kappa^2(x, w) = 2(1 - \\kappa(x, w))`,
+    :math:`\\kappa(x, w) = \\exp(-\\|x - w\\|^2 / 2\\sigma^2)`. The distance
+    ranks the prototypes, and the prototypes descend along its gradient
+    [1]_, eq. (2.6):
+
+    .. math::
+
+        w_k \\leftarrow w_k + \\varepsilon \\cdot h_\\lambda(\\text{rank}_k)
+        \\cdot \\kappa(x, w_k) \\cdot (x - w_k)
+
+    The gradient of :math:`d_\\kappa^2` is
+    :math:`-(2/\\sigma^2)\\,\\kappa(x, w_k)\\,(x - w_k)`; its constant
+    :math:`2/\\sigma^2` is taken into the learning rate
+    :math:`\\varepsilon`, so that ``lr_init`` and ``lr_final`` keep their
+    meaning for every bandwidth and the model becomes :class:`NeuralGas`
+    as :math:`\\sigma \\to \\infty`. The factor :math:`\\kappa` makes
+    samples far from a prototype, such as outliers, pull it less.
+    ``update='batch'`` takes one step per epoch along the mean of the
+    same weighted differences. The kernel bandwidth :math:`\\sigma` is a
+    fixed hyperparameter (not learned), and the prototypes live in the
+    original data space.
 
     Parameters
     ----------
@@ -98,6 +120,10 @@ class DKNeuralGas(NeuralGas):
     def _distances(self, X, prototypes):
         """Kernel distances rank the prototypes."""
         return self._kernel_distances(X, prototypes)
+
+    def _step_weights(self, distances, lam):
+        """Neighbourhood times the kernel value, kappa = 1 - d_kappa^2 / 2."""
+        return self._neighbourhood(distances, lam) * (1.0 - 0.5 * distances)
 
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()

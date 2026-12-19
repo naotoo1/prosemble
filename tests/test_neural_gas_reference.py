@@ -6,7 +6,14 @@
      energy, eq. (8), E = 1 / (2 C(lambda)) * sum_k integral P(x)
      h_lambda(rank_k) (x - w_k)^2, C(lambda) = sum_{k=0}^{N-1} h_lambda(k).
 
-Every expected value below is computed by hand in float64 from these two
+[KVQ] Villmann, Haase, Kaden (2015), Kernelized vector quantization in
+     gradient-descent learning: the update along the gradient of the
+     distance, eq. (2.6), Delta w_k = -eps * h * d/dw_k d(x, w_k). For the
+     Gaussian kernel distance d = 2 (1 - kappa) this is
+     eps * h * (2 / sigma^2) * kappa * (x - w_k); the model takes the
+     constant 2 / sigma^2 into eps.
+
+Every expected value below is computed by hand in float64 from these
 equations, with the initial prototypes and the order of the samples
 rebuilt from the random seed.
 """
@@ -151,6 +158,84 @@ def test_kernel_neural_gas_records_the_energy_of_the_kernel_distance():
     C = np.exp(-np.arange(4) / 2.0).sum()
     expected = (h * d).sum(axis=1).mean() / (2.0 * C)
     np.testing.assert_allclose(float(model.loss_history_[0]), expected, rtol=1e-4)
+
+
+@pytest.mark.parametrize('use_scan', [True, False])
+def test_kernel_neural_gas_update_is_weighted_by_the_kernel(use_scan):
+    """[KVQ] eq. (2.6) for the Gaussian kernel, once per sample."""
+    X = blobs(8, n=12)
+    n, epochs, sigma = X.shape[0], 2, 1.1
+    settings = dict(n_prototypes=3, kernel_sigma=sigma, max_iter=epochs,
+                    lr_init=0.5, lr_final=0.05, lambda_init=1.5, lambda_final=0.1,
+                    random_seed=7, epsilon=0.0)
+    model = DKNeuralGas(update='online', use_scan=use_scan, **settings).fit(X)
+
+    W, key = initial_prototypes(X, 3, 7)
+    keys = jax.random.split(jax.random.fold_in(key, 1), epochs)
+    X64, step = np.asarray(X, np.float64), 0
+    for t in range(epochs):
+        for i in np.asarray(jax.random.permutation(keys[t], n)):
+            frac = step / (epochs * n - 1)
+            eps, lam = schedule(frac, 0.5, 0.05), schedule(frac, 1.5, 0.1)
+            kappa = np.exp(-((X64[i] - W) ** 2).sum(-1) / (2.0 * sigma ** 2))
+            h = neighbourhood(2.0 * (1.0 - kappa), lam)
+            W = W + eps * (h * kappa)[:, None] * (X64[i] - W)
+            step += 1
+    np.testing.assert_allclose(np.asarray(model.prototypes_), W, rtol=2e-4, atol=2e-5)
+
+
+def test_kernel_neural_gas_batch_step_descends_its_energy():
+    """The step of one epoch is -eps * C(lambda) * sigma^2 times the gradient
+    of the recorded energy (ranks held fixed), i.e. eq. (2.6) of [KVQ]
+    averaged over the samples."""
+    X = blobs(9, n=24)
+    sigma, lam, eps = 0.9, 1.5, 0.4
+    model = DKNeuralGas(n_prototypes=4, kernel_sigma=sigma, max_iter=1, update='batch',
+                        lr_init=eps, lr_final=0.05, lambda_init=lam, random_seed=2,
+                        epsilon=0.0).fit(X)
+    W, _ = initial_prototypes(X, 4, 2)
+    X64 = np.asarray(X, np.float64)
+
+    def energy(W):
+        d = 2.0 * (1.0 - np.exp(-((X64[:, None, :] - W[None]) ** 2).sum(-1) / (2.0 * sigma ** 2)))
+        return (neighbourhood(d, lam) * d).sum(axis=1).mean() / (2.0 * C)
+
+    C = np.exp(-np.arange(4) / lam).sum()
+    gradient, step = np.zeros_like(W), 1e-6
+    for index in np.ndindex(*W.shape):
+        up, down = W.copy(), W.copy()
+        up[index] += step
+        down[index] -= step
+        gradient[index] = (energy(up) - energy(down)) / (2.0 * step)
+    expected = W - eps * C * sigma ** 2 * gradient
+    np.testing.assert_allclose(np.asarray(model.prototypes_), expected, rtol=2e-4, atol=2e-5)
+
+
+def test_kernel_neural_gas_with_a_wide_kernel_is_neural_gas():
+    """kappa -> 1 as sigma grows, and the kernel distance keeps the order of
+    the Euclidean one, so the model turns into NeuralGas."""
+    X = blobs(10)
+    settings = dict(n_prototypes=5, max_iter=10, random_seed=1, epsilon=0.0)
+    plain = NeuralGas(**settings).fit(X)
+    wide = DKNeuralGas(kernel_sigma=300.0, **settings).fit(X)
+    np.testing.assert_allclose(np.asarray(wide.prototypes_), np.asarray(plain.prototypes_),
+                               atol=1e-4)
+
+
+def test_kernel_neural_gas_is_pulled_less_by_outliers():
+    """With a tenth of the training set far outside the data, the kernel
+    model represents the data better than NeuralGas does."""
+    X = blobs(11, n=150)
+    rng = np.random.default_rng(0)
+    outliers = rng.uniform(-12.0, 15.0, size=(15, 2)).astype(np.float32)
+    train = np.concatenate([X, outliers])
+    settings = dict(n_prototypes=6, max_iter=30, random_seed=0, epsilon=0.0)
+    errors = {}
+    for name, model in (('plain', NeuralGas(**settings)),
+                        ('kernel', DKNeuralGas(kernel_sigma=1.5, **settings))):
+        W = np.asarray(model.fit(train).prototypes_)
+        errors[name] = ((X[:, None, :] - W[None]) ** 2).sum(-1).min(axis=1).mean()
+    assert errors['kernel'] < 0.8 * errors['plain']
 
 
 def test_online_update_quantises_better_than_one_step_per_epoch():

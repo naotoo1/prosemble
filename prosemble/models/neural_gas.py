@@ -143,6 +143,10 @@ class NeuralGas(UnsupervisedPrototypeModel):
         ranks = jnp.argsort(order, axis=-1).astype(distances.dtype)
         return jnp.exp(-ranks / lam)
 
+    def _step_weights(self, distances, lam):
+        """Share of the step towards a sample that each prototype takes."""
+        return self._neighbourhood(distances, lam)
+
     @staticmethod
     def _energy(h, distances, lam):
         """Neural gas energy for the given squared distances.
@@ -173,8 +177,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
             lr_t, lam_t = self._schedule(frac, lambda_init)
             x = X[index]
             distances = self._distances(x[None, :], prototypes)[0]
-            h = self._neighbourhood(distances, lam_t)
-            prototypes = prototypes + lr_t * h[:, None] * (x[None, :] - prototypes)
+            weights = self._step_weights(distances, lam_t)
+            prototypes = prototypes + lr_t * weights[:, None] * (x[None, :] - prototypes)
             return (prototypes, step + 1), None
 
         (prototypes, _), _ = lax.scan(adapt, (prototypes, first_step), order)
@@ -208,8 +212,9 @@ class NeuralGas(UnsupervisedPrototypeModel):
                 prototypes, X, order, t * n_samples, total_steps, lambda_init)
         else:
             diffs = X[:, None, :] - prototypes[None, :, :]
+            weights = self._step_weights(distances, lam_t)
             new_prototypes = prototypes + lr_t * jnp.mean(
-                h[:, :, None] * diffs, axis=0)
+                weights[:, :, None] * diffs, axis=0)
         return new_prototypes, energy, total
 
     def _ng_step(self, state, X, lambda_init, key):

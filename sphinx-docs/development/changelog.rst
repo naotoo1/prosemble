@@ -413,6 +413,16 @@ Unreleased
   both models change with the new default: on five data sets the
   quantization error after the same number of epochs was lower in all
   fifteen settings tried.
+* :class:`DKNeuralGas` moves its prototypes along the gradient of the
+  kernel distance, as its reference prescribes. Before, the kernel
+  distance only ranked the prototypes and the step was the Euclidean one;
+  the ranking is the same for both distances, so the model returned the
+  prototypes of :class:`NeuralGas`. The step now carries the kernel value
+  :math:`\kappa(x, w_k)`, and the constant :math:`2/\sigma^2` of the
+  gradient is taken into the learning rate. On clean data the kernel
+  distortion changed by less than 3 % in all nine settings tried; with
+  points far outside the data added to the training set, a tenth of its
+  size, it was lower in all nine.
 
 **Documentation**
 

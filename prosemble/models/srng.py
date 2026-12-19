@@ -187,7 +187,10 @@ class SRNG(SupervisedPrototypeModel):
             self.freeze_params = list(self.freeze_params) + ['gamma']
 
     def _get_resume_params(self, params):
-        params['relevances'] = self.relevances_
+        # relevances_ = softmax(parameter); log gives back a parameter with
+        # the same softmax, where passing relevances_ applied it twice
+        params['relevances'] = jnp.log(jnp.maximum(
+            self.relevances_, jnp.finfo(jnp.float32).tiny))
         gamma = self.gamma_ if self.gamma_ is not None else (
             self._gamma_init_actual if hasattr(self, '_gamma_init_actual') else 1.0
         )

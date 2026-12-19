@@ -1069,6 +1069,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             proto_labels = jax.device_put(proto_labels, jax.devices()[0])
             if kwargs.get('best_params') is not None:
                 kwargs['best_params'] = unshard_params(kwargs['best_params'])
+        # The subclasses read their learned quantities (metric, relevances,
+        # widths, thresholds, backbone) from ``params``. With restore_best
+        # they must all come from the best epoch, not the prototypes alone.
+        if self.restore_best and kwargs.get('best_params') is not None:
+            params = kwargs['best_params']
         self._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
 
     def _extract_results(self, params, proto_labels, loss_history, n_iter,
@@ -1506,6 +1511,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                     loss_history.append(float(loss_val))
                 break
             loss_history.append(float(loss_val))
+            loss_params = params  # the training loss was computed at these
             params, opt_state = new_params, new_opt_state
             slow_params, params = self._update_lookahead(slow_params, params, i)
             ema_params = self._update_ema(ema_params, params)
@@ -1515,12 +1521,16 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             if val_loss is not None:
                 val_loss_history.append(val_loss)
 
-            # Track best model (use val loss if available, else train loss)
+            # Track best model (use val loss if available, else train loss).
+            # The validation loss is that of the parameters after the step,
+            # the training loss that of the parameters before it.
             monitor_loss = val_loss if val_loss is not None else float(loss_val)
             if monitor_loss < best_loss:
                 best_loss = monitor_loss
                 if self.restore_best:
-                    best_params = jax.tree.map(lambda x: x.copy(), params)
+                    best_params = jax.tree.map(
+                        lambda x: x.copy(),
+                        params if val_loss is not None else loss_params)
 
             self._notify_epoch(params, proto_labels, i, loss_val, val_loss)
 
@@ -1557,14 +1567,12 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """
         n_samples = X.shape[0]
         batch_size = self.batch_size
-        n_batches = (n_samples + batch_size - 1) // batch_size
-        padded_size = n_batches * batch_size
-
-        # Pad data to be divisible by batch_size
-        if padded_size > n_samples:
-            pad_n = padded_size - n_samples
-            X = jnp.concatenate([X, X[:pad_n]], axis=0)
-            y = jnp.concatenate([y, y[:pad_n]], axis=0)
+        # Every row is used once per epoch, as in the Python loop: full
+        # batches first, then one smaller batch with the rows that are left
+        # (all rows, if batch_size is larger than the data).
+        n_full = n_samples // batch_size
+        n_in_full = n_full * batch_size
+        n_rest = n_samples - n_in_full
 
         base_key = self.key
 
@@ -1586,13 +1594,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             def epoch_fn(state, epoch_idx):
                 # Per-epoch shuffle
                 key = jax.random.fold_in(base_key, epoch_idx)
-                perm = jax.random.permutation(key, padded_size)
+                perm = jax.random.permutation(key, n_samples)
                 X_shuffled = X_pad[perm]
                 y_shuffled = y_pad[perm]
-
-                # Reshape into batches
-                X_batches = X_shuffled.reshape(n_batches, batch_size, -1)
-                y_batches = y_shuffled.reshape(n_batches, batch_size)
 
                 # Inner scan over mini-batches
                 def batch_step(carry, batch_data):
@@ -1608,12 +1612,21 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                     new_params = self._post_update(new_params)
                     return (new_params, new_opt), loss_val
 
-                (new_params, new_opt_state), batch_losses = lax.scan(
-                    batch_step,
-                    (state.params, state.opt_state),
-                    (X_batches, y_batches),
-                )
-                epoch_loss = jnp.mean(batch_losses)
+                carry = (state.params, state.opt_state)
+                batch_losses = []
+                if n_full:
+                    carry, full_losses = lax.scan(
+                        batch_step, carry,
+                        (X_shuffled[:n_in_full].reshape(n_full, batch_size, -1),
+                         y_shuffled[:n_in_full].reshape(n_full, batch_size)),
+                    )
+                    batch_losses.append(full_losses)
+                if n_rest:
+                    carry, rest_loss = batch_step(
+                        carry, (X_shuffled[n_in_full:], y_shuffled[n_in_full:]))
+                    batch_losses.append(rest_loss[None])
+                new_params, new_opt_state = carry
+                epoch_loss = jnp.mean(jnp.concatenate(batch_losses))
 
                 # Convergence + freeze
                 quiet, long_enough = self._quiet_epochs(
@@ -1684,24 +1697,24 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         for epoch in range(self.max_iter):
             key, subkey = jax.random.split(key)
-            perm = jax.random.permutation(subkey, n_samples)
-            X_shuffled = X[perm]
-            y_shuffled = y[perm]
-            sw_shuffled = sw[perm] if sw is not None else None
+            if sw is not None:
+                # Sample weighting by resampling, as in the full-batch loop:
+                # the rows of the epoch are drawn with probability
+                # proportional to their weight over the whole data set.
+                # Drawing inside each batch would give every batch the same
+                # say whatever its weights, and no effect at batch size 1.
+                X_shuffled, y_shuffled = self._get_weighted_data(
+                    X, y, sw, subkey)
+            else:
+                perm = jax.random.permutation(subkey, n_samples)
+                X_shuffled = X[perm]
+                y_shuffled = y[perm]
 
             epoch_losses = []
             for start in range(0, n_samples, batch_size):
                 end = min(start + batch_size, n_samples)
                 X_batch = X_shuffled[start:end]
                 y_batch = y_shuffled[start:end]
-
-                # Apply sample weighting via resampling within batch
-                if sw_shuffled is not None:
-                    key, wkey = jax.random.split(key)
-                    batch_w = sw_shuffled[start:end]
-                    X_batch, y_batch = self._get_weighted_data(
-                        X_batch, y_batch, batch_w, wkey
-                    )
 
                 loss_val, grads = self._value_and_grad_fn(
                     params, X_batch, y_batch, proto_labels

@@ -438,6 +438,38 @@ def _tangent_coordinates(manifold, w, x, log_map='exact'):
     return xi
 
 
+#: Accepted values of the ``tangent_norm`` option of the matrix models.
+TANGENT_NORMS = ('manifold', 'ambient')
+
+
+def _check_tangent_norm(tangent_norm, manifold, manifold_norm_on):
+    """Validate ``tangent_norm`` and resolve its default.
+
+    ``manifold_norm_on`` lists the manifold classes on which the model
+    measures the tangent vector in the norm of the manifold by default.
+    """
+    if tangent_norm is None:
+        return 'manifold' if isinstance(manifold, manifold_norm_on) else 'ambient'
+    if tangent_norm not in TANGENT_NORMS:
+        raise ValueError(
+            f"tangent_norm must be one of {TANGENT_NORMS} or None, "
+            f"got {tangent_norm!r}"
+        )
+    return tangent_norm
+
+
+def _tangent(manifold, w, x, log_map='exact', tangent_norm='ambient'):
+    """Tangent vector at ``w`` pointing to ``x`` as the matrix models use it.
+
+    ``'manifold'``: orthonormal coordinates, whose squared length is the
+    squared Riemannian norm (:func:`_tangent_coordinates`). ``'ambient'``:
+    the tangent vector as stored (:func:`_tangent_vector`).
+    """
+    if tangent_norm == 'manifold':
+        return _tangent_coordinates(manifold, w, x, log_map)
+    return _tangent_vector(manifold, w, x, log_map)
+
+
 class RiemannianSRNG(SupervisedPrototypeModel):
     """Supervised Riemannian Neural Gas.
 
@@ -869,6 +901,9 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         # Likewise for the log map of the tangent-space models.
         if getattr(cls, '_uses_log_map', False):
             hyperparams.setdefault('log_map', 'first_order')
+            # Files written before tangent_norm existed measured the
+            # tangent vector as stored.
+            hyperparams.setdefault('tangent_norm', 'ambient')
         hyperparams.pop('manifold_type', None)
         hyperparams.pop('manifold_n', None)
         hyperparams.pop('manifold_k', None)

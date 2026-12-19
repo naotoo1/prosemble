@@ -352,13 +352,72 @@ measure distance on the tangent vector :math:`\text{Log}_{w_k}(x)` from a
 prototype to a sample.  The ``log_map`` option selects how it is computed
 on SO(n) and on the Grassmannian.
 
-These models take the length of the tangent vector in the Frobenius norm
-of the matrix or vector that represents it. With :math:`\Omega = I` this
-is the geodesic distance on SO(n) (up to the factor 2 in the square) and
-on the Grassmannian. On SPD(n) and in the Poincaré ball it is a different
-quantity, because the Riemannian norm there also depends on the
-prototype; RiemannianMRSLVQ works in orthonormal tangent coordinates,
-where :math:`\Omega = I` gives the geodesic distance on every manifold.
+The ``tangent_norm`` option sets the length that vector has before the
+matrix acts on it:
+
+* ``'manifold'`` writes the vector in an orthonormal frame of the tangent
+  space (:math:`w^T \xi / \sqrt2` on SO(n),
+  :math:`w^{-1/2} \xi\, w^{-1/2}` on SPD(n), :math:`\lambda_w \xi` in the
+  Poincaré ball). Its squared length is the squared geodesic distance, so
+  a model that starts from :math:`\Omega = I` starts from the distance of
+  the manifold.
+* ``'ambient'`` uses the entries of the vector as they are stored. On the
+  Grassmannian this is the same thing, and on SO(n) it differs by the
+  constant factor 2. On SPD(n) and in the Poincaré ball the length then
+  depends on the prototype; in the ball it is the geodesic length times
+  :math:`(1 - \|w\|^2)/2`, which goes to zero for a prototype near the
+  boundary.
+
+The default is chosen per model and manifold from a comparison of the two
+forms (test accuracy, mean over five training sets, one prototype per
+class; the covariance and tree data of the tutorials):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 18 18 18 18
+
+   * - Model
+     - Ball, ``'ambient'``
+     - Ball, ``'manifold'``
+     - SPD(6), ``'ambient'``
+     - SPD(6), ``'manifold'``
+   * - RiemannianSMNG
+     - 0.40
+     - **0.81**
+     - **0.84**
+     - 0.79
+   * - RiemannianSLNG
+     - 0.16
+     - **0.87**
+     - **0.80**
+     - 0.65
+   * - RiemannianSTNG
+     - 0.15
+     - **0.54**
+     - **0.84**
+     - 0.76
+   * - RiemannianDKGMLVQ
+     - 0.91
+     - **0.97**
+     - 0.59
+     - **0.95**
+   * - RiemannianDKGRLVQ
+     - 0.91
+     - **0.94**
+     - 0.90
+     - **0.96**
+
+The default of each model is in bold: ``'manifold'`` in the Poincaré ball
+for every matrix model, and on SPD(n) for RiemannianDKGMLVQ and
+RiemannianDKGRLVQ; ``'ambient'`` otherwise. The nine kernel variants of
+RiemannianSMNG, RiemannianSLNG and RiemannianSTNG follow the same pattern
+and have the defaults of those models: in the ball ``'manifold'`` was
+better for eight of them and equal for one (for example 0.23 against 0.86
+for RiemannianDKMSLNG), on SPD(6) ``'ambient'`` was better for eight (for
+example 0.82 against 0.64 for RiemannianDKSLNG). The tangent variants
+remain the weakest matrix models in the ball also with the manifold norm
+(0.29 to 0.54), where RiemannianSRNG without a matrix reaches 0.98.
+RiemannianMRSLVQ always works in the orthonormal frame.
 
 ``log_map='exact'`` is the Riemannian log map, and the default on SO(n).
 Its length is the geodesic distance, and on the Grassmannian it depends

@@ -409,3 +409,103 @@ def test_matrix_model_with_identity_matrix_on_rotations_and_subspaces():
     xi = model._compute_tangent_vectors(f32(Q2)[None], f32(Q1)[None])
     angles = np.arccos(np.clip(np.linalg.svd(Q1.T @ Q2, compute_uv=False), -1.0, 1.0))
     np.testing.assert_allclose(float(jnp.sum(xi ** 2)), np.sum(angles ** 2), rtol=1e-3)
+
+
+MATRIX_MODELS = ['RiemannianSMNG', 'RiemannianDKGMLVQ', 'RiemannianDKGRLVQ']
+
+
+def _matrix_model(name, manifold, **kwargs):
+    import prosemble.models as models
+    return getattr(models, name)(manifold=manifold, **kwargs)
+
+
+def _pair_and_distance(kind, rng):
+    """A prototype, a sample and their geodesic distance in float64."""
+    if kind == 'so':
+        w, x = random_rotation(rng, 3), random_rotation(rng, 3)
+        angle = np.arccos(np.clip((np.trace(w.T @ x) - 1.0) / 2.0, -1.0, 1.0))
+        return SO(3), w, x, angle
+    if kind == 'spd':
+        a, b = rng.normal(size=(3, 3)), rng.normal(size=(3, 3))
+        w, x = a @ a.T + 0.5 * np.eye(3), 4.0 * (b @ b.T) + 0.5 * np.eye(3)
+        return SPD(3), w, x, spd_distance(w, x)
+    w, x = np.array([0.85, 0.2]), np.array([-0.3, 0.6])
+    return HyperbolicPoincare(2), w, x, _ball_model_distance(w, x)
+
+
+@pytest.mark.parametrize('name', MATRIX_MODELS)
+@pytest.mark.parametrize('kind', ['so', 'spd', 'ball'])
+def test_manifold_norm_gives_the_geodesic_distance(name, kind):
+    """With tangent_norm='manifold' the squared length of the tangent
+    vector is the squared geodesic distance, so the identity matrix
+    reproduces the distance of the manifold."""
+    manifold, w, x, distance = _pair_and_distance(kind, np.random.default_rng(12))
+    model = _matrix_model(name, manifold, tangent_norm='manifold', log_map='exact')
+    xi = model._compute_tangent_vectors(f32(x)[None], f32(w)[None])
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), distance ** 2, rtol=2e-3)
+
+
+@pytest.mark.parametrize('radius', [0.0, 0.5, 0.9])
+def test_ambient_norm_in_the_ball_shrinks_with_the_radius_of_the_prototype(radius):
+    """The stored tangent vector has the squared length
+    d^2 * (1 - |w|^2)^2 / 4, the factor the docstring states."""
+    w, x = np.array([radius, 0.0]), np.array([-0.2, 0.4])
+    model = _matrix_model('RiemannianSMNG', HyperbolicPoincare(2), tangent_norm='ambient')
+    xi = model._compute_tangent_vectors(f32(x)[None], f32(w)[None])
+    expected = _ball_model_distance(w, x) ** 2 * (1.0 - radius ** 2) ** 2 / 4.0
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), expected, rtol=2e-3)
+
+
+def test_default_tangent_norm_follows_the_model_and_the_manifold():
+    """The defaults are the forms that classified better: the manifold norm
+    in the ball for every matrix model, on SPD for the two kernel models."""
+    manifolds = {'so': SO(3), 'spd': SPD(3), 'gr': Grassmannian(4, 2),
+                 'ball': HyperbolicPoincare(2)}
+    expected = {
+        'RiemannianSMNG': {'ball'}, 'RiemannianSLNG': {'ball'}, 'RiemannianSTNG': {'ball'},
+        'RiemannianDKSMNG': {'ball'}, 'RiemannianDKMSLNG': {'ball'}, 'RiemannianDKRSTNG': {'ball'},
+        'RiemannianDKGMLVQ': {'ball', 'spd'}, 'RiemannianDKGRLVQ': {'ball', 'spd'},
+    }
+    for name, with_manifold_norm in expected.items():
+        for key, manifold in manifolds.items():
+            model = _matrix_model(name, manifold)
+            assert model.tangent_norm == ('manifold' if key in with_manifold_norm else 'ambient'), (name, key)
+    assert _matrix_model('RiemannianSLNG', SPD(3), tangent_norm='manifold').tangent_norm == 'manifold'
+    with pytest.raises(ValueError, match='tangent_norm'):
+        _matrix_model('RiemannianSMNG', SPD(3), tangent_norm='frobenius')
+
+
+def test_tangent_norm_is_kept_on_save_and_load_and_old_files_stay_ambient(tmp_path):
+    """A file written before the option existed was trained with the stored
+    tangent vector and must keep predicting with it."""
+    import json
+    from prosemble.models import RiemannianSLNG
+    rng = np.random.default_rng(4)
+    centres = np.array([[0.7, 0.0], [-0.5, 0.5], [0.0, -0.8]])
+    X = f32(np.concatenate([c + 0.05 * rng.normal(size=(10, 2)) for c in centres]))
+    y = np.repeat(np.arange(3), 10)
+    manifold = HyperbolicPoincare(2)
+
+    model = RiemannianSLNG(manifold=manifold, max_iter=5).fit(X, y)
+    assert model.tangent_norm == 'manifold'
+    path = str(tmp_path / 'model.npz')
+    model.save(path)
+    loaded = RiemannianSLNG.load(path)
+    assert loaded.tangent_norm == 'manifold'
+    np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(model.predict(X)))
+
+    old = RiemannianSLNG(manifold=manifold, max_iter=5, tangent_norm='ambient').fit(X, y)
+    old.save(path)
+    data = dict(np.load(path, allow_pickle=False))
+    metadata = json.loads(str(data['__metadata__']))
+    del metadata['hyperparams']['tangent_norm']
+    data['__metadata__'] = np.array(json.dumps(metadata))
+    legacy = str(tmp_path / 'legacy.npz')
+    np.savez_compressed(legacy, **data)
+    loaded = RiemannianSLNG.load(legacy)
+    assert loaded.tangent_norm == 'ambient'
+    d_old = old._compute_tangent_vectors(X.reshape(30, 2), np.asarray(old.prototypes_).reshape(-1, 2))
+    d_new = loaded._compute_tangent_vectors(X.reshape(30, 2), np.asarray(loaded.prototypes_).reshape(-1, 2))
+    np.testing.assert_array_equal(np.asarray(d_new), np.asarray(d_old))
+    np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(old.predict(X)))
+

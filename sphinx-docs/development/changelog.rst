@@ -419,6 +419,26 @@ Unreleased
     (a feature-space distance only on SO(n)), and which length the
     matrix models :class:`RiemannianSMNG`, :class:`RiemannianSLNG` and
     :class:`RiemannianSTNG` give the tangent vector.
+  * The matrix models on manifolds take the new option ``tangent_norm``:
+    the length of the tangent vector before the matrix acts on it.
+    ``'manifold'`` is the Riemannian norm at the prototype, with which
+    the identity matrix gives the geodesic distance; ``'ambient'`` is the
+    former behaviour, the entries of the vector as stored. In the
+    Poincaré ball the stored length is the geodesic length times
+    :math:`(1 - \|w\|^2)/2`, so a prototype near the boundary saw every
+    sample as close. The default is now ``'manifold'`` in the Poincaré
+    ball for :class:`RiemannianSMNG`, :class:`RiemannianSLNG`,
+    :class:`RiemannianSTNG`, :class:`RiemannianDKGMLVQ`,
+    :class:`RiemannianDKGRLVQ` and the kernel models built on them, and
+    on SPD(n) for :class:`RiemannianDKGMLVQ` and
+    :class:`RiemannianDKGRLVQ`; elsewhere it stays ``'ambient'``, which
+    classified at least as well there. Test accuracy on the tree data in
+    the ball rose from 0.40 to 0.81 (SMNG), 0.16 to 0.87 (SLNG) and
+    0.15 to 0.54 (STNG), and on covariance matrices from 0.59 to 0.95
+    (DKGMLVQ) and 0.90 to 0.96 (DKGRLVQ). Results of these models on
+    these manifolds change; ``tangent_norm='ambient'`` gives the former
+    ones. Model files written before load with ``'ambient'`` and predict
+    as they did. ONNX export on SO(n) is for ``'ambient'``, its default.
 
 **Documentation**
 

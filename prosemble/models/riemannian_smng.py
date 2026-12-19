@@ -12,9 +12,10 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.riemannian_srng import (
-    RiemannianSRNG, _check_log_map, _tangent_vector,
+    RiemannianSRNG, _check_log_map, _check_tangent_norm, _tangent,
 )
 from prosemble.models.prototype_base import SupervisedState
+from prosemble.core.manifolds import HyperbolicPoincare
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 
@@ -35,20 +36,24 @@ class RiemannianSMNG(RiemannianSRNG):
     The learned relevance matrix :math:`\\Lambda = \\Omega \\Omega^T`
     captures feature correlations in the tangent space.
 
-    The tangent vector is taken as the matrix or vector that represents
-    it in the coordinates of the manifold, and its length is the
-    Frobenius norm. With :math:`\\Omega = I` and the exact log map the
-    distance is therefore twice the squared geodesic distance on SO(n)
-    and the squared geodesic distance on the Grassmannian. On SPD(n) and
-    in the Poincare ball it is not the geodesic distance: the Riemannian
-    norm there weights the vector with the prototype
-    (:math:`\\|w^{-1/2} \\xi w^{-1/2}\\|_F` and
-    :math:`\\lambda_w \\|\\xi\\|`), and the cost changes when data and
-    prototypes are moved together by an isometry. A matrix per prototype
-    (:class:`RiemannianSLNG`) can absorb this weight; the shared matrix
-    of this model cannot. :class:`RiemannianMRSLVQ` uses orthonormal
-    tangent coordinates, in which :math:`\\Omega = I` gives the geodesic
-    distance on every manifold.
+    ``tangent_norm`` sets the length the tangent vector has before
+    :math:`\\Omega` acts on it. With ``'manifold'`` the vector is written
+    in an orthonormal frame of the tangent space
+    (:math:`w^T \\xi / \\sqrt2` on SO(n),
+    :math:`w^{-1/2} \\xi w^{-1/2}` on SPD(n), :math:`\\lambda_w \\xi` in
+    the Poincare ball), so that :math:`\\Omega = I` with the exact log map
+    gives the squared geodesic distance, which stays the same when data
+    and prototypes are moved together by an isometry. With
+    ``'ambient'`` the entries of the tangent vector are used as stored;
+    :math:`\\Omega = I` then gives twice the squared geodesic distance on
+    SO(n), the squared geodesic distance on the Grassmannian, and on
+    SPD(n) and in the Poincare ball a length that depends on the
+    prototype (in the ball the squared geodesic distance times
+    :math:`(1 - \\|w\\|^2)^2 / 4`). The default is ``'manifold'`` in the
+    Poincare ball, where prototypes near the boundary otherwise see all
+    samples as close, and ``'ambient'`` elsewhere; on SPD(n) the stored
+    form classified at least as well in the comparisons made for this
+    model and its local and tangent variants.
 
     Parameters
     ----------
@@ -85,6 +90,17 @@ class RiemannianSMNG(RiemannianSRNG):
         for rotations approaching 180 degrees. Default: ``'exact'`` on
         SO(n) and ``'first_order'`` on the Grassmannian. The log map on
         SPD and hyperbolic manifolds is exact in either case.
+    tangent_norm : {'manifold', 'ambient'}, optional
+        Length given to the tangent vector :math:`\\operatorname{Log}_w(x)`
+        before the matrix acts on it. ``'manifold'`` takes its coordinates
+        in an orthonormal frame of the tangent space, so that the identity
+        matrix with the exact log map gives the squared geodesic distance.
+        ``'ambient'`` takes the entries of the tangent vector as stored
+        (Frobenius norm); on SPD(n) and in the Poincare ball this length
+        depends on where the prototype lies. The two agree on the
+        Grassmannian and differ by the constant factor 2 on SO(n).
+        Default: ``'manifold'`` in the Poincare ball and ``'ambient'`` on the
+        other manifolds, the choice that classified better on each.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -146,10 +162,12 @@ class RiemannianSMNG(RiemannianSRNG):
 
     #: Tangent vectors come from a log map, selected by ``log_map``.
     _uses_log_map = True
+    #: Manifolds on which ``tangent_norm`` defaults to ``'manifold'``.
+    _manifold_norm_on = (HyperbolicPoincare,)
 
     def __init__(self, manifold, latent_dim=None, beta=10.0,
                  gamma_init=None, gamma_final=0.01, gamma_decay=None,
-                 lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None,
+                 lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None, tangent_norm=None,
                  n_prototypes_per_class=1, max_iter=100,
                  lr=0.01, epsilon=1e-6, random_seed=42,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -183,11 +201,13 @@ class RiemannianSMNG(RiemannianSRNG):
         )
         self.latent_dim = latent_dim
         self.log_map = _check_log_map(log_map, manifold)
+        self.tangent_norm = _check_tangent_norm(
+            tangent_norm, manifold, self._manifold_norm_on)
         self.omega_ = None
 
     def _diff_log_map(self, w, x):
         """Differentiable tangent vector at prototype ``w`` pointing to ``x``."""
-        return _tangent_vector(self.manifold, w, x, self.log_map)
+        return _tangent(self.manifold, w, x, self.log_map, self.tangent_norm)
 
     def _compute_tangent_vectors(self, X_manifold, W_manifold):
         """Compute tangent vectors from prototypes to data via log map.
@@ -349,4 +369,5 @@ class RiemannianSMNG(RiemannianSRNG):
         hp['latent_dim'] = self.latent_dim
         hp['lr_ratio'] = self.lr_ratio
         hp['log_map'] = self.log_map
+        hp['tangent_norm'] = self.tangent_norm
         return hp

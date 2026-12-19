@@ -66,6 +66,17 @@ class RiemannianSLNG(RiemannianSMNG):
         for rotations approaching 180 degrees. Default: ``'exact'`` on
         SO(n) and ``'first_order'`` on the Grassmannian. The log map on
         SPD and hyperbolic manifolds is exact in either case.
+    tangent_norm : {'manifold', 'ambient'}, optional
+        Length given to the tangent vector :math:`\\operatorname{Log}_w(x)`
+        before the matrix acts on it. ``'manifold'`` takes its coordinates
+        in an orthonormal frame of the tangent space, so that the identity
+        matrix with the exact log map gives the squared geodesic distance.
+        ``'ambient'`` takes the entries of the tangent vector as stored
+        (Frobenius norm); on SPD(n) and in the Poincare ball this length
+        depends on where the prototype lies. The two agree on the
+        Grassmannian and differ by the constant factor 2 on SO(n).
+        Default: ``'manifold'`` in the Poincare ball and ``'ambient'`` on the
+        other manifolds, the choice that classified better on each.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -127,7 +138,7 @@ class RiemannianSLNG(RiemannianSMNG):
 
     def __init__(self, manifold, latent_dim=None, beta=10.0,
                  gamma_init=None, gamma_final=0.01, gamma_decay=None,
-                 lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None,
+                 lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None, tangent_norm=None,
                  n_prototypes_per_class=1, max_iter=100,
                  lr=0.01, epsilon=1e-6, random_seed=42,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -143,7 +154,7 @@ class RiemannianSLNG(RiemannianSMNG):
             manifold=manifold, latent_dim=latent_dim, beta=beta,
             gamma_init=gamma_init, gamma_final=gamma_final,
             gamma_decay=gamma_decay, lr_ratio=lr_ratio, tau=tau,
-            update_rule=update_rule, log_map=log_map,
+            update_rule=update_rule, log_map=log_map, tangent_norm=tangent_norm,
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
             random_seed=random_seed, optimizer=optimizer,

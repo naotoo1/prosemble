@@ -1494,6 +1494,13 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path):
                 "which ONNX does not provide. Train the model with "
                 "log_map='first_order' to export it."
             )
+        if is_so and getattr(model, 'tangent_norm', 'ambient') == 'manifold':
+            raise NotImplementedError(
+                "ONNX export on SO(n) writes the tangent vector as stored "
+                "(tangent_norm='ambient'). This model was trained with "
+                "tangent_norm='manifold'; train it with "
+                "tangent_norm='ambient' to export it."
+            )
         if is_so:
             tang_nodes, tang_inits, tangent_out = _riemannian_so_tangent_onnx(
                 'X', 'prototypes', n, exact=exact,

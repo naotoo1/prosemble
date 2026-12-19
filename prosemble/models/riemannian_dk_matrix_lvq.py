@@ -25,10 +25,11 @@ import numpy as np
 
 from prosemble.models.riemannian_srng import RiemannianSRNG
 from prosemble.models.prototype_base import SupervisedState
+from prosemble.core.manifolds import HyperbolicPoincare, SPD
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.competitions import wtac
-from prosemble.models.riemannian_srng import _check_log_map, _tangent_vector
+from prosemble.models.riemannian_srng import _check_log_map, _check_tangent_norm, _tangent
 
 
 class RiemannianDKGMLVQ(RiemannianSRNG):
@@ -89,6 +90,17 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         for rotations approaching 180 degrees. Default: ``'exact'`` on
         SO(n) and ``'first_order'`` on the Grassmannian. The log map on
         SPD and hyperbolic manifolds is exact in either case.
+    tangent_norm : {'manifold', 'ambient'}, optional
+        Length given to the tangent vector :math:`\\operatorname{Log}_w(x)`
+        before the matrix acts on it. ``'manifold'`` takes its coordinates
+        in an orthonormal frame of the tangent space, so that the identity
+        matrix with the exact log map gives the squared geodesic distance.
+        ``'ambient'`` takes the entries of the tangent vector as stored
+        (Frobenius norm); on SPD(n) and in the Poincare ball this length
+        depends on where the prototype lies. The two agree on the
+        Grassmannian and differ by the constant factor 2 on SO(n).
+        Default: ``'manifold'`` on SPD(n) and in the Poincare ball,
+        ``'ambient'`` on SO(n) and the Grassmannian.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -161,11 +173,13 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
 
     #: Tangent vectors come from a log map, selected by ``log_map``.
     _uses_log_map = True
+    #: Manifolds on which ``tangent_norm`` defaults to ``'manifold'``.
+    _manifold_norm_on = (SPD, HyperbolicPoincare)
 
     def __init__(self, manifold, latent_dim=None, omega_hat_scale=0.1,
                  beta=10.0, gamma_init=None, gamma_final=0.01,
                  gamma_decay=None, tau=0.95, update_rule='riemannian',
-                 log_map=None, lr_ratio=0.5,
+                 log_map=None, tangent_norm=None, lr_ratio=0.5,
                  n_prototypes_per_class=1,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -200,10 +214,12 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         self.omega_hat_scale = omega_hat_scale
         self.omega_hat_ = None
         self.log_map = _check_log_map(log_map, manifold)
+        self.tangent_norm = _check_tangent_norm(
+            tangent_norm, manifold, self._manifold_norm_on)
 
     def _diff_log_map(self, w, x):
         """Differentiable tangent vector at prototype ``w`` pointing to ``x``."""
-        return _tangent_vector(self.manifold, w, x, self.log_map)
+        return _tangent(self.manifold, w, x, self.log_map, self.tangent_norm)
 
     def _compute_tangent_vectors(self, X_manifold, W_manifold):
         """Compute tangent vectors from prototypes to data via log map.
@@ -368,6 +384,7 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['log_map'] = self.log_map
+        hp['tangent_norm'] = self.tangent_norm
         hp['omega_hat_scale'] = self.omega_hat_scale
         if self.latent_dim is not None:
             hp['latent_dim'] = self.latent_dim

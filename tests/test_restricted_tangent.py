@@ -236,9 +236,26 @@ def test_euclidean_tangent_models_train_and_predict_with_the_bound(name, tmp_pat
 
 
 def test_positional_arguments_keep_their_meaning():
-    """The bound is the last argument, so the second positional argument
-    of the tangent models is still what it was before the option existed."""
+    """subspace_bound and tangent_norm stand behind the arguments the
+    models had before, so a call with positional arguments means what it
+    meant before the options existed."""
     assert GTLVQ(2, 5.0).beta == 5.0 and GTLVQ(2, 5.0).subspace_bound is None
     assert STNG(2, 5.0).beta == 5.0 and STNG(2, 5.0).subspace_bound is None
     model = RiemannianSTNG(SPD(3), 2, 5.0)
     assert model.beta == 5.0 and model.subspace_bound is None
+
+    import inspect
+    import prosemble.models as models
+    found = 0
+    for name in models.__all__:
+        cls = getattr(models, name)
+        if not inspect.isclass(cls):
+            continue
+        order = list(inspect.signature(cls.__init__).parameters)
+        for option in ('tangent_norm', 'subspace_bound'):
+            if option in order:
+                found += 1
+                assert order.index(option) > order.index('devices'), (name, option)
+    # 14 classes with tangent_norm, 11 with subspace_bound in their own
+    # signature (OCGTLVQ_NG hands it on to OCGTLVQ)
+    assert found == 25

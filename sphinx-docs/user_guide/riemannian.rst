@@ -352,6 +352,14 @@ measure distance on the tangent vector :math:`\text{Log}_{w_k}(x)` from a
 prototype to a sample.  The ``log_map`` option selects how it is computed
 on SO(n) and on the Grassmannian.
 
+These models take the length of the tangent vector in the Frobenius norm
+of the matrix or vector that represents it. With :math:`\Omega = I` this
+is the geodesic distance on SO(n) (up to the factor 2 in the square) and
+on the Grassmannian. On SPD(n) and in the Poincaré ball it is a different
+quantity, because the Riemannian norm there also depends on the
+prototype; RiemannianMRSLVQ works in orthonormal tangent coordinates,
+where :math:`\Omega = I` gives the geodesic distance on every manifold.
+
 ``log_map='exact'`` is the Riemannian log map, and the default on SO(n).
 Its length is the geodesic distance, and on the Grassmannian it depends
 only on the subspace, not on the basis used to represent it:

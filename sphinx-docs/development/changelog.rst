@@ -407,6 +407,18 @@ Unreleased
     samples. ``adjacency_`` and ``topology(X)`` give the neighbourhood
     graph of the trained prototypes. Results of this model change with
     the new default.
+  * ``SO(n).random_point`` was described as uniform but was not: the
+    first entry of every rotation it returned was negative, and the mean
+    rotation angle on SO(3) was 2.52 instead of 2.21. The columns of the
+    QR factor are now signed, which gives the uniform distribution.
+    :class:`OCRiemannianRSLVQ` draws its reference samples on SO(n) from
+    it; its accuracy on a test with three target groups did not change
+    (AUC 0.994 to 0.996 before and after).
+  * Described more exactly, with no change of the models: what the
+    kernel distance of :class:`RiemannianDKGLVQ` is on each manifold
+    (a feature-space distance only on SO(n)), and which length the
+    matrix models :class:`RiemannianSMNG`, :class:`RiemannianSLNG` and
+    :class:`RiemannianSTNG` give the tangent vector.
 
 **Documentation**
 

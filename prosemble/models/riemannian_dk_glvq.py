@@ -36,6 +36,17 @@ class RiemannianDKGLVQ(RiemannianSRNG):
     :math:`w_k` has a learnable bandwidth :math:`\\sigma_k` that controls
     the sensitivity range of the kernel on the manifold.
 
+    On SO(n) the distance :math:`d_{\\text{geo}}` of the model is the
+    chordal one, a Euclidean distance between matrices, and the Gaussian
+    function of it is a positive definite kernel: with one common width
+    :math:`d_\\kappa` is the distance of a feature space, as in [1]_. On
+    SPD(n), the Grassmannian and the Poincare ball the Gaussian function
+    of the geodesic distance is not positive definite for every width;
+    matrices :math:`\\exp(-d^2(x_i, x_j) / 2\\sigma^2)` of sample points
+    there have negative eigenvalues. On these manifolds
+    :math:`d_\\kappa` is a bounded, increasing function of the geodesic
+    distance and is not to be read as a distance in a feature space.
+
     .. math::
 
         d_\\kappa^2(x, w_k) = 2\\left(1 - \\exp\\left(

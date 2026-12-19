@@ -351,3 +351,61 @@ def test_tangent_coordinates_have_the_length_of_the_distance_near_the_boundary()
     coords = _tangent_coordinates(manifold, w, x)
     np.testing.assert_allclose(float(jnp.sum(coords ** 2)),
                                _ball_model_distance(w, x) ** 2, rtol=2e-3)
+
+
+# ---------------------------------------------------------------------------
+# Random rotations are uniform
+# ---------------------------------------------------------------------------
+
+def test_random_rotations_are_uniform_on_so3():
+    """Under the uniform distribution on SO(3) the rotation angle t has the
+    density (1 - cos t) / pi on [0, pi], and no entry has a preferred sign.
+
+    Without the signs of the QR factor the first entry of every draw is
+    negative and the Kolmogorov distance of the angle is 0.22.
+    """
+    from scipy import stats
+    keys = jax.random.split(jax.random.PRNGKey(0), 4000)
+    Q = np.asarray(jax.vmap(SO(3).random_point)(keys), dtype=np.float64)
+    np.testing.assert_allclose(np.linalg.det(Q), 1.0, atol=1e-4)
+    assert abs(np.mean(Q[:, 0, 0] < 0) - 0.5) < 0.04
+    angle = np.arccos(np.clip((np.trace(Q, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0))
+    result = stats.kstest(angle, lambda t: (t - np.sin(t)) / np.pi)
+    assert result.statistic < 0.035
+
+
+def test_random_rotations_are_uniform_on_so4():
+    """The trace of the draws has the distribution of the trace under the
+    Haar measure, sampled independently (Kolmogorov distance 0.72 without
+    the signs of the QR factor)."""
+    from scipy import stats
+    keys = jax.random.split(jax.random.PRNGKey(1), 4000)
+    Q = np.asarray(jax.vmap(SO(4).random_point)(keys), dtype=np.float64)
+    reference = stats.special_ortho_group.rvs(4, size=4000, random_state=2)
+    result = stats.ks_2samp(np.trace(Q, axis1=1, axis2=2),
+                            np.trace(reference, axis1=1, axis2=2))
+    assert result.statistic < 0.045
+
+
+# ---------------------------------------------------------------------------
+# Length of the tangent vector in the matrix models
+# ---------------------------------------------------------------------------
+
+def test_matrix_model_with_identity_matrix_on_rotations_and_subspaces():
+    """With Omega = I and the exact log map the distance of the matrix
+    models is twice the squared geodesic distance on SO(n) and the squared
+    geodesic distance on the Grassmannian, as their description states."""
+    from prosemble.models import RiemannianSMNG
+    rng = np.random.default_rng(8)
+    R, S = random_rotation(rng, 3), random_rotation(rng, 3)
+    model = RiemannianSMNG(manifold=SO(3), log_map='exact')
+    xi = model._compute_tangent_vectors(f32(S)[None], f32(R)[None])
+    angle = np.arccos(np.clip((np.trace(R.T @ S) - 1.0) / 2.0, -1.0, 1.0))
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), 2.0 * angle ** 2, rtol=1e-3)
+
+    Q1 = np.linalg.qr(rng.normal(size=(5, 2)))[0]
+    Q2 = np.linalg.qr(rng.normal(size=(5, 2)))[0]
+    model = RiemannianSMNG(manifold=Grassmannian(5, 2), log_map='exact')
+    xi = model._compute_tangent_vectors(f32(Q2)[None], f32(Q1)[None])
+    angles = np.arccos(np.clip(np.linalg.svd(Q1.T @ Q2, compute_uv=False), -1.0, 1.0))
+    np.testing.assert_allclose(float(jnp.sum(xi ** 2)), np.sum(angles ** 2), rtol=1e-3)

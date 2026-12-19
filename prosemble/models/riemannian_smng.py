@@ -35,6 +35,21 @@ class RiemannianSMNG(RiemannianSRNG):
     The learned relevance matrix :math:`\\Lambda = \\Omega \\Omega^T`
     captures feature correlations in the tangent space.
 
+    The tangent vector is taken as the matrix or vector that represents
+    it in the coordinates of the manifold, and its length is the
+    Frobenius norm. With :math:`\\Omega = I` and the exact log map the
+    distance is therefore twice the squared geodesic distance on SO(n)
+    and the squared geodesic distance on the Grassmannian. On SPD(n) and
+    in the Poincare ball it is not the geodesic distance: the Riemannian
+    norm there weights the vector with the prototype
+    (:math:`\\|w^{-1/2} \\xi w^{-1/2}\\|_F` and
+    :math:`\\lambda_w \\|\\xi\\|`), and the cost changes when data and
+    prototypes are moved together by an isometry. A matrix per prototype
+    (:class:`RiemannianSLNG`) can absorb this weight; the shared matrix
+    of this model cannot. :class:`RiemannianMRSLVQ` uses orthonormal
+    tangent coordinates, in which :math:`\\Omega = I` gives the geodesic
+    distance on every manifold.
+
     Parameters
     ----------
     manifold : SO, SPD, or Grassmannian

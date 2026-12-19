@@ -384,6 +384,65 @@ def lomega_distance_matrix(
     return D_sq
 
 
+def check_subspace_bound(bound):
+    """Validate the bound of a restricted tangent distance.
+
+    Returns None (no bound) or the bound as a positive float.
+    """
+    if bound is None:
+        return None
+    if isinstance(bound, (bool, str)) or not isinstance(bound, (int, float)):
+        raise ValueError(
+            f"subspace_bound must be None or a positive number, got {bound!r}"
+        )
+    bound = float(bound)
+    if not (bound > 0.0) or bound == float('inf'):
+        raise ValueError(
+            f"subspace_bound must be None or a positive number, got {bound!r}"
+        )
+    return bound
+
+
+def tangent_residual(diff, omegas, bound=None):
+    """Part of ``diff`` that the tangent subspaces do not explain.
+
+    With ``bound=None`` this is :math:`(I - \\Omega_j \\Omega_j^T)\\,
+    \\text{diff}_j`, whose squared norm is the tangent distance: the
+    distance to the whole subspace :math:`w_j + \\Omega_j \\theta`,
+    :math:`\\theta \\in \\mathbb{R}^s`.
+
+    With a bound :math:`c > 0` it is the residual of the restricted tangent
+    distance [1]_, the distance to the part of the subspace with
+    :math:`\\theta \\in [-c, c]^s`. For orthonormal :math:`\\Omega_j` the
+    minimiser is the unrestricted one,
+    :math:`\\hat\\theta = \\Omega_j^T \\text{diff}_j`, with every
+    coefficient clipped to :math:`[-c, c]` ([1]_, eq. (6)).
+
+    Parameters
+    ----------
+    diff : array of shape (n, m, d)
+        Differences (or tangent vectors) from prototype j to sample i.
+    omegas : array of shape (m, d, s)
+        Orthonormal subspace bases per prototype.
+    bound : float, optional
+        Half-width :math:`c` of the box of coefficients. None: no bound.
+
+    Returns
+    -------
+    residual : array of shape (n, m, d)
+
+    References
+    ----------
+    .. [1] Saralajew, S., & Villmann, T. (2016). Restricted tangent
+           distances for local data dissimilarities. Machine Learning
+           Reports 02/2016.
+    """
+    coefficients = jnp.einsum('npd,pds->nps', diff, omegas)
+    if bound is not None:
+        coefficients = jnp.clip(coefficients, -bound, bound)
+    return diff - jnp.einsum('nps,pds->npd', coefficients, omegas)
+
+
 @jit
 def tangent_distance_matrix(
     X: chex.Array,

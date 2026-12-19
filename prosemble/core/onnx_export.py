@@ -585,7 +585,7 @@ def _local_omega_onnx(builder, X_name, proto_name, omegas_name):
     return nodes, extra_initializers, 'distances_lo'
 
 
-def _tangent_onnx(builder, X_name, proto_name, omegas_name):
+def _tangent_onnx(builder, X_name, proto_name, omegas_name, bound=None):
     r"""Tangent distance: ||(I - Omega_k Omega_k^T)(x - w_k)||^2.
 
     Computes the squared norm of the component of (x - w_k) orthogonal
@@ -600,6 +600,10 @@ def _tangent_onnx(builder, X_name, proto_name, omegas_name):
     ----------
     omegas_name : str
         Name of the (p, d, s) per-prototype orthonormal subspace bases.
+    bound : float, optional
+        Bound of the restricted tangent distance: the coefficients of
+        the projection are clipped to [-bound, bound] before the
+        reconstruction.
 
     Returns
     -------
@@ -643,9 +647,17 @@ def _tangent_onnx(builder, X_name, proto_name, omegas_name):
         perm=[0, 2, 1],
     ))
 
+    coefficients = '_tg_proj'
+    if bound is not None:
+        nodes.append(oh.make_node(
+            'Clip', ['_tg_proj', '_tg_clip_min', '_tg_clip_max'],
+            ['_tg_proj_clipped'],
+        ))
+        coefficients = '_tg_proj_clipped'
+
     # recon = (p, n, s) @ (p, s, d) -> (p, n, d)
     nodes.append(oh.make_node(
-        'MatMul', ['_tg_proj', '_tg_omegas_T'], ['_tg_recon'],
+        'MatMul', [coefficients, '_tg_omegas_T'], ['_tg_recon'],
     ))
 
     # Step 3: tang_diff = diff - recon (orthogonal complement)
@@ -675,6 +687,11 @@ def _tangent_onnx(builder, X_name, proto_name, omegas_name):
         oh.make_tensor('_tg_axis1', TensorProto.INT64, [1], [1]),
         oh.make_tensor('_tg_axis2', TensorProto.INT64, [1], [2]),
     ]
+    if bound is not None:
+        extra_initializers += [
+            oh.make_tensor('_tg_clip_min', TensorProto.FLOAT, [], [-float(bound)]),
+            oh.make_tensor('_tg_clip_max', TensorProto.FLOAT, [], [float(bound)]),
+        ]
     return nodes, extra_initializers, 'distances_tg'
 
 
@@ -1365,11 +1382,12 @@ def _riemannian_local_omega_onnx(tangent_name, omegas_name):
     return nodes, extra_initializers, 'distances_rlo'
 
 
-def _riemannian_tangent_subspace_onnx(tangent_name, omegas_name):
+def _riemannian_tangent_subspace_onnx(tangent_name, omegas_name, bound=None):
     r"""Tangent subspace distance: d^2 = ||(I - Omega_k Omega_k^T) tangent_k||^2.
 
     Input tangent: (p, batch, d_flat), omegas: (p, d_flat, s).
-    Output: (batch, p) distances.
+    Output: (batch, p) distances. With ``bound`` the coefficients of the
+    projection are clipped to [-bound, bound] (restricted tangent distance).
     """
     import onnx.helper as oh
     from onnx import TensorProto
@@ -1388,9 +1406,17 @@ def _riemannian_tangent_subspace_onnx(tangent_name, omegas_name):
         perm=[0, 2, 1],
     ))
 
+    coefficients = '_rts_proj'
+    if bound is not None:
+        nodes.append(oh.make_node(
+            'Clip', ['_rts_proj', '_rts_clip_min', '_rts_clip_max'],
+            ['_rts_proj_clipped'],
+        ))
+        coefficients = '_rts_proj_clipped'
+
     # recon = (p, batch, s) @ (p, s, d) -> (p, batch, d)
     nodes.append(oh.make_node(
-        'MatMul', ['_rts_proj', '_rts_omegas_T'], ['_rts_recon'],
+        'MatMul', [coefficients, '_rts_omegas_T'], ['_rts_recon'],
     ))
 
     # Step 3: residual = tangent - recon
@@ -1418,6 +1444,11 @@ def _riemannian_tangent_subspace_onnx(tangent_name, omegas_name):
     extra_initializers = [
         oh.make_tensor('_rts_axis2', TensorProto.INT64, [1], [2]),
     ]
+    if bound is not None:
+        extra_initializers += [
+            oh.make_tensor('_rts_clip_min', TensorProto.FLOAT, [], [-float(bound)]),
+            oh.make_tensor('_rts_clip_max', TensorProto.FLOAT, [], [float(bound)]),
+        ]
     return nodes, extra_initializers, 'distances_rts'
 
 
@@ -1550,6 +1581,7 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path):
             )
             met_nodes, met_inits, dist_out = _riemannian_tangent_subspace_onnx(
                 tangent_out, 'omegas',
+                bound=getattr(model, 'subspace_bound', None),
             )
         else:
             raise NotImplementedError(
@@ -2911,6 +2943,7 @@ def export_onnx(
         )
         nodes, extra_inits, dist_out = _tangent_onnx(
             None, X_for_distance, 'prototypes', 'omegas',
+            bound=getattr(model, 'subspace_bound', None),
         )
     elif dist_type == 'kernel_per_proto':
         sigmas = np.asarray(model.sigmas_).astype(np.float32)

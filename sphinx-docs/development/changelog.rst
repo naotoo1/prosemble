@@ -88,6 +88,19 @@ Unreleased
 * ``plot_confusion_matrix``, ``plot_training_curves`` (training and
   validation loss per epoch) and ``plot_relevances`` (feature relevances as
   sorted bars for every model with a relevance vector or matrix).
+* Restricted tangent distance (Saralajew and Villmann, 2016):
+  ``subspace_bound`` on :class:`GTLVQ`, :class:`RiemannianSTNG`,
+  :class:`RiemannianDKSTNG`, :class:`RiemannianDKMSTNG` and
+  :class:`RiemannianDKRSTNG`. The tangent distance measures the distance
+  to the whole subspace of a prototype, so a sample far away along it is
+  at distance zero; with a bound :math:`c` the distance is to the part of
+  the subspace with coefficients in :math:`[-c, c]`. In the Poincaré ball
+  the unbounded subspaces of a hierarchy point to the centre and run
+  through the other classes; there the Riemannian models now use a bound
+  of 1.0 by default, which raised the test accuracy on the tree data from
+  0.54 to 0.98 (STNG), 0.44 to 0.97 (DKSTNG), 0.51 to 0.87 (DKMSTNG) and
+  0.29 to 0.90 (DKRSTNG). On the other manifolds and for :class:`GTLVQ`
+  the default is no bound, as before. Models with a bound export to ONNX.
 
 **Changed behaviour**
 
@@ -439,6 +452,13 @@ Unreleased
     these manifolds change; ``tangent_norm='ambient'`` gives the former
     ones. Model files written before load with ``'ambient'`` and predict
     as they did. ONNX export on SO(n) is for ``'ambient'``, its default.
+  * :class:`RiemannianSTNG`, :class:`RiemannianDKSTNG`,
+    :class:`RiemannianDKMSTNG` and :class:`RiemannianDKRSTNG` did not
+    write ``tangent_norm`` into their files. In the Poincaré ball, where
+    its default is ``'manifold'``, a loaded model therefore measured the
+    tangent vector as stored and predicted differently from the model
+    that was saved. The option is now saved by all fourteen matrix
+    models.
 
 * :class:`NeuralGas` and :class:`DKNeuralGas` follow the reference of
   the algorithm in the two points corrected in the Riemannian neural gas.

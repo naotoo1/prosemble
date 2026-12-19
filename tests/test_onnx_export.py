@@ -266,6 +266,41 @@ class TestTangentExport:
         npt.assert_array_equal(jax_preds, ort_preds)
 
 
+class TestRestrictedTangentExport:
+    """The exported graph clips the subspace coefficients like the model."""
+
+    def _check(self, model, X):
+        bounded = np.asarray(model.predict(X))
+        npt.assert_array_equal(bounded, _onnx_predict(model, X))
+        # the bound decides some of these predictions, so a graph without
+        # the clipping would not have matched
+        bound, model.subspace_bound = model.subspace_bound, None
+        unbounded = np.asarray(model.predict(X))
+        model.subspace_bound = bound
+        assert (bounded != unbounded).any()
+
+    def test_gtlvq(self):
+        from prosemble.models import GTLVQ
+        X, y = _make_supervised_data(60, 4)
+        model = GTLVQ(
+            n_prototypes_per_class=1, max_iter=10, lr=0.01,
+            subspace_dim=2, subspace_bound=0.05, random_seed=42,
+        )
+        model.fit(X, y)
+        self._check(model, X)
+
+    def test_riemannian_stng_on_rotations(self):
+        from prosemble.models import RiemannianSTNG
+        from prosemble.core.manifolds import SO
+        X, y = _make_so3_data()
+        model = RiemannianSTNG(
+            manifold=SO(3), subspace_dim=4, subspace_bound=0.05,
+            n_prototypes_per_class=1, max_iter=3, random_seed=42,
+        )
+        model.fit(X, y)
+        self._check(model, X)
+
+
 class TestSLNGExport:
     """SLNG: same local omega distance as LGMLVQ, NG training only."""
 

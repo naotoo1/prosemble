@@ -414,10 +414,11 @@ RiemannianSMNG, RiemannianSLNG and RiemannianSTNG follow the same pattern
 and have the defaults of those models: in the ball ``'manifold'`` was
 better for eight of them and equal for one (for example 0.23 against 0.86
 for RiemannianDKMSLNG), on SPD(6) ``'ambient'`` was better for eight (for
-example 0.82 against 0.64 for RiemannianDKSLNG). The tangent variants
-remain the weakest matrix models in the ball also with the manifold norm
-(0.29 to 0.54), where RiemannianSRNG without a matrix reaches 0.98.
-RiemannianMRSLVQ always works in the orthonormal frame.
+example 0.82 against 0.64 for RiemannianDKSLNG). The numbers of the
+tangent variants in this table are for the unrestricted tangent distance;
+in the ball these models need the bound described under RiemannianSTNG
+below, with which they reach 0.87 to 0.98. RiemannianMRSLVQ always works
+in the orthonormal frame.
 
 ``log_map='exact'`` is the Riemannian log map, and the default on SO(n).
 Its length is the geodesic distance, and on the Grassmannian it depends
@@ -567,6 +568,69 @@ subspace (the residual after projection):
 
 This captures invariance structure — directions spanned by
 :math:`\Omega_k` are ignored.
+
+The subspace of a prototype has no end: a sample that lies far away along
+it is at distance zero, whichever class it belongs to. ``subspace_bound``
+replaces the subspace by the part of it near the prototype, the
+restricted tangent distance of Saralajew and Villmann (2016):
+
+.. math::
+
+   d_c(x, w_k) = \min_{\theta \in [-c, c]^s}
+   \|\text{Log}_{w_k}(x) - \Omega_k \theta\|^2
+   = \|\text{Log}_{w_k}(x) - \Omega_k\, \text{clip}(\Omega_k^T
+   \text{Log}_{w_k}(x), -c, c)\|^2
+
+In the Poincaré ball the bound is needed. Seen from a prototype, all
+other classes lie in a narrow cone around the direction to the centre of
+the ball, and a class of a hierarchy varies along exactly that direction.
+The trained subspaces then point to the centre (within 10 degrees for
+most prototypes on the tree data of the tutorial) and run through the
+other classes. The
+default ``subspace_bound='auto'`` is therefore 1.0 in the ball and no
+bound elsewhere:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 22 22 22
+
+   * - Test accuracy (five training sets)
+     - No bound
+     - Bound 1.0
+     - Default
+   * - RiemannianSTNG, tree in the ball
+     - 0.54
+     - 0.98
+     - bound 1.0
+   * - RiemannianDKSTNG, tree in the ball
+     - 0.44
+     - 0.97
+     - bound 1.0
+   * - RiemannianDKMSTNG, tree in the ball
+     - 0.51
+     - 0.87
+     - bound 1.0
+   * - RiemannianDKRSTNG, tree in the ball
+     - 0.29
+     - 0.90
+     - bound 1.0
+   * - RiemannianSTNG, covariance matrices on SPD(6)
+     - 0.84
+     - 0.80
+     - no bound
+   * - RiemannianDKSTNG, covariance matrices on SPD(6)
+     - 0.85
+     - 0.75
+     - no bound
+
+Bounds of 0.5 and 2.0 gave nearly the same accuracy in the ball as 1.0
+for three of the four models; RiemannianDKMSTNG was less stable with them
+(0.78 and 0.76). The bound is in units of geodesic length. The Euclidean
+GTLVQ takes the same option, with no bound as its default: on the same
+tree samples read as points of the plane it rose from 0.82 to 0.98, while
+on the handwritten digits, where the directions of the subspace are real
+invariances, bounds of 1 and 3 lowered the accuracy from 0.94 to 0.86 and
+0.88.
 
 .. code-block:: python
 

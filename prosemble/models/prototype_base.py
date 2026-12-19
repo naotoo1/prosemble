@@ -343,18 +343,31 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         Effective batch size = batch_size * gradient_accumulation_steps.
         Default: None (no accumulation).
     ema_decay : float, optional
-        Exponential moving average decay for parameters (0 < ema_decay < 1).
-        After training, model parameters are replaced with EMA-smoothed values.
+        Decay ``b`` of an exponential moving average of the parameters
+        (0 < b < 1). After every update of the optimizer the average is
+        ``a = b * a + (1 - b) * params``, started at zero; the fitted
+        model holds ``a / (1 - b**t)`` after ``t`` updates, a weighted
+        mean of the parameters seen in training in which the update made
+        ``j`` updates ago has the weight ``b**j`` (Kingma and Ba, 2015,
+        section 7.2). Entries that follow a schedule (the neighbourhood
+        range of the neural gas models) keep their last value, and the
+        constraints of the model are restored on the mean.
         Typical values: 0.999, 0.9999. Default: None (no EMA).
     freeze_params : list of str, optional
         List of parameter group names to freeze (zero gradients).
         E.g. ['backbone'] to freeze the backbone and only train prototypes.
         Default: None (all parameters trainable).
     lookahead : dict, optional
-        Enable lookahead optimizer wrapper. Dict with keys:
-        - 'sync_period': int (default 6) — sync every k steps
+        Enable lookahead (Zhang, Lucas, Hinton and Ba, 2019). Dict with keys:
+        - 'sync_period': int (default 6) — sync every k updates
         - 'slow_step_size': float (default 0.5) — interpolation factor
         Default: None (no lookahead).
+        An update is one step of the optimizer: an epoch in full-batch
+        training, a mini-batch otherwise. At a sync the slow weights move
+        by ``slow_step_size * (fast - slow)`` and the fast weights start
+        again from them; the fitted model holds the slow weights. When
+        training ends between two syncs, the updates made since the last
+        one are taken in with one more sync.
     lr_scheduler : str or optax.Schedule, optional
         Learning rate schedule. Supported strings: 'exponential_decay',
         'cosine_decay', 'warmup_cosine_decay', 'warmup_exponential_decay',
@@ -989,41 +1002,95 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         X_val, y_val = self._val_data
         return float(self._compute_loss(params, X_val, y_val, proto_labels))
 
+    def _constrained(self, params, last):
+        """Bring combined parameters back to what the model can use.
+
+        An average or an interpolation of parameter sets need not keep the
+        constraints of the model (orthonormal bases, points on a manifold,
+        bounds), and it must not touch the entries that are not trained by
+        the optimizer but follow a schedule (the neighbourhood range of the
+        neural gas models). Those entries, the ones named in
+        ``freeze_params``, are taken from *last*; the constraints are
+        restored with the model's own ``_post_update``.
+        """
+        state = {k: last[k] for k in (self.freeze_params or ()) if k in last}
+        out = self._post_update({**params, **state})
+        return {**out, **state}
+
     def _init_lookahead(self, params):
-        """Initialize slow params for lookahead."""
+        """Slow weights of lookahead, equal to the initial parameters."""
+        self._lookahead_open = 0
         if self.lookahead is None:
             return None
         return jax.tree.map(lambda x: x.copy(), params)
 
-    def _update_lookahead(self, slow_params, fast_params, step):
-        """Sync slow params with fast params every sync_period steps."""
+    def _lookahead_sync(self, slow_params, fast_params):
+        """Outer update: slow <- slow + alpha * (fast - slow)."""
+        alpha = self.lookahead.get('slow_step_size', 0.5)
+        new_slow = jax.tree.map(
+            lambda s, f: s + alpha * (f - s), slow_params, fast_params
+        )
+        self._lookahead_open = 0
+        return self._constrained(new_slow, fast_params)
+
+    def _update_lookahead(self, slow_params, fast_params):
+        """Count one update of the fast weights; synchronise every k-th.
+
+        After ``sync_period`` updates the slow weights move towards the
+        fast ones and the fast weights start again from the slow ones.
+        """
         if slow_params is None:
             return None, fast_params
-        sync_period = self.lookahead.get('sync_period', 6)
-        alpha = self.lookahead.get('slow_step_size', 0.5)
-        if (step + 1) % sync_period == 0:
-            # Interpolate: slow = slow + alpha * (fast - slow)
-            new_slow = jax.tree.map(
-                lambda s, f: s + alpha * (f - s), slow_params, fast_params
-            )
-            return new_slow, new_slow  # fast resets to slow
-        return slow_params, fast_params
+        self._lookahead_open += 1
+        if self._lookahead_open < self.lookahead.get('sync_period', 6):
+            return slow_params, fast_params
+        new_slow = self._lookahead_sync(slow_params, fast_params)
+        return new_slow, new_slow  # fast resets to slow
+
+    def _final_lookahead(self, slow_params, fast_params):
+        """Slow weights to return when training ends.
+
+        If training stops between two synchronisations, the updates made
+        since the last one are taken in with one more outer update, so
+        that no update is thrown away and a training shorter than
+        ``sync_period`` does not return the initial parameters.
+        """
+        if slow_params is None or self._lookahead_open == 0:
+            return slow_params
+        return self._lookahead_sync(slow_params, fast_params)
 
     def _init_ema(self, params):
-        """Initialize EMA shadow parameters."""
+        """Running average of the parameters, started at zero."""
+        self._ema_count = 0
         if self.ema_decay is None:
             return None
-        return jax.tree.map(lambda x: x.copy(), params)
+        return jax.tree.map(jnp.zeros_like, params)
 
     def _update_ema(self, ema_params, params):
-        """Update EMA: shadow = decay * shadow + (1 - decay) * params."""
+        """average <- decay * average + (1 - decay) * params."""
         if ema_params is None:
             return None
         decay = self.ema_decay
+        self._ema_count += 1
         return jax.tree.map(
             lambda ema, p: decay * ema + (1.0 - decay) * p,
             ema_params, params,
         )
+
+    def _final_ema(self, ema_params, params):
+        """The average with its start at zero corrected.
+
+        After t updates the running average that started at zero holds
+        the weights (1 - decay) * decay**(t - i) on the parameters of
+        update i, which sum to 1 - decay**t. Dividing by that sum gives a
+        weighted mean of the parameters seen in training, with no weight
+        on the initial ones.
+        """
+        if ema_params is None or self._ema_count == 0:
+            return None
+        norm = 1.0 - self.ema_decay ** self._ema_count
+        mean = jax.tree.map(lambda e: e / norm, ema_params)
+        return self._constrained(mean, params)
 
     def _check_patience(self, loss_history, patience):
         """True if none of the last `patience` epochs improved on the best before.
@@ -1513,7 +1580,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             loss_history.append(float(loss_val))
             loss_params = params  # the training loss was computed at these
             params, opt_state = new_params, new_opt_state
-            slow_params, params = self._update_lookahead(slow_params, params, i)
+            slow_params, params = self._update_lookahead(slow_params, params)
             ema_params = self._update_ema(ema_params, params)
 
             # Validation loss
@@ -1541,10 +1608,12 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             if self._check_converged(loss_history):
                 break
 
-        # Use slow params from lookahead for inference (they generalize better)
+        # Lookahead returns its slow weights.
+        slow_params = self._final_lookahead(slow_params, params)
         final_params = slow_params if slow_params is not None else params
-        if ema_params is not None and not (self.restore_best and best_params is not None):
-            final_params = ema_params
+        ema_final = self._final_ema(ema_params, params)
+        if ema_final is not None and not (self.restore_best and best_params is not None):
+            final_params = ema_final
         if guard.diverged:
             self._warn_diverged()
             final_params = guard.best_params
@@ -1724,12 +1793,15 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 updates, opt_state = self._active_optimizer.update(grads, opt_state, params)
                 params = optax.apply_updates(params, updates)
                 params = self._post_update(params)
+                # Lookahead and the running average count updates of the
+                # parameters, not epochs.
+                slow_params, params = self._update_lookahead(
+                    slow_params, params)
+                ema_params = self._update_ema(ema_params, params)
 
             avg_loss = sum(epoch_losses) / len(epoch_losses)
             if guard.check(avg_loss, params, params):
                 break
-            slow_params, params = self._update_lookahead(slow_params, params, epoch)
-            ema_params = self._update_ema(ema_params, params)
             loss_history.append(avg_loss)
 
             # Validation loss
@@ -1753,9 +1825,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             if self._check_converged(loss_history):
                 break
 
+        slow_params = self._final_lookahead(slow_params, params)
         final_params = slow_params if slow_params is not None else params
-        if ema_params is not None and not (self.restore_best and best_params is not None):
-            final_params = ema_params
+        ema_final = self._final_ema(ema_params, params)
+        if ema_final is not None and not (self.restore_best and best_params is not None):
+            final_params = ema_final
         if guard.diverged:
             self._warn_diverged()
             final_params = guard.best_params

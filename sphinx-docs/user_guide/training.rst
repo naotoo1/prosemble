@@ -137,6 +137,10 @@ batch. ``max_iter`` counts epochs, so the model below passes over the data
    )
    model.fit(X_large, y_large)
 
+Every row is used once per epoch. When the number of rows is not a
+multiple of ``batch_size``, the last batch of the epoch is smaller, and a
+``batch_size`` at or above the number of rows is full-batch training.
+
 Online / Incremental Learning
 -----------------------------
 
@@ -220,6 +224,18 @@ With ``class_weight='balanced'``, the weight for class *c* is computed as:
 
 where *N* is the total number of samples, *K* is the number of classes,
 and *N_c* is the number of samples in class *c*.
+
+How the Weights Act
+~~~~~~~~~~~~~~~~~~~
+
+Sample and class weights are applied by resampling. In every epoch the
+rows that enter the update are drawn with replacement, each with a
+probability proportional to its weight: a row with three times the weight
+is drawn three times as often, and a row with weight zero is never used.
+With ``batch_size`` the rows of the epoch are drawn in this way over the
+whole data set and then split into batches, so the weights act across
+batches and also at a batch size of 1. The draw is random, so two
+trainings with different ``random_seed`` use different rows.
 
 Validation and Early Stopping
 -----------------------------
@@ -324,6 +340,12 @@ those of the last:
    )
 
    print(f"Stopped at iteration {model.n_iter_}")
+
+``restore_best`` gives back everything the model had learned at that
+epoch: the prototypes and, where the model has them, the metric, the
+relevances, the widths, the thresholds or the backbone. The best epoch is
+the one with the lowest validation loss, or with the lowest training loss
+when no validation data are given.
 
 Fuzzy clustering models also support patience-based early stopping:
 

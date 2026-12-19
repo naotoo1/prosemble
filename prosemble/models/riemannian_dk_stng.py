@@ -334,19 +334,10 @@ class RiemannianDKSTNG(RiemannianSTNG):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.sigmas_
 
-    def predict(self, X):
-        """Predict using kernel-wrapped subspace residual distance.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features_flat)
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-        """
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
+    def _compute_distances_for_rejection(self, X):
+        """Distances between ``X`` and the prototypes under the trained
+        model. ``predict``, ``predict_proba``, the win ratios, the
+        confidence and the exported function all use them."""
         n = X.shape[0]
         p = self.prototypes_.shape[0]
         X_m = self._reshape_to_manifold(X, n)
@@ -360,6 +351,22 @@ class RiemannianDKSTNG(RiemannianSTNG):
         K = jnp.exp(-raw_distances / (2.0 * sigmas[None, :] ** 2))
         distances = 2.0 * (1.0 - K)
 
+        return distances
+
+    def predict(self, X):
+        """Predict using kernel-wrapped subspace residual distance.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples, n_features_flat)
+
+        Returns
+        -------
+        labels : array of shape (n_samples,)
+        """
+        self._check_fitted()
+        X = jnp.asarray(X, dtype=jnp.float32)
+        distances = self._compute_distances_for_rejection(X)
         return wtac(distances, self.prototype_labels_)
 
     def _get_quantizable_attrs(self):

@@ -28,7 +28,6 @@ import numpy as np
 from prosemble.models.svq_occ import SVQOCC
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
-from prosemble.core.distance import check_subspace_bound, tangent_residual
 
 
 class SVQOCC_T(SVQOCC):
@@ -42,14 +41,6 @@ class SVQOCC_T(SVQOCC):
     ----------
     subspace_dim : int
         Dimensionality of each tangent subspace. Default: 2.
-    subspace_bound : float, optional
-        Half-width :math:`c` of the restricted tangent distance of
-        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
-        The distance is then measured to the part of the subspace whose
-        coefficients lie in :math:`[-c, c]` instead of to the whole
-        subspace, so that a sample far along the subspace of a prototype
-        is no longer at distance zero from it. In the units of the data.
-        Default: None, the unrestricted tangent distance.
     n_prototypes : int
         Number of prototypes for the target class.
     target_label : int, optional
@@ -194,8 +185,7 @@ class SVQOCC_T(SVQOCC):
                  patience=None, convergence_epochs=5, restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
-                 gradient_checkpointing=False, devices=None,
-                 subspace_bound=None):
+                 gradient_checkpointing=False, devices=None):
         super().__init__(
             n_prototypes=n_prototypes, target_label=target_label,
             alpha=alpha, cost_function=cost_function,
@@ -217,7 +207,6 @@ class SVQOCC_T(SVQOCC):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.subspace_dim = subspace_dim
-        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.omegas_ = None
 
     def _get_resume_params(self, params):
@@ -256,7 +245,9 @@ class SVQOCC_T(SVQOCC):
 
         # Tangent distance: ||(I - Omega_k Omega_k^T)(x - w_k)||^2
         diff = X[:, None, :] - prototypes[None, :, :]  # (n, K, d)
-        tang_diff = tangent_residual(diff, omegas, self.subspace_bound)
+        proj = jnp.einsum('nkd,kds->nks', diff, omegas)  # (n, K, s)
+        recon = jnp.einsum('nks,kds->nkd', proj, omegas)  # (n, K, d)
+        tang_diff = diff - recon  # orthogonal complement
         sq_distances = jnp.sum(tang_diff ** 2, axis=2)  # (n, K)
 
         target_mask = (y == self._target_label)
@@ -325,7 +316,9 @@ class SVQOCC_T(SVQOCC):
         X = jnp.asarray(X, dtype=jnp.float32)
 
         diff = X[:, None, :] - self.prototypes_[None, :, :]
-        tang_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
+        proj = jnp.einsum('nkd,kds->nks', diff, self.omegas_)
+        recon = jnp.einsum('nks,kds->nkd', proj, self.omegas_)
+        tang_diff = diff - recon
         sq_distances = jnp.sum(tang_diff ** 2, axis=2)
         n_protos = self.prototypes_.shape[0]
 
@@ -366,5 +359,4 @@ class SVQOCC_T(SVQOCC):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['subspace_dim'] = self.subspace_dim
-        hp['subspace_bound'] = self.subspace_bound
         return hp

@@ -254,8 +254,7 @@ distance and weighted by :math:`h_k = \exp(-\text{rank} / \gamma)`. When
 The tangent variant measures distance orthogonal to learned invariance
 subspaces: :math:`d(x, w_k) = \|(I - \Omega_k \Omega_k^T)(x - w_k)\|^2`.
 Best suited for high-dimensional data with invariance structure (images,
-spectra, signals). It takes ``subspace_bound`` like GTLVQ
-(:doc:`metric_learning`).
+spectra, signals).
 
 .. list-table:: CELVQ-NG Family Summary
    :header-rows: 1

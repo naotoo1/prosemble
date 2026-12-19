@@ -27,7 +27,6 @@ from prosemble.models.oc_glvq import (
 )
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
-from prosemble.core.distance import check_subspace_bound, tangent_residual
 from prosemble.core.activations import sigmoid_beta
 
 
@@ -42,14 +41,6 @@ class OCGTLVQ(OCGLVQ):
     ----------
     subspace_dim : int
         Dimensionality of each tangent subspace. Default: 2.
-    subspace_bound : float, optional
-        Half-width :math:`c` of the restricted tangent distance of
-        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
-        The distance is then measured to the part of the subspace whose
-        coefficients lie in :math:`[-c, c]` instead of to the whole
-        subspace, so that a sample far along the subspace of a prototype
-        is no longer at distance zero from it. In the units of the data.
-        Default: None, the unrestricted tangent distance.
     n_prototypes : int
         Number of prototypes for the target class.
     target_label : int, optional
@@ -159,8 +150,7 @@ class OCGTLVQ(OCGLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None,
-                 subspace_bound=None):
+                 gradient_checkpointing=False, devices=None):
         super().__init__(
             n_prototypes=n_prototypes, target_label=target_label,
             beta=beta, max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -178,7 +168,6 @@ class OCGTLVQ(OCGLVQ):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.subspace_dim = subspace_dim
-        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.omegas_ = None
 
     def _get_resume_params(self, params):
@@ -199,7 +188,9 @@ class OCGTLVQ(OCGLVQ):
         X_target = X[y == self._target_label]
         omegas = params['omegas']
         diff = X_target[:, None, :] - params['prototypes'][None, :, :]
-        tang_diff = tangent_residual(diff, omegas, self.subspace_bound)
+        proj = jnp.einsum('nkd,kds->nks', diff, omegas)
+        recon = jnp.einsum('nks,kds->nkd', proj, omegas)
+        tang_diff = diff - recon
         metric_dists = jnp.sum(tang_diff ** 2, axis=2)
         thetas = _voronoi_mean_distances(metric_dists, self.n_prototypes)
         key_r = jax.random.split(self.key, 4)[3]
@@ -222,7 +213,9 @@ class OCGTLVQ(OCGLVQ):
 
         # Tangent distance: ||(I - Omega_k Omega_k^T)(x - w_k)||^2
         diff = X[:, None, :] - prototypes[None, :, :]  # (n, K, d)
-        tang_diff = tangent_residual(diff, omegas, self.subspace_bound)
+        proj = jnp.einsum('nkd,kds->nks', diff, omegas)  # (n, K, s)
+        recon = jnp.einsum('nks,kds->nkd', proj, omegas)  # (n, K, d)
+        tang_diff = diff - recon  # orthogonal complement
         distances = jnp.sum(tang_diff ** 2, axis=2)  # (n, K)
 
         # OC-GLVQ mu
@@ -253,7 +246,9 @@ class OCGTLVQ(OCGLVQ):
         X = jnp.asarray(X, dtype=jnp.float32)
 
         diff = X[:, None, :] - self.prototypes_[None, :, :]
-        tang_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
+        proj = jnp.einsum('nkd,kds->nks', diff, self.omegas_)
+        recon = jnp.einsum('nks,kds->nkd', proj, self.omegas_)
+        tang_diff = diff - recon
         distances = jnp.sum(tang_diff ** 2, axis=2)
         n = X.shape[0]
         nearest_idx = jnp.argmin(distances, axis=1)
@@ -282,5 +277,4 @@ class OCGTLVQ(OCGLVQ):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['subspace_dim'] = self.subspace_dim
-        hp['subspace_bound'] = self.subspace_bound
         return hp

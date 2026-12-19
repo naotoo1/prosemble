@@ -16,7 +16,6 @@ import jax.numpy as jnp
 
 from prosemble.models.oc_glvq_ng_mixin import NGCooperationMixin
 from prosemble.models.oc_gtlvq import OCGTLVQ
-from prosemble.core.distance import tangent_residual
 
 
 class OCGTLVQ_NG(NGCooperationMixin, OCGTLVQ):
@@ -28,14 +27,6 @@ class OCGTLVQ_NG(NGCooperationMixin, OCGTLVQ):
     ----------
     subspace_dim : int
         Dimensionality of each tangent subspace. Default: 2.
-    subspace_bound : float, optional
-        Half-width :math:`c` of the restricted tangent distance of
-        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
-        The distance is then measured to the part of the subspace whose
-        coefficients lie in :math:`[-c, c]` instead of to the whole
-        subspace, so that a sample far along the subspace of a prototype
-        is no longer at distance zero from it. In the units of the data.
-        Default: None, the unrestricted tangent distance.
     gamma_init : float, optional
         Initial neighborhood range. Default: n_prototypes / 2.
     gamma_final : float
@@ -137,6 +128,6 @@ class OCGTLVQ_NG(NGCooperationMixin, OCGTLVQ):
 
     def _compute_distances(self, params, X):
         diff = X[:, None, :] - params['prototypes'][None, :, :]
-        tang_diff = tangent_residual(
-            diff, params['omegas'], self.subspace_bound)
-        return jnp.sum(tang_diff ** 2, axis=2)
+        proj = jnp.einsum('nkd,kds->nks', diff, params['omegas'])
+        recon = jnp.einsum('nks,kds->nkd', proj, params['omegas'])
+        return jnp.sum((diff - recon) ** 2, axis=2)

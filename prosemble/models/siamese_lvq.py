@@ -35,7 +35,6 @@ from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init, random_omega_init
 from prosemble.models.lvqmln import _mlp_init, _mlp_forward
 from prosemble.core.utils import orthogonalize
-from prosemble.core.distance import check_subspace_bound, tangent_residual
 
 
 class SiameseGLVQ(SupervisedPrototypeModel):
@@ -593,14 +592,6 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
     subspace_dim : int
         Tangent subspace dimension per prototype. Each prototype gets a
         learned orthonormal basis of this rank in latent space.
-    subspace_bound : float, optional
-        Half-width :math:`c` of the restricted tangent distance of
-        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
-        The distance is then measured to the part of the subspace whose
-        coefficients lie in :math:`[-c, c]` instead of to the whole
-        subspace, so that a sample far along the subspace of a prototype
-        is no longer at distance zero from it. In the units of the latent space.
-        Default: None, the unrestricted tangent distance.
     activation : str
         Activation function for the backbone MLP. Supported values:
         'sigmoid', 'relu', 'tanh', 'leaky_relu', 'selu'.
@@ -716,8 +707,7 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None,
-                 subspace_bound=None):
+                 gradient_checkpointing=False, devices=None):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -737,7 +727,6 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
         self.hidden_sizes = hidden_sizes or [10]
         self.latent_dim = latent_dim
         self.subspace_dim = subspace_dim
-        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.activation = activation
         self.beta = beta
         self.bb_lr = bb_lr
@@ -811,7 +800,9 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
             latent_w = jax.lax.stop_gradient(latent_w)
         # Tangent distance in latent space
         diff = latent_x[:, None, :] - latent_w[None, :, :]  # (n, p, latent_dim)
-        tang_diff = tangent_residual(diff, omegas, self.subspace_bound)
+        proj = jnp.einsum('npd,pds->nps', diff, omegas)  # (n, p, s)
+        recon = jnp.einsum('nps,pds->npd', proj, omegas)  # (n, p, latent_dim)
+        tang_diff = diff - recon
         distances = jnp.sum(tang_diff ** 2, axis=2)  # (n, p)
         return glvq_loss_with_transfer(
             distances, y, proto_labels,
@@ -838,7 +829,9 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
         latent_x = _mlp_forward(self.backbone_params_, X, self.activation)
         latent_w = _mlp_forward(self.backbone_params_, self.prototypes_, self.activation)
         diff = latent_x[:, None, :] - latent_w[None, :, :]
-        tang_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
+        proj = jnp.einsum('npd,pds->nps', diff, self.omegas_)
+        recon = jnp.einsum('nps,pds->npd', proj, self.omegas_)
+        tang_diff = diff - recon
         distances = jnp.sum(tang_diff ** 2, axis=2)
         return wtac(distances, self.prototype_labels_)
 
@@ -859,7 +852,6 @@ class SiameseGTLVQ(SupervisedPrototypeModel):
             'hidden_sizes': self.hidden_sizes,
             'latent_dim': self.latent_dim,
             'subspace_dim': self.subspace_dim,
-            'subspace_bound': self.subspace_bound,
             'activation': self.activation,
             'beta': self.beta,
         })

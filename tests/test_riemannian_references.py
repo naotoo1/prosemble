@@ -509,3 +509,33 @@ def test_tangent_norm_is_kept_on_save_and_load_and_old_files_stay_ambient(tmp_pa
     np.testing.assert_array_equal(np.asarray(d_new), np.asarray(d_old))
     np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(old.predict(X)))
 
+
+ALL_MATRIX_MODELS = [
+    'RiemannianSMNG', 'RiemannianSLNG', 'RiemannianSTNG',
+    'RiemannianDKSMNG', 'RiemannianDKSLNG', 'RiemannianDKSTNG',
+    'RiemannianDKMSMNG', 'RiemannianDKMSLNG', 'RiemannianDKMSTNG',
+    'RiemannianDKRSMNG', 'RiemannianDKRSLNG', 'RiemannianDKRSTNG',
+    'RiemannianDKGMLVQ', 'RiemannianDKGRLVQ',
+]
+
+
+@pytest.mark.parametrize('name', ALL_MATRIX_MODELS)
+def test_every_matrix_model_in_the_ball_predicts_the_same_after_load(name, tmp_path):
+    """In the ball the default is tangent_norm='manifold', which differs
+    from the value a file without the option is given. Every class must
+    therefore write the option, also those with their own list of saved
+    settings."""
+    import prosemble.models as models
+    rng = np.random.default_rng(6)
+    centres = np.array([[0.8, 0.0], [-0.5, 0.6], [0.0, -0.85]])
+    X = f32(np.concatenate([c + 0.04 * rng.normal(size=(8, 2)) for c in centres]))
+    y = np.repeat(np.arange(3), 8)
+    cls = getattr(models, name)
+    model = cls(manifold=HyperbolicPoincare(2), max_iter=3).fit(X, y)
+    assert model.tangent_norm == 'manifold'
+    path = str(tmp_path / 'model.npz')
+    model.save(path)
+    loaded = cls.load(path)
+    assert loaded.tangent_norm == 'manifold'
+    np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(model.predict(X)))
+

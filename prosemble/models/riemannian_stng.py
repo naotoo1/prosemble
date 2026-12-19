@@ -14,6 +14,27 @@ from prosemble.models.riemannian_smng import RiemannianSMNG
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.utils import orthogonalize
+from prosemble.core.distance import check_subspace_bound, tangent_residual
+from prosemble.core.manifolds import HyperbolicPoincare
+
+
+#: Bound of the tangent subspace that ``subspace_bound='auto'`` selects in
+#: the Poincare ball.
+BALL_SUBSPACE_BOUND = 1.0
+
+
+def _resolve_subspace_bound(subspace_bound, manifold):
+    """Validate ``subspace_bound`` and resolve ``'auto'`` for the manifold."""
+    if isinstance(subspace_bound, str):
+        if subspace_bound != 'auto':
+            raise ValueError(
+                "subspace_bound must be None, 'auto' or a positive number, "
+                f"got {subspace_bound!r}"
+            )
+        if isinstance(manifold, HyperbolicPoincare):
+            return BALL_SUBSPACE_BOUND
+        return None
+    return check_subspace_bound(subspace_bound)
 
 
 class RiemannianSTNG(RiemannianSMNG):
@@ -30,6 +51,19 @@ class RiemannianSTNG(RiemannianSMNG):
 
     The subspace bases are re-orthogonalized after each gradient step.
 
+    The subspace of a prototype is unbounded, so a sample far away along
+    it is at distance zero. With ``subspace_bound`` :math:`= c` the
+    distance is measured to the part of the subspace near the prototype
+    only, the restricted tangent distance [1]_ applied to the tangent
+    vector: the coefficients :math:`\\Omega_k^T \\text{Log}_{w_k}(x)`
+    are clipped to :math:`[-c, c]` before they are subtracted.
+
+    References
+    ----------
+    .. [1] Saralajew, S., & Villmann, T. (2016). Restricted tangent
+           distances for local data dissimilarities. Machine Learning
+           Reports 02/2016.
+
     Parameters
     ----------
     manifold : SO, SPD, or Grassmannian
@@ -37,6 +71,16 @@ class RiemannianSTNG(RiemannianSMNG):
     subspace_dim : int, optional
         Dimensionality of each prototype's tangent subspace.
         Default: n_features // 2.
+    subspace_bound : float, 'auto' or None
+        Half-width :math:`c` of the restricted tangent distance, in units
+        of geodesic length. The distance is then measured to the part of
+        the tangent subspace whose coefficients lie in :math:`[-c, c]`
+        instead of to the whole subspace, so that a sample far along the
+        subspace of a prototype is no longer at distance zero from it.
+        None: no bound. ``'auto'`` (default): 1.0 in the Poincare
+        ball, where the unbounded subspace of a class reaches the other
+        classes through the centre of the ball, and no bound on the other
+        manifolds.
     beta : float
         Transfer function steepness.
     gamma_init : float, optional
@@ -136,7 +180,7 @@ class RiemannianSTNG(RiemannianSMNG):
         the number of devices. Default: None (single-device).
     """
 
-    def __init__(self, manifold, subspace_dim=None, beta=10.0,
+    def __init__(self, manifold, subspace_dim=None, subspace_bound='auto', beta=10.0,
                  gamma_init=None, gamma_final=0.01, gamma_decay=None,
                  lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None, tangent_norm=None,
                  n_prototypes_per_class=1, max_iter=100,
@@ -172,6 +216,7 @@ class RiemannianSTNG(RiemannianSMNG):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.subspace_dim = subspace_dim
+        self.subspace_bound = _resolve_subspace_bound(subspace_bound, manifold)
         self.omegas_ = None
 
     def _get_resume_params(self, params):
@@ -218,9 +263,7 @@ class RiemannianSTNG(RiemannianSMNG):
 
         # 1. Tangent subspace distance
         tangent_flat = self._compute_tangent_vectors(X_m, W_m)  # (n, p, d_flat)
-        proj_onto_subspace = jnp.einsum('npd,pds->nps', tangent_flat, omegas)
-        reconstruction = jnp.einsum('nps,pds->npd', proj_onto_subspace, omegas)
-        residual = tangent_flat - reconstruction
+        residual = tangent_residual(tangent_flat, omegas, self.subspace_bound)
         distances = jnp.sum(residual ** 2, axis=2)  # (n, p)
 
         # 2-8: NG+GLVQ
@@ -285,9 +328,7 @@ class RiemannianSTNG(RiemannianSMNG):
         W_m = self._reshape_to_manifold(self.prototypes_, p)
 
         tangent_flat = self._compute_tangent_vectors(X_m, W_m)
-        proj = jnp.einsum('npd,pds->nps', tangent_flat, self.omegas_)
-        recon = jnp.einsum('nps,pds->npd', proj, self.omegas_)
-        residual = tangent_flat - recon
+        residual = tangent_residual(tangent_flat, self.omegas_, self.subspace_bound)
         distances = jnp.sum(residual ** 2, axis=2)
 
         from prosemble.core.competitions import wtac
@@ -311,6 +352,8 @@ class RiemannianSTNG(RiemannianSMNG):
         # Call RiemannianSRNG._get_hyperparams (skip SMNG's latent_dim)
         hp = RiemannianSMNG.__bases__[0]._get_hyperparams(self)
         hp['subspace_dim'] = self.subspace_dim
+        hp['subspace_bound'] = self.subspace_bound
         hp['lr_ratio'] = self.lr_ratio
         hp['log_map'] = self.log_map
+        hp['tangent_norm'] = self.tangent_norm
         return hp

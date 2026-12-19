@@ -29,6 +29,7 @@ from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.competitions import wtac
+from prosemble.core.distance import tangent_residual
 
 
 class RiemannianDKMSTNG(RiemannianSTNG):
@@ -57,6 +58,16 @@ class RiemannianDKMSTNG(RiemannianSTNG):
         Scale for omega_hat initialization. Default: 0.1.
     subspace_dim : int, optional
         Tangent subspace dimensionality. Default: d_flat - 1.
+    subspace_bound : float, 'auto' or None
+        Half-width :math:`c` of the restricted tangent distance, in units
+        of geodesic length. The distance is then measured to the part of
+        the tangent subspace whose coefficients lie in :math:`[-c, c]`
+        instead of to the whole subspace, so that a sample far along the
+        subspace of a prototype is no longer at distance zero from it.
+        None: no bound. ``'auto'`` (default): 1.0 in the Poincare
+        ball, where the unbounded subspace of a class reaches the other
+        classes through the centre of the ball, and no bound on the other
+        manifolds.
     beta : float
         Transfer function steepness.
     gamma_init : float, optional
@@ -168,7 +179,8 @@ class RiemannianDKMSTNG(RiemannianSTNG):
     """
 
     def __init__(self, manifold, kernel_latent_dim=None, omega_hat_scale=0.1,
-                 subspace_dim=None, beta=10.0, gamma_init=None,
+                 subspace_dim=None, subspace_bound='auto', beta=10.0,
+                 gamma_init=None,
                  gamma_final=0.01, gamma_decay=None, lr_ratio=0.5,
                  tau=0.95, update_rule='riemannian', log_map=None, tangent_norm=None,
                  n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -182,7 +194,8 @@ class RiemannianDKMSTNG(RiemannianSTNG):
                  mixed_precision=None,
                  gradient_checkpointing=False, devices=None):
         super().__init__(
-            manifold=manifold, subspace_dim=subspace_dim, beta=beta,
+            manifold=manifold, subspace_dim=subspace_dim,
+            subspace_bound=subspace_bound, beta=beta,
             gamma_init=gamma_init, gamma_final=gamma_final,
             gamma_decay=gamma_decay, tau=tau, update_rule=update_rule, log_map=log_map, tangent_norm=tangent_norm,
             n_prototypes_per_class=n_prototypes_per_class,
@@ -244,9 +257,7 @@ class RiemannianDKMSTNG(RiemannianSTNG):
 
         # 1. Tangent subspace residual
         tangent_flat = self._compute_tangent_vectors(X_m, W_m)
-        proj = jnp.einsum('npd,pds->nps', tangent_flat, omegas)
-        recon = jnp.einsum('nps,pds->npd', proj, omegas)
-        residual = tangent_flat - recon  # (n, p, d_flat)
+        residual = tangent_residual(tangent_flat, omegas, self.subspace_bound)  # (n, p, d_flat)
 
         # 2. Exponential kernel: exp(r^T Lambda_hat r) - 1
         Lr = jnp.einsum('npd,de->npe', residual, lambda_hat)  # (n, p, d_flat)
@@ -321,9 +332,7 @@ class RiemannianDKMSTNG(RiemannianSTNG):
         W_m = self._reshape_to_manifold(self.prototypes_, p)
 
         tangent_flat = self._compute_tangent_vectors(X_m, W_m)
-        proj = jnp.einsum('npd,pds->nps', tangent_flat, self.omegas_)
-        recon = jnp.einsum('nps,pds->npd', proj, self.omegas_)
-        residual = tangent_flat - recon
+        residual = tangent_residual(tangent_flat, self.omegas_, self.subspace_bound)
 
         lambda_hat = jnp.dot(self.omega_hat_, self.omega_hat_.T)
         Lr = jnp.einsum('npd,de->npe', residual, lambda_hat)

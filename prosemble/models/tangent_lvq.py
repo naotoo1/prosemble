@@ -19,15 +19,14 @@ from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
+from prosemble.core.distance import check_subspace_bound, tangent_residual
 
 
 @jit
-def _predict_gtlvq_jit(X, prototypes, omegas, proto_labels):
+def _predict_gtlvq_jit(X, prototypes, omegas, proto_labels, bound=None):
     """JIT-compiled GTLVQ prediction with tangent distance."""
     diff = X[:, None, :] - prototypes[None, :, :]
-    proj = jnp.einsum('npd,pds->nps', diff, omegas)
-    recon = jnp.einsum('nps,pds->npd', proj, omegas)
-    tang_diff = diff - recon
+    tang_diff = tangent_residual(diff, omegas, bound)
     distances = jnp.sum(tang_diff ** 2, axis=2)
     return wtac(distances, proto_labels)
 
@@ -44,10 +43,32 @@ class GTLVQ(SupervisedPrototypeModel):
 
     where :math:`P_k = I - \\Omega_k \\Omega_k^T` is the orthogonal projector.
 
+    This is the distance to the whole subspace
+    :math:`w_k + \\Omega_k \\theta`. With ``subspace_bound`` :math:`= c`
+    it becomes the restricted tangent distance [1]_, the distance to the
+    part of the subspace with :math:`\\theta \\in [-c, c]^s`, computed by
+    clipping the coefficients :math:`\\Omega_k^T (x - w_k)` to
+    :math:`[-c, c]`. A bound helps when a class varies along a direction
+    that leads into other classes; it costs accuracy when the directions
+    of the subspace are true invariances of the class.
+
+    References
+    ----------
+    .. [1] Saralajew, S., & Villmann, T. (2016). Restricted tangent
+           distances for local data dissimilarities. Machine Learning
+           Reports 02/2016.
+
     Parameters
     ----------
     subspace_dim : int
         Dimension of each prototype's tangent subspace.
+    subspace_bound : float, optional
+        Half-width :math:`c` of the restricted tangent distance. The
+        distance is then measured to the part of the subspace whose
+        coefficients lie in :math:`[-c, c]` instead of to the whole
+        subspace, so that a sample far along the subspace of a prototype
+        is no longer at distance zero from it. In the units of the data.
+        Default: None, the unrestricted tangent distance.
     beta : float
         Transfer function steepness.
     n_prototypes_per_class : int
@@ -140,7 +161,7 @@ class GTLVQ(SupervisedPrototypeModel):
         the number of devices. Default: None (single-device).
     """
 
-    def __init__(self, subspace_dim=2, beta=10.0,
+    def __init__(self, subspace_dim=2, subspace_bound=None, beta=10.0,
                  n_prototypes_per_class=1, max_iter=100, lr=0.01,
                  epsilon=1e-6, random_seed=42, distance_fn=None,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -168,6 +189,7 @@ class GTLVQ(SupervisedPrototypeModel):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.subspace_dim = subspace_dim
+        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.beta = beta
         self.omegas_ = None
 
@@ -206,12 +228,9 @@ class GTLVQ(SupervisedPrototypeModel):
         prototypes = params['prototypes']
         omegas = params['omegas']  # (p, d, s)
         diff = X[:, None, :] - prototypes[None, :, :]  # (n, p, d)
-        # Projector P_k = I - Omega_k @ Omega_k^T
-        # P_k @ diff_k = diff_k - Omega_k @ (Omega_k^T @ diff_k)
-        # projected = diff - omegas @ (omegas^T @ diff)
-        proj_onto_subspace = jnp.einsum('npd,pds->nps', diff, omegas)  # (n, p, s)
-        reconstruction = jnp.einsum('nps,pds->npd', proj_onto_subspace, omegas)  # (n, p, d)
-        tangent_diff = diff - reconstruction  # (n, p, d)
+        # diff_k - Omega_k @ theta_k, with theta_k = Omega_k^T @ diff_k,
+        # clipped to the box when the distance is restricted
+        tangent_diff = tangent_residual(diff, omegas, self.subspace_bound)  # (n, p, d)
         distances = jnp.sum(tangent_diff ** 2, axis=2)  # (n, p)
         from prosemble.core.losses import glvq_loss_with_transfer
         return glvq_loss_with_transfer(
@@ -229,9 +248,7 @@ class GTLVQ(SupervisedPrototypeModel):
     def _compute_distances_for_rejection(self, X):
         """Tangent distances for reject option."""
         diff = X[:, None, :] - self.prototypes_[None, :, :]
-        proj_onto_subspace = jnp.einsum('npd,pds->nps', diff, self.omegas_)
-        reconstruction = jnp.einsum('nps,pds->npd', proj_onto_subspace, self.omegas_)
-        tangent_diff = diff - reconstruction
+        tangent_diff = tangent_residual(diff, self.omegas_, self.subspace_bound)
         return jnp.sum(tangent_diff ** 2, axis=2)
 
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
@@ -242,7 +259,8 @@ class GTLVQ(SupervisedPrototypeModel):
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
         return _predict_gtlvq_jit(
-            X, self.prototypes_, self.omegas_, self.prototype_labels_
+            X, self.prototypes_, self.omegas_, self.prototype_labels_,
+            self.subspace_bound,
         )
 
     def _get_quantizable_attrs(self):
@@ -265,5 +283,6 @@ class GTLVQ(SupervisedPrototypeModel):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['subspace_dim'] = self.subspace_dim
+        hp['subspace_bound'] = self.subspace_bound
         hp['beta'] = self.beta
         return hp

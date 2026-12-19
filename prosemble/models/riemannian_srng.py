@@ -904,6 +904,10 @@ class RiemannianSRNG(SupervisedPrototypeModel):
             # Files written before tangent_norm existed measured the
             # tangent vector as stored.
             hyperparams.setdefault('tangent_norm', 'ambient')
+        # Files of the tangent models written before subspace_bound existed
+        # were trained with the unrestricted tangent distance.
+        if 'subspace_dim' in hyperparams:
+            hyperparams.setdefault('subspace_bound', None)
         hyperparams.pop('manifold_type', None)
         hyperparams.pop('manifold_n', None)
         hyperparams.pop('manifold_k', None)

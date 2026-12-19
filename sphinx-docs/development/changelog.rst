@@ -371,6 +371,36 @@ Unreleased
   ``sparse_relevance_proximal`` (it does not make softmax relevances
   sparse), the update rule of ``hypergradient_descent`` (sign), and four
   statements in ``prosemble.core.distance``.
+* Riemannian neural gas and the manifolds, compared equation by
+  equation with the papers they follow:
+
+  * The distance in the Poincaré ball had a constant added to its
+    denominator and its argument held above ``1 + 1e-6``. Near the
+    boundary it came out too short (13.72 instead of 14.98 for two points
+    at radius 0.999) and the distance of a point to itself was 0.0014. It
+    is now the distance of the ball model as printed in the guide, with
+    ``d(x, x) = 0``.
+  * ``SO(n).distance`` returned 0 for two rotations that differ by exactly
+    180 degrees in a plane. It is computed from the rotation angles and
+    returns :math:`\pi` there; for all other rotations the value agrees
+    with the former one to rounding.
+  * :class:`RiemannianNeuralGas` returned prototypes of the wrong shape on
+    the Poincaré ball, whose points are vectors.
+  * The SPD manifold raised eigenvalues below fixed numbers (``1e-6`` in
+    ``project``, ``1e-10`` in the matrix roots). The bounds are now those
+    numbers times the largest eigenvalue, so matrices of any scale are
+    treated alike, as the geometry requires. Data with eigenvalues below
+    ``1e-6`` were distorted before; nothing changes for a matrix whose
+    largest eigenvalue is 1.
+  * :class:`RiemannianNeuralGas` follows its reference in four more
+    points. The prototypes are updated once per sample
+    (``update='online'``, the default; the former single step per epoch
+    is ``update='batch'``). The step bound measures the step in the
+    metric of the manifold. ``loss_history_`` holds the neural gas energy
+    with its normalisation :math:`1/(2C(\lambda))` and the mean over the
+    samples. ``adjacency_`` and ``topology(X)`` give the neighbourhood
+    graph of the trained prototypes. Results of this model change with
+    the new default.
 
 * :class:`NeuralGas` and :class:`DKNeuralGas` follow the reference of
   the algorithm in the two points corrected in the Riemannian neural gas.

@@ -167,7 +167,9 @@ Riemannian Neural Gas
 
 Neural Gas extended to Riemannian manifolds.  Prototypes live on the
 manifold and are updated via exponential maps.  Supports SO(n), SPD(n),
-and Grassmannian(n,k).
+Grassmannian(n,k) and the Poincaré ball. After training, ``adjacency_``
+holds the neighbourhood graph of the prototypes. The update rule, the
+energy and the graph are described in :doc:`/user_guide/riemannian`.
 
 .. code-block:: python
 
@@ -183,15 +185,15 @@ and Grassmannian(n,k).
        lr_final=0.01,
        lambda_final=0.01,
    )
-   model.fit(X)  # X: (n_samples, 9) flattened 3x3 rotation matrices
+   model.fit(X)  # X: (n_samples, 3, 3) rotation matrices
 
    labels = model.predict(X)
    distances = model.transform(X)
 
 .. note::
 
-   Riemannian Neural Gas uses **Python loops** (not ``lax.scan``) because
-   manifold projection is required after each update step.
+   Riemannian Neural Gas runs its epochs in a Python loop; the pass over
+   the samples inside an epoch is compiled.
 
 For supervised Riemannian models (RiemannianSRNG, RiemannianSMNG,
 RiemannianSLNG, RiemannianSTNG), see :doc:`/user_guide/riemannian`.

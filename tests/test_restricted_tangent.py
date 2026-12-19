@@ -18,7 +18,10 @@ from scipy.optimize import minimize
 
 from prosemble.core.distance import tangent_residual
 from prosemble.core.manifolds import SO, SPD, Grassmannian, HyperbolicPoincare
-from prosemble.models import GTLVQ, RiemannianSRNG, RiemannianSTNG
+from prosemble.models import (
+    GTLVQ, OCGTLVQ, OCGTLVQ_NG, STNG, SVQOCC_T, TCELVQ_NG, ImageGTLVQ,
+    RiemannianSRNG, RiemannianSTNG, SiameseGTLVQ,
+)
 
 
 def orthonormal(rng, d, s):
@@ -172,3 +175,87 @@ def test_bound_is_kept_on_save_and_load_and_old_files_stay_unbounded(tmp_path):
     loaded = GTLVQ.load(path)
     assert loaded.subspace_bound == 0.5
     np.testing.assert_array_equal(np.asarray(loaded.predict(Xe)), np.asarray(euclidean.predict(Xe)))
+
+
+def one_class(seed):
+    rng = np.random.default_rng(seed)
+    X = np.concatenate([rng.normal(size=(40, 4)), rng.normal(size=(20, 4)) + 5.0])
+    return X.astype(np.float32), np.array([1] * 40 + [0] * 20)
+
+
+def images(seed):
+    rng = np.random.default_rng(seed)
+    y = np.tile(np.arange(2), 20)
+    return (rng.normal(size=(40, 64)) + y[:, None]).astype(np.float32), y
+
+
+EUCLIDEAN_TANGENT_MODELS = {
+    'STNG': (lambda **kw: STNG(subspace_dim=2, max_iter=10, random_seed=0, **kw), blobs),
+    'TCELVQ_NG': (lambda **kw: TCELVQ_NG(subspace_dim=2, max_iter=10, random_seed=0, **kw), blobs),
+    'OCGTLVQ': (lambda **kw: OCGTLVQ(subspace_dim=2, max_iter=10, random_seed=0, **kw), one_class),
+    'OCGTLVQ_NG': (lambda **kw: OCGTLVQ_NG(subspace_dim=2, max_iter=10, random_seed=0, **kw), one_class),
+    'SVQOCC_T': (lambda **kw: SVQOCC_T(subspace_dim=2, max_iter=10, random_seed=0, **kw), one_class),
+    'SiameseGTLVQ': (lambda **kw: SiameseGTLVQ(hidden_sizes=[8], latent_dim=3, subspace_dim=2,
+                                               max_iter=10, random_seed=0, **kw), blobs),
+    'ImageGTLVQ': (lambda **kw: ImageGTLVQ(input_shape=(8, 8, 1), channels=[4], kernel_sizes=[3],
+                                           latent_dim=3, subspace_dim=2, max_iter=10,
+                                           random_seed=0, **kw), images),
+}
+
+
+def output(model, X):
+    if hasattr(model, 'decision_function'):
+        return np.asarray(model.decision_function(X))
+    return np.asarray(model.predict(X))
+
+
+@pytest.mark.parametrize('name', sorted(EUCLIDEAN_TANGENT_MODELS))
+def test_euclidean_tangent_models_train_and_predict_with_the_bound(name, tmp_path):
+    """The other tangent models share the distance of GTLVQ. No bound is
+    the default and leaves the model as it was: a bound that no coefficient
+    reaches gives the same model. A small bound changes what is learned,
+    and the bound travels with the saved model."""
+    make, data = EUCLIDEAN_TANGENT_MODELS[name]
+    X, y = data(5)
+    assert make().subspace_bound is None
+
+    plain = make().fit(X, y)
+    never_reached = make(subspace_bound=1e6).fit(X, y)
+    np.testing.assert_allclose(np.asarray(never_reached.prototypes_), np.asarray(plain.prototypes_), atol=1e-5)
+    np.testing.assert_allclose(output(never_reached, X), output(plain, X), atol=1e-5)
+
+    bounded = make(subspace_bound=0.01).fit(X, y)
+    assert bounded.subspace_bound == 0.01
+    assert not np.allclose(np.asarray(bounded.prototypes_), np.asarray(plain.prototypes_), atol=1e-4)
+
+    path = str(tmp_path / 'model.npz')
+    bounded.save(path)
+    loaded = type(bounded).load(path)
+    assert loaded.subspace_bound == 0.01
+    np.testing.assert_allclose(output(loaded, X), output(bounded, X), atol=1e-6)
+
+
+def test_positional_arguments_keep_their_meaning():
+    """subspace_bound and tangent_norm stand behind the arguments the
+    models had before, so a call with positional arguments means what it
+    meant before the options existed."""
+    assert GTLVQ(2, 5.0).beta == 5.0 and GTLVQ(2, 5.0).subspace_bound is None
+    assert STNG(2, 5.0).beta == 5.0 and STNG(2, 5.0).subspace_bound is None
+    model = RiemannianSTNG(SPD(3), 2, 5.0)
+    assert model.beta == 5.0 and model.subspace_bound is None
+
+    import inspect
+    import prosemble.models as models
+    found = 0
+    for name in models.__all__:
+        cls = getattr(models, name)
+        if not inspect.isclass(cls):
+            continue
+        order = list(inspect.signature(cls.__init__).parameters)
+        for option in ('tangent_norm', 'subspace_bound'):
+            if option in order:
+                found += 1
+                assert order.index(option) > order.index('devices'), (name, option)
+    # 14 classes with tangent_norm, 11 with subspace_bound in their own
+    # signature (OCGTLVQ_NG hands it on to OCGTLVQ)
+    assert found == 25

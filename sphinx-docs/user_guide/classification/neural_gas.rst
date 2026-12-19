@@ -159,6 +159,10 @@ per-prototype matrices (SLNG).
    model.fit(X_train, y_train)
    print(model.omegas_.shape)  # (n_protos, n_features, subspace_dim)
 
+``subspace_bound`` cuts each subspace to the part near its prototype, as
+described for GTLVQ in :doc:`metric_learning`; there is no bound by
+default.
+
 Cross-Entropy Neural Gas (CELVQ-NG Family)
 ------------------------------------------
 
@@ -250,7 +254,8 @@ distance and weighted by :math:`h_k = \exp(-\text{rank} / \gamma)`. When
 The tangent variant measures distance orthogonal to learned invariance
 subspaces: :math:`d(x, w_k) = \|(I - \Omega_k \Omega_k^T)(x - w_k)\|^2`.
 Best suited for high-dimensional data with invariance structure (images,
-spectra, signals).
+spectra, signals). It takes ``subspace_bound`` like GTLVQ
+(:doc:`metric_learning`).
 
 .. list-table:: CELVQ-NG Family Summary
    :header-rows: 1

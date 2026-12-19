@@ -180,9 +180,9 @@ class RiemannianSTNG(RiemannianSMNG):
         the number of devices. Default: None (single-device).
     """
 
-    def __init__(self, manifold, subspace_dim=None, subspace_bound='auto', beta=10.0,
+    def __init__(self, manifold, subspace_dim=None, beta=10.0,
                  gamma_init=None, gamma_final=0.01, gamma_decay=None,
-                 lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None, tangent_norm=None,
+                 lr_ratio=0.5, tau=0.95, update_rule='riemannian', log_map=None,
                  n_prototypes_per_class=1, max_iter=100,
                  lr=0.01, epsilon=1e-6, random_seed=42,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -193,7 +193,8 @@ class RiemannianSTNG(RiemannianSMNG):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 tangent_norm=None, subspace_bound='auto'):
         # Pass latent_dim=None since STNG uses subspace_dim instead
         super().__init__(
             manifold=manifold, latent_dim=None, beta=beta,

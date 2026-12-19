@@ -46,15 +46,14 @@ from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
+from prosemble.core.distance import check_subspace_bound, tangent_residual
 
 
 @jit
-def _predict_stng_jit(X, prototypes, omegas, proto_labels):
+def _predict_stng_jit(X, prototypes, omegas, proto_labels, bound=None):
     """JIT-compiled STNG prediction with tangent distance."""
     diff = X[:, None, :] - prototypes[None, :, :]
-    proj = jnp.einsum('npd,pds->nps', diff, omegas)
-    recon = jnp.einsum('nps,pds->npd', proj, omegas)
-    tang_diff = diff - recon
+    tang_diff = tangent_residual(diff, omegas, bound)
     distances = jnp.sum(tang_diff ** 2, axis=2)
     return wtac(distances, proto_labels)
 
@@ -84,6 +83,14 @@ class STNG(SupervisedPrototypeModel):
     ----------
     subspace_dim : int
         Dimension of each prototype's tangent subspace.
+    subspace_bound : float, optional
+        Half-width :math:`c` of the restricted tangent distance of
+        Saralajew and Villmann (2016, Machine Learning Reports 02/2016).
+        The distance is then measured to the part of the subspace whose
+        coefficients lie in :math:`[-c, c]` instead of to the whole
+        subspace, so that a sample far along the subspace of a prototype
+        is no longer at distance zero from it. In the units of the data.
+        Default: None, the unrestricted tangent distance.
     beta : float
         Transfer function steepness parameter for sigmoid shaping.
     gamma_init : float, optional
@@ -199,7 +206,8 @@ class STNG(SupervisedPrototypeModel):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 subspace_bound=None):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -217,6 +225,7 @@ class STNG(SupervisedPrototypeModel):
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
         self.subspace_dim = subspace_dim
+        self.subspace_bound = check_subspace_bound(subspace_bound)
         self.beta = beta
         self.gamma_init = gamma_init
         self.gamma_final = gamma_final
@@ -299,9 +308,7 @@ class STNG(SupervisedPrototypeModel):
 
         # 1. Tangent distance: d(x, w_k) = ||(I - Omega_k Omega_k^T)(x - w_k)||^2
         diff = X[:, None, :] - prototypes[None, :, :]  # (n, p, d)
-        proj_onto_subspace = jnp.einsum('npd,pds->nps', diff, omegas)  # (n, p, s)
-        reconstruction = jnp.einsum('nps,pds->npd', proj_onto_subspace, omegas)  # (n, p, d)
-        tangent_diff = diff - reconstruction  # (n, p, d)
+        tangent_diff = tangent_residual(diff, omegas, self.subspace_bound)
         distances = jnp.sum(tangent_diff ** 2, axis=2)  # (n, p)
 
         # 2. Compute ranks within same-class prototypes
@@ -359,7 +366,8 @@ class STNG(SupervisedPrototypeModel):
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
         return _predict_stng_jit(
-            X, self.prototypes_, self.omegas_, self.prototype_labels_
+            X, self.prototypes_, self.omegas_, self.prototype_labels_,
+            self.subspace_bound,
         )
 
     def _get_quantizable_attrs(self):
@@ -386,6 +394,7 @@ class STNG(SupervisedPrototypeModel):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['subspace_dim'] = self.subspace_dim
+        hp['subspace_bound'] = self.subspace_bound
         hp['beta'] = self.beta
         hp['gamma_init'] = self.gamma_init
         hp['gamma_final'] = self.gamma_final

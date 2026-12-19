@@ -139,6 +139,13 @@ distance only in directions orthogonal to the invariance subspace:
    )
    model.fit(X, y)
 
+``subspace_bound`` cuts each subspace to the part near its prototype (the
+restricted tangent distance, see GTLVQ in
+:doc:`classification/metric_learning`). ``OCGTLVQ_NG`` and ``SVQOCC_T``
+take it as well. There is no bound by default: on wine and on the
+handwritten digits, one class against the rest, bounds of 1 and 3 did not
+move the AUROC of the three models by more than the spread between runs.
+
 OC-GLVQ with Neural Gas
 ~~~~~~~~~~~~~~~~~~~~~~~
 

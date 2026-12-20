@@ -2274,7 +2274,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         )
         return jax_export.export(predict_fn)(input_spec)
 
-    def export_onnx(self, batch_size=1, opset_version=17, path=None):
+    def export_onnx(self, batch_size=1, opset_version=17, path=None,
+                    reject_threshold=None):
         """Export predict function to ONNX format.
 
         Parameters
@@ -2285,6 +2286,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             ONNX opset version. Default: 17.
         path : str, optional
             If provided, save ONNX model to this file path.
+        reject_threshold : float, optional
+            If given, the exported model also outputs a confidence and
+            labels a sample -1 when its confidence is below this value,
+            as ``predict_with_rejection`` does. See
+            :func:`prosemble.core.onnx_export.export_onnx`.
 
         Returns
         -------
@@ -2295,9 +2301,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         ------
         NotImplementedError
             If the model's distance function is not supported.
+        ValueError
+            If ``reject_threshold`` is given for a model without a
+            reject option in ONNX.
         """
         from prosemble.core.onnx_export import export_onnx
-        return export_onnx(self, batch_size, opset_version, path)
+        return export_onnx(self, batch_size, opset_version, path,
+                           reject_threshold=reject_threshold)
 
     def _check_fitted(self):
         if self.prototypes_ is None:

@@ -289,6 +289,10 @@ The ``export_onnx`` function accepts:
 - ``path`` — optional file path to save the ONNX model
 - ``reject_threshold`` — optional float to enable reject option (see below)
 
+The supervised models also have the method ``model.export_onnx(batch_size,
+opset_version, path, reject_threshold)``, which takes the same arguments
+and gives the same graph.
+
 Running with ONNX Runtime
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 

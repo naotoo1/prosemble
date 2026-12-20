@@ -17,6 +17,7 @@ from jax import jit
 from jax import lax
 
 from prosemble.core.distance import batch_squared_euclidean, batch_euclidean
+from prosemble.core.input_checks import InputCheckMixin
 
 
 class BGPCState(NamedTuple):
@@ -30,7 +31,7 @@ class BGPCState(NamedTuple):
     beta: float
 
 
-class BGPC:
+class BGPC(InputCheckMixin):
     """
     Bayesian Graded Possibilistic C-Means (BGPC) with JAX
 

@@ -76,13 +76,26 @@ class DKNeuralGas(NeuralGas):
     random_seed : int
         Random seed.
     callbacks : list, optional
-        Callback objects.
+        Callback objects. Each is called with ``on_fit_start(model, X)``,
+        with ``on_iteration_end(model, info)`` after every epoch and with
+        ``on_fit_end(model, info)``; ``info`` holds ``prototypes``,
+        ``iteration`` (from 0), ``loss`` and ``max_iter``.
     use_scan : bool
-        If True (default), use jax.lax.scan for training.
+        If True (default), use jax.lax.scan for training (faster, JIT-compiled,
+        but runs all max_iter iterations even after convergence).
+        If False, use a Python for-loop with true early stopping.
+        ``patience``, ``restore_best`` and callbacks always use the Python
+        loop.
     patience : int, optional
-        Epochs with no improvement before early stopping.
+        Stop when none of the last ``patience`` epochs recorded a loss (the
+        neural gas energy in the kernel distance, ``loss_history_``) below
+        the lowest one before them. Default: None.
     restore_best : bool
-        If True, restore best parameters after training.
+        If True, end with the prototypes of the lowest loss in
+        ``loss_history_``, the prototypes the epoch started from, and keep
+        that loss in ``best_loss_``. The range :math:`\\lambda` shrinks
+        during training, so this compares energies of different ranges.
+        Default: False.
     update : {'online', 'batch'}
         One prototype update per sample (default) or one step per epoch,
         see :class:`NeuralGas`.

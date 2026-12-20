@@ -216,8 +216,9 @@ Export for Deployment
 ``export_predict`` turns the ``predict`` of a fitted model into a compiled
 function with ``jax.export``, which can be serialized and called later
 without the model object or prosemble. It exists for the supervised
-classifiers and the neural-gas and SOM models, but not for the fuzzy
-clustering models, ``OCAlignmentDensity`` or ``RiemannianNeuralGas``. The
+classifiers and the neural-gas and SOM models, RiemannianNeuralGas
+included, but not for the fuzzy clustering models or
+``OCAlignmentDensity``. The
 model must have been fitted with numeric labels, because the function
 returns the labels as numbers, and the function accepts only batches of
 the size given at export:

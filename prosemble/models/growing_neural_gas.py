@@ -52,15 +52,23 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
     distance_fn : callable, optional
         Distance function.
     callbacks : list, optional
-        Callback objects.
+        Callback objects. Each is called with ``on_fit_start(model, X)``,
+        with ``on_iteration_end(model, info)`` after every epoch and with
+        ``on_fit_end(model, info)``; ``info`` holds ``prototypes``,
+        ``iteration`` (from 0), ``loss`` and ``max_iter``.
     use_scan : bool
-        If True (default), use jax.lax.scan for training (faster, JIT-compiled,
-        but runs all max_iter iterations even after convergence).
-        If False, use a Python for-loop with true early stopping.
+        Not used: the network grows during training, so it always trains
+        in a Python loop.
     patience : int, optional
-        Epochs with no improvement before early stopping. Default: None.
+        Stop when none of the last ``patience`` epochs recorded a mean
+        error (``loss_history_``, the mean squared distance of a sample to
+        its winner while the epoch ran) below the lowest one before them.
+        Default: None.
     restore_best : bool
-        If True, restore parameters from the lowest-loss epoch. Default: False.
+        If True, end with the network (prototypes, edges and number of
+        nodes) as it was after the epoch of the lowest mean error in
+        ``loss_history_``, and keep that error in ``best_loss_``.
+        Default: False.
     """
 
     def __init__(self, max_nodes=100, lr_winner=0.1, lr_neighbor=0.01,
@@ -104,6 +112,9 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
 
         step = 0
         loss_history = []
+        best_loss = None
+        best_network = None
+        self._notify_fit_start(X)
 
         for epoch in range(self.max_iter):
             epoch_error = 0.0
@@ -177,16 +188,33 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
 
             loss_history.append(epoch_error / n_samples)
 
+            if self.restore_best and (best_loss is None or loss_history[-1] < best_loss):
+                best_loss = loss_history[-1]
+                best_network = (prototypes[:n_active].copy(),
+                                edges[:n_active, :n_active].copy(), n_active)
+
+            self._notify_epoch(jnp.array(prototypes[:n_active]), epoch, loss_history[-1])
+
             if epoch > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
+                break
+            if self.patience is not None and self._check_patience(loss_history, self.patience):
                 break
 
         # Store only active nodes
-        self.prototypes_ = jnp.array(prototypes[:n_active])
-        self.edges_ = jnp.array(edges[:n_active, :n_active])
+        active_prototypes = prototypes[:n_active]
+        active_edges = edges[:n_active, :n_active]
+        if self.restore_best and best_network is not None:
+            active_prototypes, active_edges, n_active = best_network
+            self.best_loss_ = best_loss
+        self.prototypes_ = jnp.array(active_prototypes)
+        self.edges_ = jnp.array(active_edges)
         self.n_active_ = n_active
         self.n_iter_ = epoch + 1
         self.loss_ = loss_history[-1]
         self.loss_history_ = jnp.array(loss_history)
+        self._notify_end(
+            self.prototypes_, epoch,
+            best_loss if best_network is not None else loss_history[-1])
         return self
 
     def _get_hyperparams(self):

@@ -32,8 +32,17 @@ This distance is bounded in :math:`[0, 2]` regardless of input magnitude,
 making it naturally robust to outliers. The bound has a price: in float32
 the distance is exactly 2 once :math:`\|x - w\|` exceeds about six
 bandwidths. A sample that far from every prototype has equal distances to
-all of them, and ``predict`` then returns the class of the first
-prototype (the soft models give it equal posteriors).
+all of them. Since :math:`2(1 - e^{-s})` increases with
+:math:`s = \|x - w\|^2 / 2\sigma^2` and is the same function for every
+prototype, the nearest prototype in the kernel distance is the one with
+the smallest :math:`s`, and :math:`s` does not round to a constant. The
+hard kernel models take their winners on it: ``predict``, the nearest
+prototype of the one-class models, ``prototype_win_ratios``, the
+best-matching unit of DKKohonenSOM and the ONNX graphs. A far sample
+therefore goes to its nearest prototype. ``predict_proba`` and the
+confidence of the reject option come from the distances, so they stay
+uninformative there; the soft models give such a sample equal
+posteriors.
 
 Relevance-Weighted Kernel Distance
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -510,10 +519,10 @@ towards the samples as in :class:`KohonenSOM`. With one bandwidth for all
 prototypes the kernel distance is an increasing function of the
 Euclidean one, so the BMU is the same as in KohonenSOM, and the trained
 map does not depend on ``kernel_sigma`` (on iris the prototypes were
-within 0.003 of those of KohonenSOM for bandwidths 1 and 10). Only a
-bandwidth so small that distances reach the bound of 2 changes it, by
-ties that go to the first unit. The model therefore gives the map of
-KohonenSOM at present.
+within 0.003 of those of KohonenSOM for bandwidths 1 and 10). The BMU is
+taken on the exponent of the kernel (see above), so this holds for small
+bandwidths too, where the distances reach the bound of 2. The model
+therefore gives the map of KohonenSOM at present.
 
 .. code-block:: python
 
@@ -544,6 +553,25 @@ the unit whose **entire neighborhood** best represents the sample:
 .. math::
 
    c^*(x) = \arg\min_c \sum_k h(k, c) \cdot d_\kappa^2(x, w_k)
+
+The model minimises the Heskes energy
+:math:`E = \sum_x \sum_k h(k, c^*(x))\, d_\kappa^2(x, w_k)` with the
+kernel distance (Villmann, Haase and Kaden, 2015, eq. 2.1), and its
+prototypes follow the gradient of the kernel distance (eq. 2.2),
+:math:`\partial d_\kappa^2(x, w) / \partial w = -(2/\sigma^2)\,
+\kappa(x, w)\,(x - w)`. Each epoch moves every prototype to the point
+where the batch gradient vanishes, with :math:`\kappa` taken at the
+current prototypes:
+
+.. math::
+
+   w_k \leftarrow \frac{\sum_x h(k, c^*(x))\, \kappa(x, w_k)\, x}
+                      {\sum_x h(k, c^*(x))\, \kappa(x, w_k)}
+
+This is the batch update of HeskesSOM with each sample weighted by its
+kernel value as well, so samples many bandwidths away from a prototype
+hardly move it. For a large ``kernel_sigma`` the model becomes
+HeskesSOM.
 
 .. code-block:: python
 

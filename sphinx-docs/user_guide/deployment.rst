@@ -251,11 +251,10 @@ Prosemble can export fitted models to `ONNX <https://onnx.ai/>`_ format for
 cross-platform deployment. The exported model runs anywhere ONNX Runtime
 is available, without JAX or prosemble.
 
-Of the 133 model classes, 91 can be exported. For 89 of them the ONNX
-model reproduces ``predict()``. ``IPCM`` and ``IPCM2`` can be exported as
-well, but their graph assigns each sample to the nearest centroid, while
-their ``predict`` uses the typicality-weighted membership, so the two
-disagree on many samples; do not deploy these two through ONNX.
+Of the 133 model classes, 91 can be exported, and for all of them the
+ONNX model reproduces ``predict()``. For ``IPCM`` and ``IPCM2`` the graph
+computes the typicalities and memberships of the fitted centroids and
+takes the cluster of the largest membership, as ``predict`` does.
 
 Installation
 ~~~~~~~~~~~~

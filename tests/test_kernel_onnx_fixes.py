@@ -303,3 +303,20 @@ def test_glvq_with_diversity_penalty_trains_in_compiled_loop(iris):
                         use_scan=True).fit(X, y)
     assert np.isfinite(model.loss_)
     assert np.mean(np.asarray(model.predict(X)) == y) > 0.8
+
+
+def test_dk_kohonen_som_bmu_of_far_samples(iris):
+    # With one bandwidth the nearest unit in the kernel distance is the
+    # nearest unit in the Euclidean distance; far from the map the kernel
+    # distance rounds to 2 for every unit and the first unit won.
+    from prosemble.models import DKKohonenSOM
+    X, _ = iris
+    model = DKKohonenSOM(grid_height=3, grid_width=3, kernel_sigma=0.5,
+                         max_iter=10, random_seed=0).fit(X)
+    far = X[::15] * 10.0
+    prototypes = np.asarray(model.prototypes_)
+    nearest = ((far[:, None, :] - prototypes[None]) ** 2).sum(-1).argmin(1)
+    assert np.any(nearest != 0)
+    np.testing.assert_array_equal(
+        np.asarray(model.bmu_map(far)),
+        np.asarray(model._grid_positions)[nearest])

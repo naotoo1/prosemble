@@ -776,6 +776,39 @@ def _kernel_per_proto_onnx(builder, X_name, proto_name, sigmas_name):
     return nodes, extra_initializers, 'distances_kpp', '_kpp_exponent'
 
 
+def _kernel_of_quadratic_onnx(quad_name, sigmas_name):
+    r"""Gaussian kernel distance from a quadratic form :math:`q_k(x)`.
+
+    .. math::
+
+        s_k = \frac{q_k(x)}{2\sigma_k^2}, \qquad d_k = 2(1 - e^{-s_k}),
+
+    for :math:`q_k(x) = \|\Omega^T(x - w_k)\|^2` (DKMRSLVQ) or
+    :math:`\|\Omega_k^T(x - w_k)\|^2` (DKLMRSLVQ).
+
+    Returns
+    -------
+    nodes, initializers, output_name, exponent_name
+        As :func:`_kernel_per_proto_onnx`: the distances and the exponents,
+        on which the nearest prototype is taken.
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    nodes = [
+        oh.make_node('Div', [quad_name, sigmas_name], ['_kq_exponent']),
+        oh.make_node('Neg', ['_kq_exponent'], ['_kq_scaled']),
+        oh.make_node('Exp', ['_kq_scaled'], ['_kq_K']),
+        oh.make_node('Sub', ['_kq_one', '_kq_K'], ['_kq_one_minus_K']),
+        oh.make_node('Mul', ['_kq_two', '_kq_one_minus_K'], ['distances_kq']),
+    ]
+    inits = [
+        oh.make_tensor('_kq_one', TensorProto.FLOAT, [], [1.0]),
+        oh.make_tensor('_kq_two', TensorProto.FLOAT, [], [2.0]),
+    ]
+    return nodes, inits, 'distances_kq', '_kq_exponent'
+
+
 def _kernel_relevance_onnx(builder, X_name, proto_name, sigmas_name,
                            relevances_name):
     r"""Relevance-weighted Gaussian kernel distance.
@@ -2597,7 +2630,8 @@ def _plvq_onnx(dist_name, model):
     return nodes, inits
 
 
-def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None):
+def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None,
+                                    winner_name=None):
     """Decision of the soft models with a fixed width (RSLVQ, SLVQ, their
     matrix and neural gas forms), as ``predict`` and
     ``predict_with_rejection`` make it.
@@ -2648,7 +2682,7 @@ def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None):
         inits.append(oh.make_tensor('_gm_proto_class', TensorProto.INT64,
                                     [len(proto_labels)], proto_labels.tolist()))
         nodes += [
-            oh.make_node('ArgMin', [dist_name], ['_gm_winner'],
+            oh.make_node('ArgMin', [winner_name or dist_name], ['_gm_winner'],
                          axis=1, keepdims=0),
             oh.make_node('Gather', ['_gm_proto_class', '_gm_winner'],
                          ['_gm_class']),
@@ -2814,7 +2848,8 @@ def _identify_model_type(model):
     dist_type : str
         One of 'squared_euclidean', 'euclidean', 'manhattan', 'omega',
         'relevance', 'local_omega', 'tangent', 'kernel_per_proto',
-        'kernel_relevance', 'kernel_exponential'.
+        'kernel_relevance', 'kernel_exponential', 'kernel_omega',
+        'kernel_local_omega'.
     """
     # --- Determine model type ---
 
@@ -2916,6 +2951,11 @@ def _identify_distance_fn(model, model_type='supervised') -> str:
                           and model.relevances_ is not None)
         if has_relevances:
             return 'kernel_relevance'
+        # Gaussian kernel of mapped data (DKMRSLVQ, DKLMRSLVQ)
+        if getattr(model, 'omegas_', None) is not None:
+            return 'kernel_local_omega'
+        if getattr(model, 'omega_', None) is not None:
+            return 'kernel_omega'
         return 'kernel_per_proto'
 
     # Tangent vs local omega: tangent models have subspace_dim
@@ -2995,10 +3035,13 @@ def _check_model_exportable(model):
     """
     # Soft models classify by the class posterior, summed over the
     # prototypes of a class; the exported graphs use the closest prototype.
-    # The Wasserstein soft models are exported (see _wasserstein_offsets).
+    # The Wasserstein soft models (see _wasserstein_offsets) and the
+    # Gaussian kernel soft models are exported.
     from prosemble.models.soft_mixin import SoftAssignmentMixin
+    from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
     if (isinstance(model, SoftAssignmentMixin)
-            and getattr(model, 'prototype_variances_', None) is None):
+            and getattr(model, 'prototype_variances_', None) is None
+            and not isinstance(model, GaussianKernelWinnerMixin)):
         raise NotImplementedError(
             f"ONNX export is not yet supported for {type(model).__name__}."
         )
@@ -3311,6 +3354,24 @@ def export_onnx(
         nodes, extra_inits, dist_out, winner_out = _kernel_per_proto_onnx(
             None, X_for_distance, 'prototypes', 'two_sigma_sq',
         )
+    elif dist_type in ('kernel_omega', 'kernel_local_omega'):
+        sigmas = np.asarray(model.sigmas_).astype(np.float32)
+        sigma_min = getattr(model, 'sigma_min', 1e-3)
+        sigmas = np.maximum(sigmas, np.float32(sigma_min))
+        two_sigma_sq = (np.float32(2.0) * sigmas ** 2).astype(np.float32)
+        initializers.append(oh.make_tensor(
+            'two_sigma_sq', TensorProto.FLOAT, list(two_sigma_sq.shape),
+            two_sigma_sq.flatten().tolist()))
+        local = dist_type == 'kernel_local_omega'
+        omega = np.asarray(model.omegas_ if local else model.omega_).astype(np.float32)
+        metric = 'omegas' if local else 'omega'
+        initializers.append(oh.make_tensor(
+            metric, TensorProto.FLOAT, list(omega.shape), omega.flatten().tolist()))
+        builder = _local_omega_onnx if local else _omega_onnx
+        q_nodes, q_inits, quad = builder(None, X_for_distance, 'prototypes', metric)
+        k_nodes, k_inits, dist_out, winner_out = _kernel_of_quadratic_onnx(
+            quad, 'two_sigma_sq')
+        nodes, extra_inits = q_nodes + k_nodes, q_inits + k_inits
     elif dist_type == 'kernel_relevance':
         sigmas = np.asarray(model.sigmas_).astype(np.float32)
         sigma_min = getattr(model, 'sigma_min', 1e-3)
@@ -3373,7 +3434,7 @@ def export_onnx(
         # the soft models with a fixed width: their own label rule, and a
         # reject option on the posterior of that label
         comp_nodes, comp_inits = _gaussian_mixture_decision_onnx(
-            dist_out, model, reject_threshold)
+            dist_out, model, reject_threshold, winner_name=winner_out)
     elif use_rejection:
         if model_type != 'supervised':
             raise ValueError(

@@ -251,7 +251,7 @@ Prosemble can export fitted models to `ONNX <https://onnx.ai/>`_ format for
 cross-platform deployment. The exported model runs anywhere ONNX Runtime
 is available, without JAX or prosemble.
 
-Of the 133 model classes, 98 can be exported, and for all of them the
+Of the 133 model classes, 102 can be exported, and for all of them the
 ONNX model reproduces ``predict()``. For ``IPCM`` and ``IPCM2`` the graph
 computes the typicalities and memberships of the fitted centroids and
 takes the cluster of the largest membership, as ``predict`` does.
@@ -441,8 +441,11 @@ Supported Models
    * - Wasserstein
      - 7
      - WGLVQ, WGRLVQ, WGMLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ
+   * - Soft DK (Gaussian kernel, plain or mapped)
+     - 4
+     - DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ
 
-The counts add up to 98.
+The counts add up to 102.
 
 Encoder Models
 ~~~~~~~~~~~~~~
@@ -487,7 +490,11 @@ Distance Functions in ONNX
      - GRLVQ, OCGRLVQ, SVQOCC_R
    * - Gaussian Kernel (per-prototype :math:`\sigma`)
      - :math:`2(1 - \exp(-\|x-w\|^2 / 2\sigma_k^2))`
-     - DKGLVQ, DKGLVQ_NG, OCDKGLVQ, OCDKGLVQ_NG
+     - DKGLVQ, DKGLVQ_NG, OCDKGLVQ, OCDKGLVQ_NG, DKRSLVQ, OCDKRSLVQ
+   * - Gaussian Kernel of mapped data
+     - :math:`2(1 - \exp(-\|\Omega^\top(x-w)\|^2 / 2\sigma_k^2))`, with one
+       :math:`\Omega` or one :math:`\Omega_k` per prototype
+     - DKMRSLVQ, DKLMRSLVQ
    * - Relevance Kernel
      - :math:`2(1 - \exp(-\sum_j \lambda_j(x_j - w_j)^2 / 2\sigma_k^2))`
      - DKGRLVQ, DKGRLVQ_NG, OCDKGRLVQ, OCDKGRLVQ_NG
@@ -523,11 +530,11 @@ Not Supported
    * - Models
      - Count
      - Reason
-   * - Soft models (DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ, RiemannianRSLVQ,
-       RiemannianMRSLVQ, OCRiemannianRSLVQ, SoftDTWRSLVQ, SoftDTWMRSLVQ)
-     - 9
-     - Their kernel, manifold and soft-DTW distances are not yet built as
-       ONNX graphs
+   * - Soft models (RiemannianRSLVQ, RiemannianMRSLVQ, OCRiemannianRSLVQ,
+       SoftDTWRSLVQ, SoftDTWMRSLVQ)
+     - 5
+     - Their manifold and soft-DTW distances are not yet built as ONNX
+       graphs
    * - Riemannian kernel models (the twelve ``RiemannianDK*`` classes)
      - 12
      - Not implemented
@@ -583,8 +590,9 @@ prototype of any other class. It is 0 on the decision boundary and 1 at a
 prototype, so a threshold of 0 or below rejects nothing.
 
 For :class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ`,
-their neural gas forms and :class:`WRSLVQ`, :class:`WMRSLVQ` and
-:class:`WLMRSLVQ` the confidence is instead the posterior
+their neural gas forms, :class:`WRSLVQ`, :class:`WMRSLVQ`,
+:class:`WLMRSLVQ`, :class:`DKRSLVQ`, :class:`DKMRSLVQ` and
+:class:`DKLMRSLVQ` the confidence is instead the posterior
 :math:`P(c \mid x)` of the returned label, and the label follows the
 model's ``decision_rule``, so the exported model rejects exactly as
 ``predict_with_rejection`` does. After ``calibrate`` the confidence is the

@@ -132,8 +132,8 @@ the nearest prototype; LVQ2.1 updates both nearest correct and incorrect.
 
 LVQ1, LVQ21 and MedianLVQ have their own training loop. They use
 ``n_prototypes_per_class``, ``max_iter``, ``lr`` (not MedianLVQ),
-``epsilon``, ``convergence_epochs``, ``random_seed`` and
-``prototypes_initializer``. ``fit`` raises a ``ValueError`` that names
+``epsilon``, ``convergence_epochs``, ``random_seed``,
+``prototypes_initializer`` and ``sigma`` (MedianLVQ only). ``fit`` raises a ``ValueError`` that names
 any other setting given a value different from its default
 (``optimizer``, ``batch_size``, ``callbacks``, ``patience``,
 ``restore_best``, ``class_weight``, ``lr_scheduler``, ``ema_decay``,
@@ -158,18 +158,41 @@ loop always stops at convergence. ``fit`` takes no ``sample_weight``,
 Median LVQ
 ----------
 
-Constrains prototypes to be actual data points for maximum interpretability.
-MedianLVQ has no learning rate and refuses ``lr``, and several prototypes
-of one class can end on the same data point.
+Every prototype is a training sample of its own class, so each one can
+be inspected as a real example. With :math:`d^+_i` the distance of
+sample :math:`x_i` to the nearest prototype of its class and
+:math:`d^-_i` to the nearest prototype of another class, MedianLVQ
+maximises
+
+.. math::
+
+   \ln \sum_i \left( \frac{1}{1 + \exp\!\left(-\frac{d^-_i - d^+_i}
+   {\sigma\,(d^+_i + d^-_i)}\right)} + 1 \right),
+
+a smooth count of the correctly classified samples. Training follows the
+generalised EM scheme of Nebel and Villmann: weights on the samples are
+fixed, then each prototype in turn moves to the sample of its class that
+raises a lower bound of the cost most, and only if it does. The cost
+therefore never decreases (``loss_history_`` holds its negative), and
+training stops when no prototype moves. Several prototypes of one class
+end on different samples.
+
+``sigma`` sets how sharply the sigmoid counts; smaller values come closer
+to the exact count. It has no default, as the papers chose it on held-out
+data: ``fit`` refuses to run without it. MedianLVQ has no learning rate
+and refuses ``lr``. The papers
+treat two classes; for more, :math:`d^-_i` is the nearest prototype of
+any other class.
 
 .. code-block:: python
 
    from prosemble.models import MedianLVQ
 
    model = MedianLVQ(
-       n_prototypes_per_class=1,
+       n_prototypes_per_class=3,
+       sigma=0.1,
        max_iter=50,
        random_seed=42,
    )
    model.fit(X_train, y_train)
-   # model.prototypes_ are actual training examples
+   # model.prototypes_ are training samples

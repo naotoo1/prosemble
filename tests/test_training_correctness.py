@@ -156,6 +156,9 @@ ENCODED_MODELS = [
     'SRNG', 'CELVQ_NG',
 ]
 
+# Settings a model cannot be fitted without.
+REQUIRED_SETTINGS = {'MedianLVQ': {'sigma': 0.1}}
+
 
 class TestNonContiguousLabels:
 
@@ -167,8 +170,9 @@ class TestNonContiguousLabels:
         cls = _MODEL_REGISTRY[name]
         labels = np.asarray(labels)
 
-        reference = cls(max_iter=6).fit(X, y)
-        model = cls(max_iter=6).fit(X, labels[y])
+        required = REQUIRED_SETTINGS.get(name, {})
+        reference = cls(max_iter=6, **required).fit(X, y)
+        model = cls(max_iter=6, **required).fit(X, labels[y])
 
         np.testing.assert_array_equal(np.asarray(model.classes_), labels)
         assert model.n_classes_ == 3

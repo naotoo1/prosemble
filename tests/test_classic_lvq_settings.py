@@ -56,7 +56,8 @@ def test_the_settings_it_reads_still_train(cls, data):
     model = cls(n_prototypes_per_class=2, max_iter=3, epsilon=1e-5,
                 convergence_epochs=2, random_seed=1,
                 prototypes_initializer='stratified_random', use_scan=False,
-                distance_fn=squared_euclidean_distance_matrix)
+                distance_fn=squared_euclidean_distance_matrix,
+                **({'sigma': 0.1} if cls is MedianLVQ else {}))
     assert model.fit(X, y).prototypes_.shape == (6, 4)
     model.set_params(optimizer='sgd')
     with pytest.raises(ValueError, match="optimizer='sgd'"):

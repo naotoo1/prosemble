@@ -45,6 +45,8 @@ def fitted(cls, n=48):
                     # a tangent subspace must be smaller than its space
                     # (latent_dim=2 for the Siamese and Image models)
                     subspace_dim=1)
+    if name == 'MedianLVQ':
+        settings.update(sigma=0.1)   # has no default
     y = np.arange(n) % 3
     if name.startswith('SoftDTW') or 'Alignment' in name:
         t = np.linspace(0, 1, 12)

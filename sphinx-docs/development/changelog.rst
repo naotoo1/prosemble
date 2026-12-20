@@ -116,6 +116,17 @@ Unreleased
 
 **Changed behaviour**
 
+* :class:`MedianLVQ` is trained by the generalised EM scheme of its
+  papers (Nebel and Villmann). It maximises a smooth count of correctly
+  classified samples, and a prototype moves only when the move raises
+  the bound, so the cost never decreases. Before, the weights were ad
+  hoc and each prototype was chosen on its own, so the prototypes of a
+  class collapsed onto one sample. On standardised iris with three
+  prototypes per class and a 30 % test split, 3 of the 9 prototypes
+  were distinct and the test accuracy was 0.80; now all 9 are distinct
+  and the test accuracy is 0.93 to 0.98 for ``sigma`` from 0.05 to 0.5.
+  The new ``sigma`` option has no default and must be set before
+  ``fit``. ``loss_history_`` is now the negative log cost.
 * ``predict_with_rejection`` of SLVQ, RSLVQ, MRSLVQ, LMRSLVQ and their
   neural gas forms labelled an accepted sample with the class of the
   largest posterior, while ``predict`` gave the class of the nearest

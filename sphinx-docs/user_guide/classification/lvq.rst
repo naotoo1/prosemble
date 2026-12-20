@@ -131,15 +131,18 @@ Simple competitive learning without explicit gradients. LVQ1 updates only
 the nearest prototype; LVQ2.1 updates both nearest correct and incorrect.
 
 LVQ1, LVQ21 and MedianLVQ have their own training loop. They use
-``n_prototypes_per_class``, ``max_iter``, ``lr``, ``epsilon``,
-``convergence_epochs``, ``random_seed`` and ``prototypes_initializer``;
-the other constructor options of the base class (``optimizer``,
-``batch_size``, ``callbacks``, ``patience``, ``restore_best``,
-``class_weight``, ``lr_scheduler``, ``ema_decay``, ``lookahead``,
-``transfer_fn``, ``margin``) are accepted without effect, and
-``distance_fn`` is used by ``predict`` but not in training. ``fit``
-takes no ``sample_weight``, ``validation_data`` or ``resume``, and there
-is no ``partial_fit``.
+``n_prototypes_per_class``, ``max_iter``, ``lr`` (not MedianLVQ),
+``epsilon``, ``convergence_epochs``, ``random_seed`` and
+``prototypes_initializer``. ``fit`` raises a ``ValueError`` that names
+any other setting given a value different from its default
+(``optimizer``, ``batch_size``, ``callbacks``, ``patience``,
+``restore_best``, ``class_weight``, ``lr_scheduler``, ``ema_decay``,
+``lookahead``, ``freeze_params``, ``mixed_precision``, ``transfer_fn``,
+``margin``, ...), also when it was set with ``set_params``. Training
+measures the squared Euclidean distance, so a ``distance_fn`` other than
+the default is refused as well. ``use_scan`` makes no difference: the
+loop always stops at convergence. ``fit`` takes no ``sample_weight``,
+``validation_data`` or ``resume``, and there is no ``partial_fit``.
 
 .. code-block:: python
 
@@ -156,8 +159,8 @@ Median LVQ
 ----------
 
 Constrains prototypes to be actual data points for maximum interpretability.
-``lr`` has no effect on MedianLVQ, and several prototypes of one class
-can end on the same data point.
+MedianLVQ has no learning rate and refuses ``lr``, and several prototypes
+of one class can end on the same data point.
 
 .. code-block:: python
 

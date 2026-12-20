@@ -795,6 +795,45 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 "or pass a custom optax.Schedule."
             )
 
+    # --- Settings that a model's own training does not read ---
+
+    def _refuse_unused_settings(self, used):
+        """Raise a ValueError naming every constructor setting outside
+        ``used`` whose value differs from its default.
+
+        For models with their own update rule (LVQ1, LVQ21, MedianLVQ),
+        which accept the settings of the gradient-trained models but do
+        not read them: a setting that changes nothing is refused rather
+        than ignored. Checked in ``fit``, so values given to
+        ``set_params`` are caught as well.
+        """
+        defaults = type(self)()
+        given = []
+        for name in type(self)._constructor_parameters():
+            # use_scan chooses between the loops of gradient training;
+            # these models always run their own loop, which either value
+            # allows
+            if name in used or name == 'use_scan':
+                continue
+            value = getattr(self, name, None)
+            default = getattr(defaults, name, None)
+            if value is default:
+                continue
+            try:
+                if bool(value == default):
+                    continue
+            except Exception:
+                pass
+            shown = (getattr(value, '__name__', None) if callable(value)
+                     else None) or repr(value)
+            given.append(f'{name}={shown}')
+        if given:
+            raise ValueError(
+                f"{type(self).__name__} trains with its own update rule and "
+                f"does not use {', '.join(given)}. It uses only "
+                f"{', '.join(sorted(used))}."
+            )
+
     # --- Class label encoding ---
 
     #: When True, class labels are encoded to ``0..n_classes-1`` in ``fit``

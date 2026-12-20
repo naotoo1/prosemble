@@ -13,13 +13,14 @@ Of them, the fuzzy clustering and the topology models accept only
 .. note::
 
    ``LVQ1``, ``LVQ21`` and ``MedianLVQ`` are trained by their own update
-   rules. They accept the options of this page without error, but only
-   ``max_iter``, ``lr`` (not for ``MedianLVQ``) and
-   ``convergence_epochs`` act on them: ``batch_size``, ``optimizer``,
+   rules. Of the options of this page only ``max_iter``, ``lr`` (not for
+   ``MedianLVQ``) and ``convergence_epochs`` act on them; their ``fit``
+   raises a ``ValueError`` for ``batch_size``, ``optimizer``,
    ``class_weight``, ``ema_decay``, ``lookahead``, ``lr_scheduler``,
-   ``use_scan``, ``restore_best``, ``patience`` and ``callbacks`` leave
-   the result unchanged. They have no ``partial_fit``, and their ``fit``
-   takes no ``sample_weight`` or ``validation_data``.
+   ``restore_best``, ``patience``, ``callbacks`` and the other settings
+   they do not read, and ``use_scan`` makes no difference. They have no
+   ``partial_fit``, and their ``fit`` takes no ``sample_weight`` or
+   ``validation_data``.
 
 .. tip::
 
@@ -1092,8 +1093,8 @@ What to know:
   Without ``batch_size`` the two loops agree to rounding.
 * It works with the supervised prototype models that train by gradient
   steps. :class:`~prosemble.models.LVQ1`, :class:`~prosemble.models.LVQ21`
-  and :class:`~prosemble.models.MedianLVQ` do not report their epochs to
-  callbacks; reading the history then raises an error.
+  and :class:`~prosemble.models.MedianLVQ` do not call callbacks, and
+  their ``fit`` refuses them.
 
 Custom Gradient Rules
 ---------------------

@@ -156,6 +156,16 @@ Unreleased
   16 layers of width 512 the temporary memory of a training step falls
   from 696 MB to 328 MB with JAX 0.12.1 on a CPU. With JAX 0.10.2, the
   newest for Python 3.11, it rises instead (to 860 MB).
+* The neural-gas, growing-neural-gas and SOM models (with their kernel
+  forms and RiemannianNeuralGas) accepted ``callbacks`` without calling
+  them; NeuralGas, DKNeuralGas, GrowingNeuralGas, RiemannianNeuralGas,
+  KIPCM and KIPCM2 accepted ``patience`` and ``restore_best`` without
+  using them. All now act on them. ``restore_best`` of the SOM models
+  returned the prototypes one update after the epoch of the lowest loss;
+  it now returns the prototypes that loss was measured at.
+* ``KNN``, ``NPC``, ``SOM``, ``BGPC`` and ``OCAlignmentDensity`` accepted
+  NaN in ``X``; they now refuse it like the other models.
+* ``RiemannianNeuralGas`` has ``export_predict``.
 * ``patience`` waited for one epoch, whatever its value: training ended
   at the first epoch that did not improve on the epoch before, so
   ``patience=5`` and ``patience=50`` stopped at the same epoch as the

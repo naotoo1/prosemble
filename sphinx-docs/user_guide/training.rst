@@ -6,8 +6,9 @@ control how: the training loop, mini-batches, sample and class weights,
 validation and early stopping, optimizers and learning-rate schedules,
 regularization, curriculum learning and custom gradients. Unless noted,
 the options apply to the supervised models trained by gradient descent.
-Of them, the fuzzy clustering models accept only ``callbacks``,
-``patience`` and ``restore_best`` (see :ref:`training-other-models`).
+Of them, the fuzzy clustering and the topology models accept only
+``callbacks``, ``patience`` and ``restore_best`` (see
+:ref:`training-other-models`).
 
 .. note::
 
@@ -46,10 +47,7 @@ the result would look like any other result.
    * - NaN or infinite values in ``X``
      - ``fit``, ``predict``, ``predict_proba``, ``transform`` and every
        other method that takes ``X``; also the ``X`` of
-       ``validation_data``. All models except ``KNN``, ``NPC``, ``SOM``
-       and ``OCAlignmentDensity``, whose ``fit`` accepts NaN, and
-       ``KNN``, ``NPC``, ``BGPC`` and ``OCAlignmentDensity``, whose
-       ``predict`` accepts it.
+       ``validation_data``. All models.
    * - Labels with a fractional part (``0.5``), labels that are NaN or not
        numbers, labels that are not one per sample
      - ``fit`` and every method that takes ``y``. Whole numbers stored as
@@ -403,14 +401,15 @@ The fuzzy clustering models other than KIPCM and KIPCM2 also stop on
 Clustering and topology models
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Of the options on this page, the fuzzy clustering models accept only
-``callbacks``, ``patience`` and ``restore_best``. KIPCM and KIPCM2 accept
-``patience`` and ``restore_best`` but do not use them. The neural-gas,
-growing-neural-gas and SOM models, their kernel forms and
-RiemannianNeuralGas accept ``callbacks`` without calling them, and
-NeuralGas, DKNeuralGas, GrowingNeuralGas and RiemannianNeuralGas also do
-not use
-``patience`` or ``restore_best``.
+Of the options on this page, the fuzzy clustering models and the
+neural-gas, growing-neural-gas and SOM models (with their kernel forms
+and RiemannianNeuralGas) accept only ``callbacks``, ``patience`` and
+``restore_best``. For the topology models the loss of an epoch is that
+of the prototypes the epoch started from, so ``restore_best`` returns
+those. In the neural-gas models the range shrinks during training, so
+``restore_best`` compares energies of different ranges. KIPCM and KIPCM2
+train in two phases and apply ``patience`` and ``restore_best`` to each
+phase.
 
 .. _training-divergence:
 
@@ -1032,9 +1031,9 @@ parameters as without it in the same training loop.
 ``iteration`` (counted from 0), ``loss`` and ``max_iter``, and
 ``val_loss`` when validation data are given. For the fuzzy clustering
 models it holds ``centroids``, ``labels``, ``weights``, ``iteration``,
-``objective`` and ``max_iter``. The neural-gas, growing-neural-gas and
-SOM models and RiemannianNeuralGas accept ``callbacks`` but do not call
-them (see :ref:`training-other-models`).
+``objective`` and ``max_iter``. For the neural-gas, growing-neural-gas
+and SOM models it holds ``prototypes``, ``iteration``, ``loss`` and
+``max_iter``.
 
 Accuracy per epoch
 ~~~~~~~~~~~~~~~~~~

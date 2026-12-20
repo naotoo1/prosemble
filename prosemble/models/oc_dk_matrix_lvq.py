@@ -31,6 +31,7 @@ from prosemble.models.oc_glvq import OCGLVQ, _voronoi_mean_distances, _init_radi
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.kernel import exponential_kernel_distance_squared
+from prosemble.core.losses import glvq_mu
 
 
 class OCDKGMLVQ(OCGLVQ):
@@ -231,7 +232,7 @@ class OCDKGMLVQ(OCGLVQ):
         theta_nearest = thetas[nearest_idx]
 
         s = jnp.where(y == self._target_label, 1.0, -1.0)
-        mu = s * (d_nearest - theta_nearest) / (d_nearest + theta_nearest + 1e-10)
+        mu = s * glvq_mu(d_nearest, theta_nearest)
 
         transfer = self.transfer_fn or sigmoid_beta
         return jnp.mean(transfer(mu + self.margin, self.beta))
@@ -267,7 +268,7 @@ class OCDKGMLVQ(OCGLVQ):
         d_nearest = distances[jnp.arange(n), nearest_idx]
         theta_nearest = self.thetas_[nearest_idx]
 
-        mu = (d_nearest - theta_nearest) / (d_nearest + theta_nearest + 1e-10)
+        mu = glvq_mu(d_nearest, theta_nearest)
         return 1.0 - jax.nn.sigmoid(self.beta * mu)
 
     @property

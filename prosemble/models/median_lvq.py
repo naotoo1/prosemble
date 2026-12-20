@@ -19,6 +19,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel, NotFittedError
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.competitions import wtac
+from prosemble.core.losses import glvq_mu
 
 
 class MedianLVQ(SupervisedPrototypeModel):
@@ -170,7 +171,7 @@ class MedianLVQ(SupervisedPrototypeModel):
 
             dp = jnp.min(jnp.where(same_class, distances, INF), axis=1)
             dm = jnp.min(jnp.where(diff_class, distances, INF), axis=1)
-            mu = (dp - dm) / (dp + dm + 1e-10)
+            mu = glvq_mu(dp, dm)
 
             # Weights: correctly classified samples get positive weight
             weights = jnp.where(mu < 0, -mu, mu * 0.1)  # focus on correct

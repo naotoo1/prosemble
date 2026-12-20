@@ -45,6 +45,7 @@ from jax import jit
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
+from prosemble.core.losses import glvq_mu
 
 
 @jit
@@ -320,7 +321,7 @@ class SMNG(SupervisedPrototypeModel):
             dm - jax.lax.stop_gradient(dm))
 
         # 6. GLVQ mu for each (sample, same-class prototype) pair
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)  # (n, p)
+        mu = glvq_mu(distances, dm[:, None])  # (n, p)
 
         # 7. Apply transfer function
         from prosemble.core.activations import sigmoid_beta

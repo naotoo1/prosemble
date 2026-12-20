@@ -18,6 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
+from prosemble.core.losses import glvq_mu
 
 
 class SNG(SupervisedPrototypeModel):
@@ -233,7 +234,7 @@ class SNG(SupervisedPrototypeModel):
             dm - jax.lax.stop_gradient(dm))
 
         # GLVQ mu
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)  # (n, p)
+        mu = glvq_mu(distances, dm[:, None])  # (n, p)
 
         # Transfer function
         from prosemble.core.activations import sigmoid_beta

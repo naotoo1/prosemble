@@ -38,6 +38,7 @@ import numpy as np
 from prosemble.models.oc_glvq import OCGLVQ, _voronoi_mean_distances, _init_radii
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.activations import sigmoid_beta
+from prosemble.core.losses import glvq_mu
 
 
 class OCMRSLVQ(OCGLVQ):
@@ -240,9 +241,7 @@ class OCMRSLVQ(OCGLVQ):
 
         # Per-prototype OC mu
         s = jnp.where(y == self._target_label, 1.0, -1.0)
-        mu = s[:, None] * (distances - thetas[None, :]) / (
-            distances + thetas[None, :] + 1e-10
-        )
+        mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
         # Weighted sigmoid loss
         transfer = self.transfer_fn or sigmoid_beta
@@ -283,9 +282,7 @@ class OCMRSLVQ(OCGLVQ):
         weights = weights / jnp.sum(weights, axis=1, keepdims=True)
 
         # Per-prototype mu (from target perspective, no sign flip)
-        mu = (distances - self.thetas_[None, :]) / (
-            distances + self.thetas_[None, :] + 1e-10
-        )
+        mu = glvq_mu(distances, self.thetas_[None, :])
         # Weighted score
         weighted_mu = jnp.sum(weights * mu, axis=1)
         return 1.0 - jax.nn.sigmoid(self.beta * weighted_mu)
@@ -526,9 +523,7 @@ class OCLMRSLVQ(OCGLVQ):
 
         # Per-prototype OC mu
         s = jnp.where(y == self._target_label, 1.0, -1.0)
-        mu = s[:, None] * (distances - thetas[None, :]) / (
-            distances + thetas[None, :] + 1e-10
-        )
+        mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
         transfer = self.transfer_fn or sigmoid_beta
         cost = transfer(mu + self.margin, self.beta)
@@ -565,9 +560,7 @@ class OCLMRSLVQ(OCGLVQ):
         weights = jnp.exp(log_probs - log_norm)
         weights = weights / jnp.sum(weights, axis=1, keepdims=True)
 
-        mu = (distances - self.thetas_[None, :]) / (
-            distances + self.thetas_[None, :] + 1e-10
-        )
+        mu = glvq_mu(distances, self.thetas_[None, :])
         weighted_mu = jnp.sum(weights * mu, axis=1)
         return 1.0 - jax.nn.sigmoid(self.beta * weighted_mu)
 

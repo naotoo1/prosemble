@@ -18,6 +18,9 @@ References
        Layers: Incorporating Vector Quantization. arXiv:1812.01214.
 """
 
+import contextlib
+import contextvars
+import math
 from functools import partial
 
 import jax
@@ -53,6 +56,50 @@ def _mlp_init(key, layer_sizes, activation='sigmoid'):
     return params
 
 
+# Set while a model with ``gradient_checkpointing=True`` computes its
+# gradient: the layers of the networks below are then run in checkpointed
+# segments.
+_CHECKPOINT_LAYERS = contextvars.ContextVar('prosemble_checkpoint_layers',
+                                            default=False)
+
+
+@contextlib.contextmanager
+def checkpoint_layers(active):
+    """Run the network layers in checkpointed segments inside this block."""
+    token = _CHECKPOINT_LAYERS.set(bool(active))
+    try:
+        yield
+    finally:
+        _CHECKPOINT_LAYERS.reset(token)
+
+
+def _run_layers(layers, x, apply):
+    """Apply ``apply(x, layer)`` for each layer in turn.
+
+    With gradient checkpointing the layers are grouped into segments of
+    about the square root of their number, and each segment is wrapped in
+    ``jax.checkpoint``: the backward pass keeps only the activation at the
+    start of each segment and recomputes those inside it. For L layers the
+    stored activations fall from about L to about 2 sqrt(L). A segment of
+    one layer stores its input, which is the output of the layer before,
+    so networks of one or two layers gain nothing.
+    """
+    if not _CHECKPOINT_LAYERS.get() or len(layers) < 2:
+        for layer in layers:
+            x = apply(x, layer)
+        return x
+    size = max(1, round(math.sqrt(len(layers))))
+
+    def segment(x, chunk):
+        for layer in chunk:
+            x = apply(x, layer)
+        return x
+
+    for start in range(0, len(layers), size):
+        x = jax.checkpoint(segment)(x, list(layers[start:start + size]))
+    return x
+
+
 def _mlp_forward(params, x, activation='sigmoid'):
     """Forward pass through MLP.
 
@@ -68,9 +115,8 @@ def _mlp_forward(params, x, activation='sigmoid'):
     array of shape (n, d_out)
     """
     act_fn = _get_activation(activation)
-    for w, b in params:
-        x = act_fn(x @ w + b)
-    return x
+    return _run_layers(list(params), x,
+                       lambda x, layer: act_fn(x @ layer[0] + layer[1]))
 
 
 def _get_activation(name):
@@ -158,15 +204,17 @@ def _cnn_forward(params, x, activation='relu'):
     act_fn = _get_activation(activation)
 
     # Conv layers with same padding
-    for kernel, bias in params['conv_layers']:
+    def conv(x, layer):
+        kernel, bias = layer
         x = jax.lax.conv_general_dilated(
             x, kernel,
             window_strides=(1, 1),
             padding='SAME',
             dimension_numbers=('NHWC', 'HWIO', 'NHWC'),
         )
-        x = x + bias[None, None, None, :]
-        x = act_fn(x)
+        return act_fn(x + bias[None, None, None, :])
+
+    x = _run_layers(list(params['conv_layers']), x, conv)
 
     # Global average pooling: (n, h, w, c) -> (n, c)
     x = jnp.mean(x, axis=(1, 2))

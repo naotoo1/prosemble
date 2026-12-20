@@ -19,6 +19,7 @@ from prosemble.models.prototype_base import SupervisedPrototypeModel, Supervised
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.manifolds import SO, SPD, Grassmannian, HyperbolicPoincare
 from prosemble.core.protocols import Manifold
+from prosemble.core.losses import glvq_mu
 from prosemble.core.riemannian_optim import (
     riemannian_update, supports_riemannian_update,
 )
@@ -804,7 +805,7 @@ class RiemannianSRNG(SupervisedPrototypeModel):
             dm - jax.lax.stop_gradient(dm))
 
         # 6. GLVQ mu
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)
+        mu = glvq_mu(distances, dm[:, None])
 
         # 7. Transfer function
         transfer = self.transfer_fn or sigmoid_beta

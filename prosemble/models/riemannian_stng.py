@@ -16,6 +16,7 @@ from prosemble.core.activations import sigmoid_beta
 from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
 from prosemble.core.manifolds import HyperbolicPoincare
+from prosemble.core.losses import glvq_mu
 
 
 #: Bound of the tangent subspace that ``subspace_bound='auto'`` selects in
@@ -289,7 +290,7 @@ class RiemannianSTNG(RiemannianSMNG):
         dm = jax.lax.stop_gradient(dm) + self.lr_ratio * (
             dm - jax.lax.stop_gradient(dm))
 
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)
+        mu = glvq_mu(distances, dm[:, None])
 
         transfer = self.transfer_fn or sigmoid_beta
         cost = transfer(mu + self.margin, self.beta)

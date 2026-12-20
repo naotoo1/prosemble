@@ -295,8 +295,12 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     distance_fn : callable, optional
         Distance function (default: squared Euclidean).
     optimizer : str or optax optimizer, optional
-        Optimizer name ('adam', 'sgd') or optax GradientTransformation.
-        Default: 'adam'.
+        Optimizer name or optax GradientTransformation. Default: 'adam'.
+        The names are those of ``_build_optimizer`` ('adam', 'sgd',
+        'adamw', 'rmsprop', 'lbfgs', ...). 'lbfgs' (limited-memory BFGS
+        with a line search) is given the loss and a function to evaluate
+        it at every update, in every training loop; with mini-batches
+        its line search sees one batch at a time.
     transfer_fn : callable, optional
         Transfer function for loss shaping (default: identity).
     margin : float
@@ -341,7 +345,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     gradient_accumulation_steps : int, optional
         Accumulate gradients over this many steps before applying an update.
         Effective batch size = batch_size * gradient_accumulation_steps.
-        Default: None (no accumulation).
+        Needs ``batch_size``: in full-batch training every step sees the
+        same data, so accumulation would only divide the number of updates
+        and a ValueError is raised. Default: None (no accumulation).
     ema_decay : float, optional
         Decay ``b`` of an exponential moving average of the parameters
         (0 < b < 1). After every update of the optimizer the average is
@@ -356,6 +362,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     freeze_params : list of str, optional
         List of parameter group names to freeze (zero gradients).
         E.g. ['backbone'] to freeze the backbone and only train prototypes.
+        The frozen entries keep their values with every optimizer,
+        'lbfgs' included, in ``fit``, ``fit(resume=True)`` and
+        ``partial_fit``, also after ``load``.
         Default: None (all parameters trainable).
     lookahead : dict, optional
         Enable lookahead (Zhang, Lucas, Hinton and Ba, 2019). Dict with keys:
@@ -375,6 +384,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         'sgdr'. Or pass a custom optax.Schedule. The schedule replaces the
         constant learning rate of the chosen optimizer, so ``optimizer``
         must be given by name. Default: None.
+        A schedule counts optimizer updates. Its length (``decay_steps``
+        or ``transition_steps``) defaults to the number of updates of the
+        training: ``max_iter`` in full-batch training,
+        ``max_iter * ceil(n / batch_size) / gradient_accumulation_steps``
+        with mini-batches.
     lr_scheduler_kwargs : dict, optional
         Keyword arguments passed to the learning rate scheduler
         (e.g. ``decay_rate``, ``transition_steps``). Default: None.
@@ -385,14 +399,24 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         Or pass a callable ``(X, y, n_per_class, key) -> (protos, labels)``.
     mixed_precision : str or None, optional
         Compute dtype for mixed precision training. 'float16' or 'bfloat16'.
-        Master weights stay in float32; forward/backward pass runs in lower
-        precision for ~2x speed and ~half memory on GPU. Float16 uses static
-        loss scaling to prevent gradient underflow. Default: None (disabled).
+        The parameters (kept in float32) and the data are cast to this type
+        for the forward and backward pass, which can save time and memory
+        on a GPU; the gradients update the float32 parameters. The ratio
+        of the GLVQ-type losses is formed in float32 (see
+        :func:`prosemble.core.losses.glvq_mu`). With float16 the loss is
+        multiplied by 2**15 before differentiation so that small gradients
+        do not underflow; if a gradient overflows with that factor, the
+        step is computed once more without it. Default: None (disabled).
     gradient_checkpointing : bool, optional
-        If True, applies ``jax.checkpoint`` (remat) to the loss function.
-        Trades compute for memory by re-computing forward activations during
-        the backward pass. Beneficial for deep backbone models (Image,
-        Siamese). Default: False.
+        If True, the layers of the network of a model with a backbone
+        (Siamese, Image, LVQMLN, PLVQ) are run in segments of about
+        sqrt(L) of its L layers under ``jax.checkpoint``: only the inputs
+        of the segments are kept for the backward pass, and the
+        activations inside a segment are computed again. This trades
+        compute for memory and pays off for deep networks (for 16 layers
+        of width 512 the peak of temporary memory halves); a network of
+        one or two layers gains nothing. Models without a network are not
+        affected. Default: False.
     devices : list of jax.Device or None, optional
         Devices for data-parallel training. Data is sharded across devices
         along the batch dimension; params and optimizer state are replicated.
@@ -478,6 +502,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self.transfer_fn = transfer_fn
 
         # Optimizer (the learning rate is the schedule when one is given)
+        self._schedule_steps = max_iter
         self.optimizer = optimizer
         self._optimizer_spec = optimizer
         self.lr_scheduler = lr_scheduler
@@ -673,15 +698,31 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 "rate, so lr_scheduler cannot be used with it."
             )
         if isinstance(scheduler, str):
-            schedule_fn = self._build_schedule(scheduler, self.lr_scheduler_kwargs)
+            # The default length of a schedule is the number of optimizer
+            # updates of the training, which fit() sets once it knows the
+            # number of rows (max_iter in full-batch training).
+            built = {}
+
+            def schedule_fn(count):
+                steps = self._schedule_steps
+                if steps not in built:
+                    built[steps] = self._build_schedule(
+                        scheduler, self.lr_scheduler_kwargs, steps)
+                return built[steps](count)
         else:
             schedule_fn = scheduler
         return self._build_optimizer(optimizer, schedule_fn)
 
-    def _build_schedule(self, name, kw):
-        """Build an optax schedule from a string name and kwargs."""
+    def _build_schedule(self, name, kw, steps=None):
+        """Build an optax schedule from a string name and kwargs.
+
+        ``steps`` is the default length (``decay_steps``,
+        ``transition_steps``): the number of optimizer updates of the
+        training, ``max_iter`` when not given.
+        """
         import optax
         lr = self.lr
+        steps = self.max_iter if steps is None else steps
         if name == 'exponential_decay':
             return optax.exponential_decay(
                 init_value=lr,
@@ -691,14 +732,14 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         elif name == 'cosine_decay':
             return optax.cosine_decay_schedule(
                 init_value=lr,
-                decay_steps=kw.get('decay_steps', self.max_iter),
+                decay_steps=kw.get('decay_steps', steps),
             )
         elif name == 'warmup_cosine_decay':
             return optax.warmup_cosine_decay_schedule(
                 init_value=kw.get('init_value', 0.0),
                 peak_value=kw.get('peak_value', lr),
                 warmup_steps=kw.get('warmup_steps', 10),
-                decay_steps=kw.get('decay_steps', self.max_iter),
+                decay_steps=kw.get('decay_steps', steps),
                 end_value=kw.get('end_value', 0.0),
             )
         elif name == 'warmup_exponential_decay':
@@ -720,13 +761,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 init_value=lr,
                 end_value=kw.get('end_value', 0.0),
                 power=kw.get('power', 1.0),
-                transition_steps=kw.get('transition_steps', self.max_iter),
+                transition_steps=kw.get('transition_steps', steps),
             )
         elif name == 'linear':
             return optax.linear_schedule(
                 init_value=lr,
                 end_value=kw.get('end_value', 0.0),
-                transition_steps=kw.get('transition_steps', self.max_iter),
+                transition_steps=kw.get('transition_steps', steps),
             )
         elif name == 'piecewise_constant':
             return optax.piecewise_constant_schedule(
@@ -738,7 +779,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             return optax.sgdr_schedule(
                 cosine_kwargs=kw.get('cosine_kwargs', [
                     {'init_value': 0.0, 'peak_value': lr, 'warmup_steps': 0,
-                     'decay_steps': self.max_iter, 'end_value': 0.0}
+                     'decay_steps': steps, 'end_value': 0.0}
                 ]),
             )
         else:
@@ -909,34 +950,65 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         raise NotImplementedError("Subclasses must implement _compute_loss")
 
     def _compute_loss_mp(self, params, X, y, proto_labels):
-        """Mixed-precision wrapper: cast params down, scale loss."""
+        """Mixed precision: the loss computed in 16 bits, scaled.
+
+        The parameters and the data are cast to the 16-bit type, so the
+        distances, the network and the loss are computed in it; the
+        gradients come back to the float32 parameters, which the optimizer
+        updates in float32.
+        """
         params_mp = jax.tree.map(lambda p: p.astype(self._mp_dtype), params)
-        return self._compute_loss(params_mp, X, y, proto_labels) * self._loss_scale
+        X_mp = X.astype(self._mp_dtype) if jnp.issubdtype(X.dtype, jnp.floating) else X
+        loss = self._compute_loss(params_mp, X_mp, y, proto_labels)
+        return loss.astype(jnp.float32) * self._loss_scale
 
     def _value_and_grad_fn(self, params, X, y, proto_labels):
         """Compute loss and gradients.
 
-        Supports optional mixed precision, gradient checkpointing (remat),
-        and custom VJP rules.
+        Supports optional mixed precision, gradient checkpointing and
+        custom VJP rules.
+
+        With ``mixed_precision='float16'`` the loss is multiplied by
+        2**15 before differentiation, so that small gradients do not
+        underflow in 16 bits, and the gradients are divided by it again.
+        If a gradient overflows with that factor, the step is computed
+        once more without it (the dynamic loss scaling of mixed-precision
+        training, reduced to two levels).
+
+        With ``gradient_checkpointing`` the layers of the network of the
+        models with a backbone are run in checkpointed segments (see
+        :func:`prosemble.models.lvqmln.checkpoint_layers`).
         """
-        # Select loss function
-        if getattr(self, '_use_custom_vjp', False):
+        from prosemble.models.lvqmln import checkpoint_layers
+
+        custom = getattr(self, '_use_custom_vjp', False)
+        if custom:
             loss_fn = self._custom_vjp_loss
         elif self._mp_dtype is not None:
             loss_fn = self._compute_loss_mp
         else:
             loss_fn = self._compute_loss
 
-        # Apply gradient checkpointing (recompute forward during backward)
-        if self.gradient_checkpointing and not getattr(self, '_use_custom_vjp', False):
-            loss_fn = jax.checkpoint(loss_fn)
+        with checkpoint_layers(self.gradient_checkpointing and not custom):
+            loss, grads = jax.value_and_grad(loss_fn)(params, X, y, proto_labels)
 
-        loss, grads = jax.value_and_grad(loss_fn)(params, X, y, proto_labels)
+            if self._mp_dtype is not None and not custom:
+                loss = loss / self._loss_scale
+                grads = jax.tree.map(lambda g: g / self._loss_scale, grads)
+                if self._loss_scale != 1.0:
+                    finite = jnp.all(jnp.asarray(
+                        [jnp.all(jnp.isfinite(g)) for g in jax.tree.leaves(grads)]))
 
-        # Unscale for mixed precision
-        if self._mp_dtype is not None and not getattr(self, '_use_custom_vjp', False):
-            loss = loss / self._loss_scale
-            grads = jax.tree.map(lambda g: g / self._loss_scale, grads)
+                    def unscaled(_):
+                        def fn(p, X, y, labels):
+                            p16 = jax.tree.map(lambda v: v.astype(self._mp_dtype), p)
+                            X16 = X.astype(self._mp_dtype) \
+                                if jnp.issubdtype(X.dtype, jnp.floating) else X
+                            return self._compute_loss(p16, X16, y, labels).astype(jnp.float32)
+                        return jax.value_and_grad(fn)(params, X, y, proto_labels)
+
+                    loss, grads = jax.lax.cond(
+                        finite, lambda _: (loss, grads), unscaled, None)
 
         return loss, grads
 
@@ -959,10 +1031,61 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             raise ValueError(
                 f"freeze_params names {unknown}, which {type(self).__name__} does "
                 f"not train. Its parameters are {sorted(params)}.")
+        if isinstance(optimizer, optax.GradientTransformationExtraArgs) \
+                and self._optimizer_spec == 'lbfgs':
+            # The line search evaluates the loss at whole parameter sets, so
+            # the optimizer has to see all of them: the gradients of the
+            # frozen entries are set to zero first. L-BFGS then never moves
+            # them, since their gradient differences and steps stay zero.
+            return optax.chain(
+                optax.masked(optax.set_to_zero(), {k: k in frozen for k in params}),
+                optimizer,
+            )
         return optax.chain(
             optax.masked(optimizer, {k: k not in frozen for k in params}),
             optax.masked(optax.set_to_zero(), {k: k in frozen for k in params}),
         )
+
+    def _opt_update(self, grads, opt_state, params, loss, X, y, proto_labels):
+        """One update of the optimizer.
+
+        Optimizers that take extra arguments (the line search of
+        ``'lbfgs'``) receive the loss, its gradient and the loss as a
+        function of the parameters on the same rows; the others ignore them.
+        """
+        import optax
+        optimizer = self._active_optimizer
+        if isinstance(optimizer, optax.GradientTransformationExtraArgs):
+            return optimizer.update(
+                grads, opt_state, params, value=loss, grad=grads,
+                value_fn=lambda p: self._compute_loss(p, X, y, proto_labels))
+        return optimizer.update(grads, opt_state, params)
+
+    def _matching_opt_state(self, fresh):
+        """The stored optimizer state when it fits the optimizer in use.
+
+        The state of the last training is reused when it has the structure
+        and the array shapes of ``fresh``, the state of the optimizer about
+        to be used. A loaded model holds the arrays of the saved state; they
+        are put into the structure of ``fresh`` when they match it. Otherwise
+        (another optimizer, other frozen parameters) training starts from
+        ``fresh``.
+        """
+        def same(a_leaves, b_leaves):
+            return len(a_leaves) == len(b_leaves) and all(
+                jnp.shape(a) == jnp.shape(b) and jnp.result_type(a) == jnp.result_type(b)
+                for a, b in zip(a_leaves, b_leaves))
+
+        fresh_leaves, treedef = jax.tree.flatten(fresh)
+        saved = getattr(self, '_opt_state', None)
+        if saved is not None:
+            saved_leaves, saved_def = jax.tree.flatten(saved)
+            if saved_def == treedef and same(saved_leaves, fresh_leaves):
+                return saved
+        leaves = getattr(self, '_saved_opt_leaves', None)
+        if leaves is not None and same(leaves, fresh_leaves):
+            return jax.tree.unflatten(treedef, leaves)
+        return fresh
 
     def _post_update(self, params):
         """Apply constraints after gradient update (e.g., normalize relevances).
@@ -1166,6 +1289,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self.n_iter_ = n_iter
         if opt_state is not None:
             self._opt_state = opt_state
+            self._saved_opt_leaves = None
         if val_loss_history is not None:
             self.val_loss_history_ = jnp.array(val_loss_history)
         if best_loss is not None:
@@ -1243,6 +1367,25 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         else:
             self._val_data = None
 
+        # Gradient accumulation averages the gradients of several
+        # mini-batches; in full-batch training every step sees the same data,
+        # and the loss would stay unchanged between the rare updates.
+        if self.gradient_accumulation_steps is not None \
+                and self.gradient_accumulation_steps > 1 and self.batch_size is None:
+            raise ValueError(
+                "gradient_accumulation_steps averages the gradients of several "
+                "mini-batches and needs batch_size. Without batch_size every "
+                "step sees all the data, so accumulating gives one update every "
+                f"{self.gradient_accumulation_steps} epochs and nothing else.")
+
+        # Length of the learning-rate schedules: optimizer updates, not epochs
+        n_rows = X.shape[0]
+        per_epoch = 1 if self.batch_size is None or self.batch_size >= n_rows \
+            else -(-n_rows // self.batch_size)
+        updates = self.max_iter * per_epoch
+        accumulate = self.gradient_accumulation_steps or 1
+        self._schedule_steps = max(-(-updates // accumulate), 1)
+
         # Initialize
         if resume:
             self._check_fitted()
@@ -1263,16 +1406,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self._active_optimizer = optimizer
 
         # Reuse optimizer state on resume, otherwise initialize fresh
-        if resume and hasattr(self, '_opt_state') and self._opt_state is not None:
-            fresh = self._active_optimizer.init(params)
-            saved_n = len(jax.tree.leaves(self._opt_state))
-            fresh_n = len(jax.tree.leaves(fresh))
-            if saved_n == fresh_n:
-                opt_state = self._opt_state
-            else:
-                opt_state = fresh
-        else:
-            opt_state = self._active_optimizer.init(params)
+        opt_state = self._active_optimizer.init(params)
+        if resume:
+            opt_state = self._matching_opt_state(opt_state)
 
         # Replicate params and optimizer state across devices
         if self._mesh is not None:
@@ -1312,11 +1448,14 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         params = self._get_resume_params({'prototypes': self.prototypes_})
         proto_labels = self.prototype_labels_
 
-        # Initialize optimizer if not yet available
-        if not hasattr(self, '_active_optimizer') or self._active_optimizer is None:
-            self._active_optimizer = self._optimizer
-        if not hasattr(self, '_opt_state') or self._opt_state is None:
-            self._opt_state = self._active_optimizer.init(params)
+        # The optimizer of the last fit, or, for a model that was loaded or
+        # whose settings were changed, the optimizer of its settings with
+        # the frozen parameters excluded
+        if getattr(self, '_active_optimizer', None) is None \
+                or self._active_optimizer is self._optimizer:
+            self._active_optimizer = self._freeze(self._optimizer, params)
+        self._opt_state = self._matching_opt_state(
+            self._active_optimizer.init(params))
 
         # Replicate params, optimizer state, and proto_labels for multi-device
         if self._mesh is not None:
@@ -1326,9 +1465,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         # Single gradient step
         loss, grads = self._value_and_grad_fn(params, X, y, proto_labels)
-        updates, self._opt_state = self._active_optimizer.update(
-            grads, self._opt_state, params
-        )
+        updates, self._opt_state = self._opt_update(
+            grads, self._opt_state, params, loss, X, y, proto_labels)
+        self._saved_opt_leaves = None
         params = optax.apply_updates(params, updates)
         params = self._post_update(params)
 
@@ -1404,7 +1543,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         loss_val, grads = self._value_and_grad_fn(params, X, y, proto_labels)
 
         # Apply optimizer update
-        updates, new_opt_state = self._active_optimizer.update(grads, opt_state, params)
+        updates, new_opt_state = self._opt_update(
+            grads, opt_state, params, loss_val, X, y, proto_labels)
         new_params = optax.apply_updates(params, updates)
 
         # Apply constraints
@@ -1571,7 +1711,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             loss_val, grads = self._value_and_grad_fn(
                 params, X_step, y_step, proto_labels
             )
-            updates, new_opt_state = self._active_optimizer.update(grads, opt_state, params)
+            updates, new_opt_state = self._opt_update(
+                grads, opt_state, params, loss_val, X_step, y_step, proto_labels)
             new_params = self._post_update(optax.apply_updates(params, updates))
             if guard.check(loss_val, params, new_params):
                 if math.isfinite(float(loss_val)):
@@ -1674,9 +1815,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                     loss_val, grads = self._value_and_grad_fn(
                         params_b, X_b, y_b, proto_labels
                     )
-                    updates, new_opt = self._active_optimizer.update(
-                        grads, opt_state_b, params_b
-                    )
+                    updates, new_opt = self._opt_update(
+                        grads, opt_state_b, params_b, loss_val, X_b, y_b, proto_labels)
                     new_params = optax.apply_updates(params_b, updates)
                     new_params = self._post_update(new_params)
                     return (new_params, new_opt), loss_val
@@ -1790,7 +1930,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 )
                 epoch_losses.append(float(loss_val))
 
-                updates, opt_state = self._active_optimizer.update(grads, opt_state, params)
+                updates, opt_state = self._opt_update(
+                    grads, opt_state, params, loss_val, X_batch, y_batch, proto_labels)
                 params = optax.apply_updates(params, updates)
                 params = self._post_update(params)
                 # Lookahead and the running average count updates of the
@@ -2182,12 +2323,10 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 jnp.asarray(data[f'__opt_state_{i}__'])
                 for i in range(n_leaves)
             ]
-            params = self._get_resume_params({'prototypes': self.prototypes_})
-            optimizer = self._freeze(self._optimizer, params)
-            skeleton = optimizer.init(params)
-            treedef = jax.tree.structure(skeleton)
-            if len(saved_leaves) == len(jax.tree.leaves(skeleton)):
-                self._opt_state = jax.tree.unflatten(treedef, saved_leaves)
+            # Put into the structure of the optimizer when training goes on
+            # (some models wrap the optimizer during fit).
+            self._saved_opt_leaves = saved_leaves
+            self._opt_state = None
 
     # --- Callback notifications ---
 

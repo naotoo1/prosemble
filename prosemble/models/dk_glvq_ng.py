@@ -28,6 +28,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.competitions import wtac
 from prosemble.core.kernel import kernel_distance_squared_per_proto
+from prosemble.core.losses import glvq_mu
 
 
 @jit
@@ -304,7 +305,7 @@ class DKGLVQ_NG(SupervisedPrototypeModel):
             dm - jax.lax.stop_gradient(dm))
 
         # GLVQ mu for each (sample, prototype) pair
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)
+        mu = glvq_mu(distances, dm[:, None])
 
         # Apply transfer function
         from prosemble.core.activations import sigmoid_beta

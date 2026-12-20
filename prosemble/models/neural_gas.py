@@ -73,15 +73,25 @@ class NeuralGas(UnsupervisedPrototypeModel):
     distance_fn : callable, optional
         Distance function.
     callbacks : list, optional
-        Callback objects.
+        Callback objects. Each is called with ``on_fit_start(model, X)``,
+        with ``on_iteration_end(model, info)`` after every epoch and with
+        ``on_fit_end(model, info)``; ``info`` holds ``prototypes``,
+        ``iteration`` (from 0), ``loss`` and ``max_iter``.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
         but runs all max_iter iterations even after convergence).
         If False, use a Python for-loop with true early stopping.
+        ``patience``, ``restore_best`` and callbacks always use the Python
+        loop.
     patience : int, optional
-        Epochs with no improvement before early stopping. Default: None.
+        Stop when none of the last ``patience`` epochs recorded an energy
+        (``loss_history_``) below the lowest one before them. Default: None.
     restore_best : bool
-        If True, restore parameters from the lowest-loss epoch. Default: False.
+        If True, end with the prototypes of the lowest energy in
+        ``loss_history_``, the prototypes an epoch started from, and keep
+        that energy in ``best_loss_``. The range :math:`\\lambda` shrinks
+        during training, so this compares energies of different ranges.
+        Default: False.
     update : {'online', 'batch'}
         ``'online'`` (default) is the update of the reference: every
         sample moves the prototypes once, and the step size and the
@@ -272,7 +282,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
 
         lambda_init_val = self.lambda_init if self.lambda_init else self.n_prototypes / 2.0
 
-        if self.use_scan:
+        if self.use_scan and not self._python_loop_needed():
             return self._fit_with_scan(X, prototypes, lambda_init_val, keys)
         else:
             return self._fit_with_python_loop(X, prototypes, lambda_init_val, keys)
@@ -299,20 +309,40 @@ class NeuralGas(UnsupervisedPrototypeModel):
         # the stopping test keeps the scale it always had: the sum over all
         # samples, without the normalisation of the recorded energy
         totals = []
+        best_loss = None
+        best_prototypes = None
+        self._notify_fit_start(X)
 
         for t in range(self.max_iter):
+            start = prototypes
             prototypes, energy, total = epoch(
                 prototypes, X, jnp.asarray(t), keys[t], lambda_init)
             loss_history.append(float(energy))
             totals.append(float(total))
 
+            # the energy of an epoch is that of the prototypes it started from
+            if self.restore_best and (best_loss is None or loss_history[-1] < best_loss):
+                best_loss = loss_history[-1]
+                best_prototypes = start
+
+            self._notify_epoch(prototypes, t, loss_history[-1])
+
             if t > 0 and abs(totals[-1] - totals[-2]) < self.epsilon:
                 break
+            if self.patience is not None and self._check_patience(loss_history, self.patience):
+                break
+
+        if self.restore_best and best_prototypes is not None:
+            prototypes = best_prototypes
+            self.best_loss_ = best_loss
 
         self.prototypes_ = prototypes
         self.n_iter_ = t + 1
         self.loss_ = loss_history[-1]
         self.loss_history_ = jnp.array(loss_history)
+        self._notify_end(
+            prototypes, t,
+            best_loss if best_prototypes is not None else loss_history[-1])
         return self
 
     def _get_hyperparams(self):

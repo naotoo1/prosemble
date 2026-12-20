@@ -1,7 +1,8 @@
 """Callbacks: code that runs at the start, after every epoch and at the end of training.
 
-For the clustering models and for the supervised models that train by
-gradient steps. :class:`AccuracyHistory` records the accuracy of a
+For the clustering models, the topology models (neural gas and the
+self-organising maps) and the supervised models that train by gradient
+steps. :class:`AccuracyHistory` records the accuracy of a
 classifier after every epoch.
 """
 

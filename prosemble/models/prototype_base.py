@@ -2367,15 +2367,25 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
     distance_fn : callable, optional
         Distance function.
     callbacks : list, optional
-        Callback objects.
+        Callback objects. Each one is called with ``on_fit_start(model, X)``
+        before training, ``on_iteration_end(model, info)`` after every
+        epoch and ``on_fit_end(model, info)`` at the end. ``info`` holds
+        ``prototypes``, ``iteration`` (counted from 0), ``loss`` (the loss
+        recorded for that epoch in ``loss_history_``) and ``max_iter``.
+        Callbacks make the model train in the Python loop.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
         but runs all max_iter iterations even after convergence).
         If False, use a Python for-loop with true early stopping.
+        ``patience``, ``restore_best`` and callbacks always use the Python
+        loop.
     patience : int, optional
-        Epochs with no improvement before early stopping. Default: None.
+        Stop when none of the last ``patience`` epochs recorded a loss below
+        the lowest one before them. Default: None.
     restore_best : bool
-        If True, restore parameters from the lowest-loss epoch. Default: False.
+        If True, end with the prototypes of the lowest loss in
+        ``loss_history_``; that loss is kept in ``best_loss_``.
+        Default: False.
     """
 
     def __init__(
@@ -2576,3 +2586,30 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
     def _notify_fit_end(self, info):
         for cb in self._callbacks:
             cb.on_fit_end(self, info)
+
+    def _python_loop_needed(self):
+        """True when training has to run one epoch at a time in Python.
+
+        Callbacks, ``patience`` and ``restore_best`` act between epochs,
+        which the compiled ``lax.scan`` loop does not stop at.
+        """
+        return bool(self._callbacks) or self.patience is not None or self.restore_best
+
+    def _build_info(self, prototypes, iteration, loss):
+        """Info dict for the callbacks."""
+        return {
+            'prototypes': prototypes,
+            'iteration': int(iteration),
+            'loss': float(loss),
+            'max_iter': self.max_iter,
+        }
+
+    def _notify_epoch(self, prototypes, iteration, loss):
+        """Tell the callbacks that an epoch has ended."""
+        if self._callbacks:
+            self._notify_iteration(self._build_info(prototypes, iteration, loss))
+
+    def _notify_end(self, prototypes, iteration, loss):
+        """Tell the callbacks that training has ended."""
+        if self._callbacks:
+            self._notify_fit_end(self._build_info(prototypes, iteration, loss))

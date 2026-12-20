@@ -36,6 +36,7 @@ import numpy as np
 import optax
 from jax.scipy.special import gammaln, logsumexp
 
+from prosemble.core.input_checks import InputCheckMixin
 from prosemble.core.quantization import QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.soft_dtw import soft_dtw, soft_dtw_matrix
@@ -231,7 +232,7 @@ def kmedoids(D, k, rng, n_iter=20):
 # Model
 # ----------------------------------------------------------------------
 
-class OCAlignmentDensity(SerializationMixin, QuantizationMixin):
+class OCAlignmentDensity(SerializationMixin, QuantizationMixin, InputCheckMixin):
     """One-class density model of time series under monotone alignment.
 
     Fitted to normal series only. :meth:`score_samples` is the log density

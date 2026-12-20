@@ -17,9 +17,10 @@ from jax import jit
 from jax import lax
 
 from prosemble.core.distance import batch_squared_euclidean
+from prosemble.core.input_checks import InputCheckMixin
 
 
-class SOM:
+class SOM(InputCheckMixin):
     """
     Self-Organizing Maps (SOM) with JAX
 

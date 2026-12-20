@@ -16,9 +16,10 @@ import jax.numpy as jnp
 from jax import jit
 
 from prosemble.core.distance import batch_squared_euclidean
+from prosemble.core.input_checks import InputCheckMixin
 
 
-class KNN:
+class KNN(InputCheckMixin):
     """
     K-Nearest Neighbors (KNN) with JAX
 

@@ -75,11 +75,19 @@ class RiemannianNeuralGas(UnsupervisedPrototypeModel):
     distance_fn : callable, optional
         Distance function.
     callbacks : list, optional
-        Callback objects.
+        Callback objects. Each is called with ``on_fit_start(model, X)``,
+        with ``on_iteration_end(model, info)`` after every epoch and with
+        ``on_fit_end(model, info)``; ``info`` holds ``prototypes``,
+        ``iteration`` (from 0), ``loss`` and ``max_iter``.
     patience : int, optional
-        Epochs with no improvement before early stopping. Default: None.
+        Stop when none of the last ``patience`` epochs recorded an energy
+        (``loss_history_``) below the lowest one before them. Default: None.
     restore_best : bool
-        If True, restore parameters from the lowest-loss epoch. Default: False.
+        If True, end with the prototypes of the lowest energy in
+        ``loss_history_``, the prototypes the epoch started from, and keep
+        that energy in ``best_loss_``. The range :math:`\\lambda` shrinks
+        during training, so this compares energies of different ranges.
+        Default: False.
     update : {'online', 'batch'}
         ``'online'`` (default) is the update of the reference: every
         sample moves the prototypes once, and the step size and the
@@ -289,6 +297,9 @@ class RiemannianNeuralGas(UnsupervisedPrototypeModel):
         # the stopping test keeps the scale it always had: the sum over all
         # samples, without the normalisation of the recorded energy
         unnormalised = []
+        best_loss = None
+        best_prototypes = None
+        self._notify_fit_start(X)
 
         for t in range(self.max_iter):
             if online:
@@ -306,6 +317,9 @@ class RiemannianNeuralGas(UnsupervisedPrototypeModel):
             # Energy of the prototypes this epoch starts from
             loss_history.append(float(self._energy(h, distances, lam_t)))
             unnormalised.append(float(jnp.sum(h * distances)))
+            if self.restore_best and (best_loss is None or loss_history[-1] < best_loss):
+                best_loss = loss_history[-1]
+                best_prototypes = prototypes
 
             if online:
                 key, subkey = jax.random.split(key)
@@ -318,15 +332,26 @@ class RiemannianNeuralGas(UnsupervisedPrototypeModel):
                 prototypes = self._apply_updates(
                     prototypes, tangent_updates, lr_t)
 
+            self._notify_epoch(prototypes, t, loss_history[-1])
+
             # Convergence check
             if t > 0 and abs(unnormalised[-1] - unnormalised[-2]) < self.epsilon:
                 break
+            if self.patience is not None and self._check_patience(loss_history, self.patience):
+                break
+
+        if self.restore_best and best_prototypes is not None:
+            prototypes = best_prototypes
+            self.best_loss_ = best_loss
 
         self.prototypes_ = prototypes
         self.n_iter_ = t + 1
         self.loss_ = loss_history[-1]
         self.loss_history_ = jnp.array(loss_history)
         self.adjacency_ = self.topology(X)
+        self._notify_end(
+            prototypes, t,
+            best_loss if best_prototypes is not None else loss_history[-1])
         return self
 
     def topology(self, X):
@@ -372,6 +397,35 @@ class RiemannianNeuralGas(UnsupervisedPrototypeModel):
         X = jnp.asarray(X, dtype=jnp.float32)
         distances = self._compute_distance_matrix(X, self.prototypes_)
         return jnp.argmin(distances, axis=1)
+
+    def export_predict(self, batch_size=1):
+        """Export the JIT-compiled :meth:`predict` for deployment.
+
+        The exported function takes points of the shape of the prototypes,
+        ``(batch_size, *point_shape)``, and assigns each to the prototype
+        of the smallest geodesic distance, as :meth:`predict` does.
+
+        Parameters
+        ----------
+        batch_size : int
+            Fixed input batch size.
+
+        Returns
+        -------
+        exported : jax.export.Exported
+        """
+        from jax import export as jax_export
+
+        self._check_fitted()
+        prototypes = self.prototypes_
+
+        @jax.jit
+        def predict_fn(X):
+            return jnp.argmin(self._compute_distance_matrix(X, prototypes), axis=1)
+
+        input_spec = jax.ShapeDtypeStruct(
+            (batch_size,) + tuple(prototypes.shape[1:]), jnp.float32)
+        return jax_export.export(predict_fn)(input_spec)
 
     def transform(self, X):
         """Compute geodesic distance matrix to all prototypes.

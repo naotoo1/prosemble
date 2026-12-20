@@ -53,9 +53,13 @@ class KIPCM(FuzzyClusteringBase):
     distance_fn : callable, optional
         Pairwise distance function. Default: squared Euclidean.
     patience : int, optional
-        Epochs with no improvement before early stopping. Default: None.
+        Stop a phase when none of the last ``patience`` objectives of the
+        phase (its starting objective included) is below the lowest one
+        before them. Applies to each of the two phases. Default: None.
     restore_best : bool
-        If True, restore centroids from the lowest-objective epoch.
+        If True, each phase ends with the state of its lowest objective
+        after an iteration, and the second phase starts from that of the
+        first. ``best_loss_`` holds the lowest objective of the last phase.
         Default: False.
     plot_steps : bool
         Whether to visualize clustering progress. Default: False.
@@ -215,12 +219,25 @@ class KIPCM(FuzzyClusteringBase):
         initial_objective = self._compute_objective(X, U_init, T_init, centroids_init, gamma_init)
         state = KIPCMState(centroids_init, U_init, T_init, gamma_init, initial_objective, 0, False, phase)
         states_history = [state]
+        objectives = [float(state.objective)]
+        best_state = None
+        best_obj = float('inf')
         for i in range(self.max_iter):
             self._notify_iteration(self._build_info(state, state.iteration))
             state = self._iteration_step(state, X)
             states_history.append(state)
+            obj = float(state.objective)
+            objectives.append(obj)
+            if self.restore_best and obj < best_obj:
+                best_obj = obj
+                best_state = state
             if state.converged:
                 break
+            if self.patience is not None and self._check_patience(objectives, self.patience):
+                break
+        if self.restore_best and best_state is not None:
+            state = best_state
+            self.best_loss_ = best_obj
         return state, states_history
 
     def fit(self, X: chex.Array, initial_centroids=None, resume=False) -> Self:

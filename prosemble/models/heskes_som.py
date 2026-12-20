@@ -87,15 +87,24 @@ class HeskesSOM(UnsupervisedPrototypeModel):
     distance_fn : callable, optional
         Distance function.
     callbacks : list, optional
-        Callback objects.
+        Callback objects. Each is called with ``on_fit_start(model, X)``,
+        with ``on_iteration_end(model, info)`` after every epoch and with
+        ``on_fit_end(model, info)``; ``info`` holds ``prototypes``,
+        ``iteration`` (from 0), ``loss`` and ``max_iter``.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
         but runs all max_iter iterations even after convergence).
         If False, use a Python for-loop with true early stopping.
+        ``patience``, ``restore_best`` and callbacks always use the Python
+        loop.
     patience : int, optional
-        Epochs with no improvement before early stopping. Default: None.
+        Stop when none of the last ``patience`` epochs recorded a loss (the
+        Heskes energy, ``loss_history_``) below the lowest one before them.
+        Default: None.
     restore_best : bool
-        If True, restore parameters from the lowest-loss epoch. Default: False.
+        If True, end with the prototypes of the lowest loss in
+        ``loss_history_``, the prototypes the epoch started from, and keep
+        that loss in ``best_loss_``. Default: False.
     """
 
     def __init__(self, grid_height=10, grid_width=10,
@@ -224,7 +233,7 @@ class HeskesSOM(UnsupervisedPrototypeModel):
             (grid_pos[:, None, :] - grid_pos[None, :, :]) ** 2, axis=2
         )
 
-        if self.use_scan and self.patience is None and not self.restore_best:
+        if self.use_scan and not self._python_loop_needed():
             return self._fit_with_scan(
                 X, prototypes, grid_dist_sq, sigma_init_val
             )
@@ -255,9 +264,11 @@ class HeskesSOM(UnsupervisedPrototypeModel):
         loss_history = []
         best_loss = None
         best_prototypes = None
+        self._notify_fit_start(X)
 
         # Neighborhood matrix: h(k, c)
         for t in range(self.max_iter):
+            start = prototypes
             frac = t / max(self.max_iter - 1, 1)
             sigma_t = sigma_init_val * (
                 self.sigma_final / sigma_init_val
@@ -282,9 +293,12 @@ class HeskesSOM(UnsupervisedPrototypeModel):
             energy = float(jnp.sum(h_weights * distances))
             loss_history.append(energy)
 
+            # the loss of an epoch is that of the prototypes it started from
             if self.restore_best and (best_loss is None or energy < best_loss):
                 best_loss = energy
-                best_prototypes = prototypes
+                best_prototypes = start
+
+            self._notify_epoch(prototypes, t, energy)
 
             if t > 0 and abs(loss_history[-1] - loss_history[-2]) < self.epsilon:
                 break
@@ -299,6 +313,9 @@ class HeskesSOM(UnsupervisedPrototypeModel):
         self.n_iter_ = t + 1
         self.loss_ = loss_history[-1]
         self.loss_history_ = jnp.array(loss_history)
+        self._notify_end(
+            prototypes, t,
+            best_loss if best_prototypes is not None else loss_history[-1])
         return self
 
     def bmu_map(self, X):

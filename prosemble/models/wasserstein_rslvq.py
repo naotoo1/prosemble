@@ -63,6 +63,12 @@ class WRSLVQ(SoftAssignmentMixin, WGLVQ):
     rejection_confidence : float, optional
         Minimum class posterior for ``predict_with_rejection``.
         Default: None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class with the largest
+        posterior (``'posterior'``, default) or the class of the nearest
+        prototype (``'nearest'``). Rejection keeps that label;
+        ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -148,7 +154,8 @@ class WRSLVQ(SoftAssignmentMixin, WGLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 decision_rule='posterior'):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -164,7 +171,8 @@ class WRSLVQ(SoftAssignmentMixin, WGLVQ):
             lookahead=lookahead, mixed_precision=mixed_precision,
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
-        self._setup_soft(sigma, adapt_sigma, rejection_confidence)
+        self._setup_soft(sigma, adapt_sigma, rejection_confidence,
+                         decision_rule)
 
     def _wasserstein_distances(self, params, X):
         return wasserstein2_distance_matrix(

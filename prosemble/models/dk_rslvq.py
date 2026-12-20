@@ -70,6 +70,12 @@ class DKRSLVQ(SoftAssignmentMixin, DKGLVQ):
     rejection_confidence : float, optional
         Minimum class posterior for ``predict_with_rejection``.
         Default: None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class with the largest
+        posterior (``'posterior'``, default) or the class of the nearest
+        prototype (``'nearest'``). Rejection keeps that label;
+        ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     sigma_init : str or float
         Initialisation of the kernel bandwidths :math:`\\gamma_k`.
         'median' (default): per-class median distance from the prototype
@@ -164,7 +170,8 @@ class DKRSLVQ(SoftAssignmentMixin, DKGLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 decision_rule='posterior'):
         super().__init__(
             sigma_init=sigma_init, sigma_min=sigma_min,
             n_prototypes_per_class=n_prototypes_per_class,
@@ -181,7 +188,8 @@ class DKRSLVQ(SoftAssignmentMixin, DKGLVQ):
             lookahead=lookahead, mixed_precision=mixed_precision,
             gradient_checkpointing=gradient_checkpointing, devices=devices,
         )
-        self._setup_soft(sigma, adapt_sigma, rejection_confidence)
+        self._setup_soft(sigma, adapt_sigma, rejection_confidence,
+                         decision_rule)
 
     def _params_kernel_exponent(self, params, X):
         """Exponents of the Gaussian kernel, :math:`\\|x - w_k\\|^2 /

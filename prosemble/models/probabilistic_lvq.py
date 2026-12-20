@@ -18,12 +18,13 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
+from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rule
 from prosemble.core.losses import (
     gaussian_mixture_class_proba, nllr_loss, rslvq_loss,
 )
 
 
-class SLVQ(SupervisedPrototypeModel):
+class SLVQ(DecisionRuleMixin, SupervisedPrototypeModel):
     """Soft Learning Vector Quantization.
 
     Uses Gaussian mixture probabilities:
@@ -46,6 +47,12 @@ class SLVQ(SupervisedPrototypeModel):
         Minimum class probability for a confident prediction (0 to 1).
         Samples below this threshold are rejected (labeled -1) when using
         ``predict_with_rejection()``. Default is None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class of the nearest prototype
+        (``'nearest'``, default, the rule of the original method) or the
+        class with the largest posterior (``'posterior'``). Rejection keeps
+        that label; ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -137,7 +144,7 @@ class SLVQ(SupervisedPrototypeModel):
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
-                 **kwargs):
+                 decision_rule='nearest', **kwargs):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -156,6 +163,7 @@ class SLVQ(SupervisedPrototypeModel):
         )
         self.sigma = sigma
         self.rejection_confidence = rejection_confidence
+        self.decision_rule = check_decision_rule(decision_rule)
 
     def _compute_loss(self, params, X, y, proto_labels):
         distances = self.distance_fn(X, params['prototypes'])
@@ -182,33 +190,6 @@ class SLVQ(SupervisedPrototypeModel):
         return gaussian_mixture_class_proba(
             distances, self.prototype_labels_, self.n_classes_, self.sigma)
 
-    def predict_with_rejection(self, X, confidence=None):
-        """Predict with rejection option.
-
-        Samples whose maximum class probability is below the confidence
-        threshold are assigned label -1 (rejected / "I don't know").
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-        confidence : float, optional
-            Override the model's rejection_confidence for this call.
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-            Predicted labels, or -1 for rejected samples.
-        """
-        self._check_fitted()
-        threshold = confidence if confidence is not None else self.rejection_confidence
-        if threshold is None:
-            return self.predict(X)
-
-        X = jnp.asarray(X, dtype=jnp.float32)
-        proba = self.predict_proba(X)
-        max_proba = jnp.max(proba, axis=1)
-        preds = jnp.argmax(proba, axis=1)
-        return jnp.where(max_proba >= threshold, self._decode_y(preds), -1)
 
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
@@ -217,7 +198,7 @@ class SLVQ(SupervisedPrototypeModel):
         return hp
 
 
-class RSLVQ(SupervisedPrototypeModel):
+class RSLVQ(DecisionRuleMixin, SupervisedPrototypeModel):
     """Robust Soft Learning Vector Quantization.
 
     Like SLVQ but with a more robust denominator:
@@ -234,6 +215,12 @@ class RSLVQ(SupervisedPrototypeModel):
         Minimum class probability for a confident prediction (0 to 1).
         Samples below this threshold are rejected (labeled -1) when using
         ``predict_with_rejection()``. Default is None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class of the nearest prototype
+        (``'nearest'``, default, the rule of the original method) or the
+        class with the largest posterior (``'posterior'``). Rejection keeps
+        that label; ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -325,7 +312,7 @@ class RSLVQ(SupervisedPrototypeModel):
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
-                 **kwargs):
+                 decision_rule='nearest', **kwargs):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -344,6 +331,7 @@ class RSLVQ(SupervisedPrototypeModel):
         )
         self.sigma = sigma
         self.rejection_confidence = rejection_confidence
+        self.decision_rule = check_decision_rule(decision_rule)
 
     def _compute_loss(self, params, X, y, proto_labels):
         distances = self.distance_fn(X, params['prototypes'])
@@ -370,33 +358,6 @@ class RSLVQ(SupervisedPrototypeModel):
         return gaussian_mixture_class_proba(
             distances, self.prototype_labels_, self.n_classes_, self.sigma)
 
-    def predict_with_rejection(self, X, confidence=None):
-        """Predict with rejection option.
-
-        Samples whose maximum class probability is below the confidence
-        threshold are assigned label -1 (rejected / "I don't know").
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-        confidence : float, optional
-            Override the model's rejection_confidence for this call.
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-            Predicted labels, or -1 for rejected samples.
-        """
-        self._check_fitted()
-        threshold = confidence if confidence is not None else self.rejection_confidence
-        if threshold is None:
-            return self.predict(X)
-
-        X = jnp.asarray(X, dtype=jnp.float32)
-        proba = self.predict_proba(X)
-        max_proba = jnp.max(proba, axis=1)
-        preds = jnp.argmax(proba, axis=1)
-        return jnp.where(max_proba >= threshold, self._decode_y(preds), -1)
 
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()

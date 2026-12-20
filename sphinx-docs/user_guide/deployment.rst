@@ -38,21 +38,20 @@ For the supervised models the file holds ``n_prototypes_per_class``,
 ``max_iter``, ``lr``, ``epsilon``, ``convergence_epochs``,
 ``random_seed``, ``margin``, ``mixed_precision``, the initializer when it
 was given by name, the settings of the model's own family (for example
-``beta`` or ``latent_dim``) and the distance. It does not hold the other
-training settings: ``optimizer``, ``batch_size``, ``patience``,
-``class_weight``, ``freeze_params``, ``callbacks``, ``transfer_fn``,
-``lr_scheduler`` and ``lr_scheduler_kwargs``, ``restore_best``,
-``ema_decay``, ``lookahead``, ``gradient_accumulation_steps``,
-``gradient_checkpointing``, ``use_scan`` and ``devices``. A loaded model
-predicts as the saved one did, but if you train it further it uses the
-defaults for these unless you set them again. This matters most for
-``transfer_fn``, which is part of the loss: a model trained with
-``sigmoid_beta`` goes on with the identity after ``load`` unless you set
-it again.
+``beta`` or ``latent_dim``), the distance and ``transfer_fn``. It also
+holds the training settings ``optimizer``, ``lr_scheduler``,
+``lr_scheduler_kwargs``, ``batch_size``, ``patience``, ``restore_best``,
+``class_weight``, ``freeze_params``, ``ema_decay``, ``lookahead``,
+``gradient_accumulation_steps``, ``gradient_checkpointing`` and
+``use_scan``, so a loaded model trains on as the saved one did. A
+setting that is not plain data, such as an optimizer built with optax,
+cannot be written to the file: ``save`` names it in a warning, and the
+loaded model uses the default unless you set it again. ``callbacks`` and
+``devices`` belong to the session and are not saved.
 
 .. code-block:: python
 
-   loaded.set_params(optimizer='sgd', batch_size=32)
+   loaded.set_params(callbacks=[my_callback])   # not saved in the file
    loaded.fit(X_train, y_train, resume=True)
 
 For the supervised models the file also holds the state of the optimizer

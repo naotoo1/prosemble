@@ -122,6 +122,39 @@ Unreleased
 
 **Fixes**
 
+* ``optimizer='lbfgs'`` failed in every training loop, because its line
+  search needs the loss and a way to evaluate it, which the update was
+  not given. It now trains, also with ``freeze_params``, where the frozen
+  entries are zeroed before the line search.
+* A learning-rate schedule counted optimizer updates but had the length
+  ``max_iter``, which is the number of epochs. With mini-batches a decay
+  reached its end within the first epochs and the remaining epochs ran
+  at the final rate. The default length is now the number of updates of
+  the training.
+* ``gradient_accumulation_steps`` without ``batch_size`` only divided the
+  number of updates, because every step saw the same data. It now raises
+  a ValueError.
+* ``fit(resume=True)`` after ``set_params(freeze_params=...)``, and
+  ``fit(resume=True)`` of a loaded one-class soft model (OCDKRSLVQ,
+  OCWRSLVQ), failed with an optimizer state of the wrong structure. The
+  saved state is now matched to the optimizer of the new fit and a fresh
+  state is used when it does not fit.
+* ``save`` kept neither the training settings nor ``transfer_fn``: a
+  loaded model trained with the defaults (``partial_fit`` moved frozen
+  parameters) and lost its transfer function. Both are now in the file;
+  a setting that is not plain data is named in a warning.
+* ``mixed_precision`` cast only the parameters, so most of the computation
+  stayed in float32, and image models failed with a type error. The data
+  is now cast as well. The GLVQ ratio ``(d_a - d_b) / (d_a + d_b)`` is
+  formed in float32 (:func:`prosemble.core.losses.glvq_mu`), because its
+  guard ``1e-10`` is zero in float16 and two zero distances gave NaN;
+  results in float32 are unchanged up to the last digit. A float16 step
+  whose scaled gradient overflows is computed again without the scale.
+* ``gradient_checkpointing`` checkpointed the loss as a whole, which keeps
+  every activation for the backward pass and saved no memory. The
+  network layers are now run in segments of about sqrt(L) layers; for
+  16 layers of width 512 the temporary memory of a training step falls
+  from 696 MB to 328 MB.
 * ``patience`` waited for one epoch, whatever its value: training ended
   at the first epoch that did not improve on the epoch before, so
   ``patience=5`` and ``patience=50`` stopped at the same epoch as the

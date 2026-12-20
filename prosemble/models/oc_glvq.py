@@ -45,6 +45,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.initializers import stratified_selection_init
 from prosemble.core.activations import sigmoid_beta
+from prosemble.core.losses import glvq_mu
 
 
 def _voronoi_mean_distances(dists, n_protos):
@@ -303,7 +304,7 @@ class OCGLVQ(SupervisedPrototypeModel):
         s = jnp.where(y == self._target_label, 1.0, -1.0)
 
         # OC-GLVQ mu: s * (d - theta) / (d + theta)
-        mu = s * (d_nearest - theta_nearest) / (d_nearest + theta_nearest + 1e-10)
+        mu = s * glvq_mu(d_nearest, theta_nearest)
 
         # Apply transfer function
         transfer = self.transfer_fn or sigmoid_beta
@@ -344,7 +345,7 @@ class OCGLVQ(SupervisedPrototypeModel):
         theta_nearest = self.thetas_[nearest_idx]
 
         # mu from target perspective (no sign flip)
-        mu = (d_nearest - theta_nearest) / (d_nearest + theta_nearest + 1e-10)
+        mu = glvq_mu(d_nearest, theta_nearest)
         # 1 - sigmoid: d < theta → score > 0.5, d > theta → score < 0.5
         return 1.0 - jax.nn.sigmoid(self.beta * mu)
 

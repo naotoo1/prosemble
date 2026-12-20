@@ -24,6 +24,7 @@ References
 
 import jax.numpy as jnp
 import numpy as np
+from prosemble.core.losses import glvq_mu
 
 
 REJECT_LABEL = -1
@@ -93,7 +94,7 @@ class RejectOptionMixin:
         d_minus = jnp.min(jnp.where(~same_mask, distances, INF), axis=1)
 
         # Confidence = (d_minus - d_plus) / (d_minus + d_plus + eps)
-        confidence = (d_minus - d_plus) / (d_minus + d_plus + 1e-10)
+        confidence = glvq_mu(d_minus, d_plus)
         return confidence
 
     def predict_with_rejection(self, X, threshold=0.0):

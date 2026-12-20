@@ -68,6 +68,21 @@ def _get_dp_dm_with_indices(distances, target_labels, prototype_labels):
     return dp, dm, wp, wm
 
 
+def glvq_mu(d_a, d_b, eps=1e-10):
+    r"""The relative distance difference :math:`(d_a - d_b) / (d_a + d_b)`.
+
+    The GLVQ classifier function :math:`\mu`, with ``eps`` added to the
+    denominator so that two zero distances give 0. It is computed in at
+    least float32: under ``mixed_precision='float16'`` the distances come
+    in 16 bits, where ``eps = 1e-10`` rounds to 0 and two zero distances
+    would give 0/0. For float32 and float64 inputs nothing changes.
+    """
+    dtype = jnp.promote_types(jnp.result_type(d_a, d_b), jnp.float32)
+    d_a = jnp.asarray(d_a, dtype)
+    d_b = jnp.asarray(d_b, dtype)
+    return (d_a - d_b) / (d_a + d_b + eps)
+
+
 # --- GLVQ Loss ---
 
 @jit
@@ -91,7 +106,7 @@ def glvq_loss(distances, target_labels, prototype_labels,
         Mean loss over samples.
     """
     dp, dm = _get_dp_dm(distances, target_labels, prototype_labels)
-    mu = (dp - dm) / (dp + dm + 1e-10)
+    mu = glvq_mu(dp, dm)
     return jnp.mean(mu + margin)
 
 
@@ -117,7 +132,7 @@ def glvq_loss_with_transfer(distances, target_labels, prototype_labels,
     scalar
     """
     dp, dm = _get_dp_dm(distances, target_labels, prototype_labels)
-    mu = (dp - dm) / (dp + dm + 1e-10)
+    mu = glvq_mu(dp, dm)
     return jnp.mean(transfer_fn(mu + margin, beta))
 
 

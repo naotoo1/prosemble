@@ -371,7 +371,7 @@ class TestModelUpdateRule:
         spd = SPD(3)
         X, y = _data(spd)
         model = RiemannianSRNG(manifold=spd, max_iter=12, lr=0.05,
-                               gradient_accumulation_steps=3)
+                               gradient_accumulation_steps=3, batch_size=8)
         model.fit(X, y)
         protos = model.prototypes_.reshape(-1, 3, 3)
         assert all(bool(spd.belongs(p)) for p in protos)

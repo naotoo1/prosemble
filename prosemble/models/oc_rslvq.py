@@ -36,6 +36,7 @@ import jax.numpy as jnp
 
 from prosemble.models.oc_glvq import OCGLVQ
 from prosemble.core.activations import sigmoid_beta
+from prosemble.core.losses import glvq_mu
 
 
 class OCRSLVQ(OCGLVQ):
@@ -194,9 +195,7 @@ class OCRSLVQ(OCGLVQ):
 
         # Per-prototype OC mu
         s = jnp.where(y == self._target_label, 1.0, -1.0)
-        mu = s[:, None] * (distances - thetas[None, :]) / (
-            distances + thetas[None, :] + 1e-10
-        )
+        mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
         # Weighted sigmoid loss
         transfer = self.transfer_fn or sigmoid_beta
@@ -228,9 +227,7 @@ class OCRSLVQ(OCGLVQ):
         weights = weights / jnp.sum(weights, axis=1, keepdims=True)
 
         # Per-prototype mu (from target perspective)
-        mu = (distances - self.thetas_[None, :]) / (
-            distances + self.thetas_[None, :] + 1e-10
-        )
+        mu = glvq_mu(distances, self.thetas_[None, :])
         # Weighted score
         weighted_mu = jnp.sum(weights * mu, axis=1)
         return 1.0 - jax.nn.sigmoid(self.beta * weighted_mu)

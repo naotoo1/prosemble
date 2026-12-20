@@ -30,6 +30,7 @@ from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.competitions import wtac
 from prosemble.models.riemannian_srng import _check_log_map, _check_tangent_norm, _tangent
+from prosemble.core.losses import glvq_mu
 
 
 class RiemannianDKGMLVQ(RiemannianSRNG):
@@ -310,7 +311,7 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         dm = jnp.min(d_diff, axis=1)
 
         # 7. GLVQ mu
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)
+        mu = glvq_mu(distances, dm[:, None])
 
         # 8. Transfer function
         transfer = self.transfer_fn or sigmoid_beta

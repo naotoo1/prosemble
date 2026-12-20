@@ -29,6 +29,7 @@ from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.competitions import wtac
 from prosemble.core.distance import tangent_residual
+from prosemble.core.losses import glvq_mu
 
 
 class RiemannianDKSTNG(RiemannianSTNG):
@@ -310,7 +311,7 @@ class RiemannianDKSTNG(RiemannianSTNG):
         dm = jax.lax.stop_gradient(dm) + self.lr_ratio * (
             dm - jax.lax.stop_gradient(dm))
 
-        mu = (distances - dm[:, None]) / (distances + dm[:, None] + 1e-10)
+        mu = glvq_mu(distances, dm[:, None])
 
         transfer = self.transfer_fn or sigmoid_beta
         cost = transfer(mu + self.margin, self.beta)

@@ -96,13 +96,17 @@ Mixed Precision
 ---------------
 
 Supervised models accept ``mixed_precision='bfloat16'`` or ``'float16'``.
-With it, the parameters are rounded to the 16-bit type before each loss
-evaluation, and the stored parameters stay in float32. The data stay in
-float32, so JAX carries out the distance and loss arithmetic in float32.
-The option therefore trains with rounded parameters but does not make
-training faster or use less memory. With ``'float16'`` the loss is
-multiplied by 2\ :sup:`15` before differentiation and the gradients are
-divided by the same factor.
+With it, the parameters and the data are cast to the 16-bit type for
+the forward and the backward pass, and the gradients update parameters
+that stay in float32. The ratio :math:`(d^+ - d^-)/(d^+ + d^-)` of the
+GLVQ-type losses is formed in float32, because two distances that are
+zero in 16 bits would give 0/0 there. Whether training gets faster
+depends on the hardware: GPUs and TPUs have fast 16-bit arithmetic,
+CPUs usually do not. With ``'float16'`` the loss is multiplied by
+2\ :sup:`15` before differentiation, so that small gradients do not
+round to zero, and the gradients are divided by the same factor; when a
+gradient overflows with the factor, the step is computed again without
+it.
 
 .. code-block:: python
 
@@ -133,26 +137,32 @@ divided by the same factor.
 Gradient Checkpointing
 ----------------------
 
-With ``gradient_checkpointing=True`` the loss function is wrapped in
-``jax.checkpoint``, so the values of the forward pass are recomputed in
-the backward pass instead of being kept.
+With ``gradient_checkpointing=True`` the network of a model with a
+backbone (the Siamese and Image models, LVQMLN, PLVQ) runs its L layers
+in segments of about :math:`\sqrt{L}` layers. The backward pass keeps
+only the input of each segment and computes the activations inside a
+segment again, which costs about one more forward pass.
 
 .. code-block:: python
 
-   from prosemble.models import GLVQ
+   from prosemble.models import SiameseGLVQ
 
-   model = GLVQ(
-       n_prototypes_per_class=2,
+   model = SiameseGLVQ(
+       hidden_sizes=[512] * 16,
+       latent_dim=2,
        max_iter=100,
-       lr=0.01,
        gradient_checkpointing=True,
    )
    model.fit(X_train, y_train)
 
-The whole loss is wrapped as one block, so the complete forward pass is
-rebuilt at once during the backward pass, and the peak memory is not
-lower. In a test with SiameseGLVQ (four hidden layers of 512 units,
-20000 rows of 100 features, on a CPU) the peak memory was the same or
-higher with the option and training took about 1.5 times as long. The
-results are the same as without it. All supervised models accept the
-option.
+For 20000 rows of 100 features on a CPU with JAX 0.12.1, the temporary
+memory of one training step of SiameseGLVQ fell from 696 MB to 328 MB
+with 16 hidden layers of 512 units and from 205 MB to 164 MB with four,
+and a step took 1.14 and 1.16 times as long. A network of one or two
+layers gains nothing. The saving depends on the compiler of the JAX
+version: with JAX 0.10.2 (the newest for Python 3.11) the same steps
+took more memory with the option, 860 MB and 287 MB. To see what it
+does on your setup, compare
+``jax.jit(f).lower(...).compile().memory_analysis().temp_size_in_bytes``
+with and without it. The results are the same as without the option. All supervised
+models accept it; models without a network are not affected.

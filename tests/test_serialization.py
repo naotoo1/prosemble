@@ -274,5 +274,5 @@ class TestSavedDistance:
 
         loaded = GLVQ.load(path, distance_fn=manhattan_distance_matrix)
         assert np.array_equal(np.asarray(loaded.predict(X)), np.asarray(model.predict(X)))
-        with pytest.raises(ValueError, match=r"load\(\) takes \['distance_fn', 'similarity_fn'\]"):
+        with pytest.raises(ValueError, match=r"load\(\) takes \['distance_fn', 'similarity_fn', 'transfer_fn'\]"):
             GLVQ.load(path, distance=manhattan_distance_matrix)

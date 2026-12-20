@@ -47,6 +47,7 @@ _FUNCTION_MODULES = (
     'prosemble.core.distance',
     'prosemble.core.kernel',
     'prosemble.core.similarities',
+    'prosemble.core.activations',
 )
 
 
@@ -123,8 +124,8 @@ def _find_function(reference, setting, class_name):
     if function is None:
         raise ValueError(
             f"this {class_name} names {setting}={module}.{name}, which is not a "
-            f"distance, kernel or similarity function of prosemble, so it is not "
-            f"imported. {give}")
+            f"distance, kernel, similarity or activation function of prosemble, "
+            f"so it is not imported. {give}")
     if 'partial' in reference:
         partial = reference['partial']
         args, keywords = partial.get('args', []), partial.get('keywords', {})
@@ -260,6 +261,49 @@ def _tree_from_arrays(name, arrays):
     return build(entries) if entries else None
 
 
+class _NotStorable(Exception):
+    """A setting that cannot be written as plain data."""
+
+
+def _encode_setting(value):
+    """A training setting as plain JSON data, or ``_NotStorable``.
+
+    Numbers, strings, booleans, None, lists and dictionaries of them are
+    kept. A dictionary with integer keys (``class_weight``, the boundaries
+    of a piecewise schedule) is written as a list of pairs, because JSON
+    keys are strings. Functions and objects (a pre-built optimizer, a
+    schedule function, callbacks) are not storable.
+    """
+    if isinstance(value, np.generic):
+        value = value.item()
+    if type(value) in _PLAIN_TYPES:
+        return value
+    if type(value) in (list, tuple):
+        return [_encode_setting(entry) for entry in value]
+    if isinstance(value, dict):
+        if all(isinstance(key, str) for key in value):
+            return {key: _encode_setting(entry) for key, entry in value.items()}
+        if all(isinstance(key, (int, np.integer)) and not isinstance(key, bool)
+               for key in value):
+            return {_INT_KEYS: [[int(key), _encode_setting(entry)]
+                                for key, entry in value.items()]}
+    raise _NotStorable(repr(value))
+
+
+def _decode_setting(value):
+    """The inverse of :func:`_encode_setting`."""
+    if isinstance(value, list):
+        return [_decode_setting(entry) for entry in value]
+    if isinstance(value, dict):
+        if set(value) == {_INT_KEYS}:
+            return {int(key): _decode_setting(entry) for key, entry in value[_INT_KEYS]}
+        return {key: _decode_setting(entry) for key, entry in value.items()}
+    return value
+
+
+_INT_KEYS = '__int_keys__'
+
+
 def _fitted_name(name):
     """Whether *name* is how a fitted attribute is called: ``prototypes_``."""
     return (isinstance(name, str) and name.isidentifier()
@@ -313,7 +357,22 @@ class SerializationMixin:
 
     #: Settings that are functions and that predictions depend on. They are
     #: saved by their name and found again by ``load``.
-    _saved_functions = ('distance_fn', 'similarity_fn')
+    _saved_functions = ('distance_fn', 'similarity_fn', 'transfer_fn')
+
+    #: Of these, the ones that steer training only: a model loads without
+    #: them, with a warning, when they are not in the file.
+    _training_functions = ('transfer_fn',)
+
+    #: Settings that steer training only. They are written as plain data
+    #: when they are plain data, so that training continued after ``load``
+    #: runs with them. ``callbacks`` (objects) and ``devices`` (hardware of
+    #: the machine) are never written; a pre-built optimizer or a schedule
+    #: function cannot be, and ``save`` says so.
+    _saved_settings = ('optimizer', 'lr_scheduler', 'lr_scheduler_kwargs',
+                       'batch_size', 'patience', 'restore_best', 'class_weight',
+                       'freeze_params', 'ema_decay', 'lookahead',
+                       'gradient_accumulation_steps', 'gradient_checkpointing',
+                       'use_scan')
 
     #: Private attributes that belong to the state of a fitted model: how
     #: far the neighbourhood range has decayed and by which factor it goes
@@ -358,6 +417,14 @@ class SerializationMixin:
             the state of the optimizer, which would be larger than the
             quantized parameters; ``fit(resume=True)`` on a model loaded
             from it starts the optimizer anew.
+
+
+        The file also holds the training settings (optimizer, schedule,
+        ``batch_size``, ``freeze_params``, ...) and ``transfer_fn``, so
+        that ``fit(resume=True)`` and ``partial_fit`` after ``load``
+        train as the saved model did. A setting that is not plain data,
+        such as an optax optimizer object, cannot be written: a warning
+        names it, and the loaded model uses the default in its place.
         """
         self._check_fitted()
 
@@ -392,6 +459,25 @@ class SerializationMixin:
                     f"{type(self).__name__}.load(path, {name}=...).",
                     UserWarning, stacklevel=2)
         metadata['functions'] = functions
+
+        # Training settings, as plain data
+        settings, not_storable = {}, []
+        for name in self._saved_settings:
+            if name not in accepted or name in hyperparams or not hasattr(self, name):
+                continue
+            try:
+                settings[name] = _encode_setting(getattr(self, name))
+            except _NotStorable:
+                not_storable.append(name)
+        if not_storable:
+            warnings.warn(
+                f"{', '.join(not_storable)} of this {type(self).__name__} "
+                f"{'is' if len(not_storable) == 1 else 'are'} not plain data and "
+                f"not written to the file. Predictions do not depend on "
+                f"{'it' if len(not_storable) == 1 else 'them'}; to train the "
+                f"loaded model further with the same setting, set it again "
+                f"with set_params.", UserWarning, stacklevel=2)
+        metadata['training_settings'] = settings
 
         # Merge family-specific metadata
         metadata.update(self._get_save_metadata())
@@ -460,7 +546,8 @@ class SerializationMixin:
         path : str
             Path to the ``.npz`` file.
         **functions
-            ``distance_fn`` (and ``similarity_fn`` for CBC) to use. A
+            ``distance_fn`` (and ``similarity_fn`` for CBC) to use, and
+            ``transfer_fn`` for further training. A
             distance, kernel or similarity function of prosemble is found
             again from the file, also as a ``functools.partial`` with plain
             arguments. A function of your own is not in the file and has to
@@ -508,9 +595,27 @@ class SerializationMixin:
                 f"load() takes {list(model_cls._saved_functions)} besides the path, "
                 f"got {unknown}")
         for name, reference in metadata.get('functions', {}).items():
-            if name not in functions:
-                hyperparams[name] = _find_function(reference, name, class_name)
+            if name in functions:
+                continue
+            if name in model_cls._training_functions and isinstance(reference, dict) \
+                    and 'not_saved' in reference:
+                # Predictions do not depend on it: load without it, and say so.
+                warnings.warn(
+                    f"this {class_name} was trained with {name}="
+                    f"{reference['not_saved']}, which is not in the file; the "
+                    f"loaded model predicts as the saved one, but further training "
+                    f"uses the default unless you give it: "
+                    f"{class_name}.load(path, {name}=...).", UserWarning, stacklevel=2)
+                continue
+            hyperparams[name] = _find_function(reference, name, class_name)
         hyperparams.update(functions)
+
+        # Training settings (files written by 2.5.0 and earlier have none)
+        accepted = getattr(model_cls, '_constructor_parameters', dict)()
+        for name, value in metadata.get('training_settings', {}).items():
+            if name in model_cls._saved_settings and name in accepted \
+                    and name not in hyperparams:
+                hyperparams[name] = _decode_setting(value)
 
         model = model_cls(**hyperparams)
 

@@ -462,9 +462,10 @@ Available optimizer strings: ``adam``, ``adamw``, ``adamax``, ``adamaxw``,
 ``adan``, ``adabelief``, ``amsgrad``, ``radam``, ``lamb``, ``lion``,
 ``novograd``, ``sgd``, ``sign_sgd``, ``signum``, ``noisy_sgd``, ``lars``,
 ``rmsprop``, ``adagrad``, ``adadelta``, ``adafactor``, ``sm3``, ``yogi``,
-``rprop``, ``fromage``. The name ``lbfgs`` is accepted as well, but
-training with it fails at present with a ``TypeError``: its line search
-needs arguments that the training loop does not pass.
+``rprop``, ``fromage``, ``lbfgs``. ``lbfgs`` (limited-memory BFGS)
+searches along each step for a learning rate that lowers the loss, so
+every update evaluates the loss more than once; with ``batch_size`` it
+does so on the current batch.
 
 You can also pass a custom optax optimizer directly. It carries its own
 learning rate, so ``lr`` has no effect on it:
@@ -494,13 +495,12 @@ need the optimizer by name: ``lr_scheduler`` raises a ``ValueError`` with
 a pre-built optax optimizer (build that one with the schedule instead)
 and with ``'sm3'`` and ``'rprop'``, which take only a constant rate.
 
-A schedule counts optimizer updates, not epochs, and its default length
-is ``max_iter`` updates. In full-batch training that is one update per
-epoch. With ``batch_size`` there are ``ceil(n / batch_size)`` updates per
-epoch, so a decaying schedule with the default length ends long before
-the training and leaves the learning rate at its end value; set
-``decay_steps`` or ``transition_steps`` to
-``max_iter * ceil(n / batch_size)``.
+A schedule counts optimizer updates, not epochs. Its default length is
+the number of updates of the whole training: ``max_iter`` in full-batch
+training, and ``max_iter * ceil(n / batch_size)`` with ``batch_size``,
+divided by ``gradient_accumulation_steps`` when that is set. A decaying
+schedule therefore reaches its end value with the last epoch. A length
+given in ``decay_steps`` or ``transition_steps`` is used as it is.
 
 .. code-block:: python
 
@@ -551,11 +551,12 @@ Available schedules:
      - ``lr * decay_rate^(step / transition_steps)``; ``decay_rate``
        (0.99), ``transition_steps`` (1)
    * - ``cosine_decay``
-     - Cosine annealing from ``lr`` to 0; ``decay_steps`` (``max_iter``)
+     - Cosine annealing from ``lr`` to 0; ``decay_steps`` (the number of
+       updates)
    * - ``warmup_cosine_decay``
      - Linear warmup from ``init_value`` (0) to ``peak_value`` (``lr``),
        then cosine decay to ``end_value`` (0); ``warmup_steps`` (10),
-       ``decay_steps`` (``max_iter``, counted from the start and larger
+       ``decay_steps`` (the number of updates, counted from the start and larger
        than ``warmup_steps``, else a ``ValueError``)
    * - ``warmup_exponential_decay``
      - Linear warmup as above, then exponential decay; ``warmup_steps``
@@ -565,10 +566,10 @@ Available schedules:
        then constant; ``warmup_steps`` (10)
    * - ``polynomial``
      - Polynomial decay from ``lr`` to ``end_value`` (0); ``power`` (1.0,
-       which makes it linear), ``transition_steps`` (``max_iter``)
+       which makes it linear), ``transition_steps`` (the number of updates)
    * - ``linear``
      - Linear decay from ``lr`` to ``end_value`` (0);
-       ``transition_steps`` (``max_iter``)
+       ``transition_steps`` (the number of updates)
    * - ``piecewise_constant``
      - ``lr`` multiplied by the scale of each boundary passed;
        ``boundaries_and_scales`` (none, which keeps ``lr`` constant)
@@ -634,13 +635,10 @@ Gradient Accumulation
 
 Accumulate gradients over multiple steps before applying an update,
 effectively increasing the batch size without increasing memory usage.
-The option is meant for mini-batches: with ``batch_size`` it averages the
-gradients of ``gradient_accumulation_steps`` batches into one update.
-Without ``batch_size`` it makes one update every
-``gradient_accumulation_steps`` epochs, and the loss of the epochs between
-stays the same; from ``convergence_epochs + 1`` steps on, training then
-stops as converged after the first few epochs, with nearly untrained
-prototypes and without a warning.
+With ``batch_size`` it averages the gradients of
+``gradient_accumulation_steps`` batches into one update. Without
+``batch_size`` every step sees all the data, so accumulating would only
+make one update every few epochs; ``fit`` raises a ``ValueError`` then.
 
 .. code-block:: python
 
@@ -684,8 +682,20 @@ A name the model does not train raises a ``ValueError`` that lists the
 names it does train.
 
 For two-phase training (first the prototypes with a fixed metric, then
-the metric with fixed prototypes) start the second phase as a new model
-from the prototypes of the first:
+the metric with fixed prototypes) change ``freeze_params`` and continue:
+
+.. code-block:: python
+
+   model = GMLVQ(n_prototypes_per_class=1, max_iter=100,
+                 freeze_params=['omega'])
+   model.fit(X_train, y_train)
+
+   model.set_params(freeze_params=['prototypes'])
+   model.fit(X_train, y_train, resume=True)
+
+The optimizer state of the first phase does not fit the second, so the
+second phase starts the optimizer afresh. To start it as a new model
+instead:
 
 .. code-block:: python
 
@@ -698,12 +708,6 @@ from the prototypes of the first:
    second.fit(X_train, y_train,
               initial_prototypes=first.prototypes_,
               initial_labels=first.prototype_labels_)
-
-Changing ``freeze_params`` with ``set_params`` and continuing with
-``fit(resume=True)`` works when the first phase froze nothing. When the
-first phase froze a parameter, the continued training fails with a
-``ValueError`` about the pytree structure, because the stored optimizer
-state belongs to the first setting.
 
 Exponential Moving Average
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

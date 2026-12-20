@@ -15,8 +15,10 @@ be trusted:
 * The probabilistic models (:doc:`classification/probabilistic`) return
   the class posterior whose log-likelihood they are trained to maximise;
   with one shared distance this is the posterior of a Gaussian mixture.
-  After calibration they are among the best-calibrated models on the
-  benchmark (:doc:`/benchmarks/index`).
+  The soft models with a kernel, Wasserstein, Riemannian or soft-DTW
+  distance can in addition be calibrated (below); after calibration they
+  are among the best-calibrated models on the benchmark
+  (:doc:`/benchmarks/index`).
 
 When probabilities matter, use a probabilistic model and calibrate it.
 
@@ -49,26 +51,36 @@ fits.
 
 ``calibrate`` is available on :class:`DKRSLVQ`, :class:`DKMRSLVQ`,
 :class:`DKLMRSLVQ`, :class:`WRSLVQ`, :class:`WMRSLVQ`, :class:`WLMRSLVQ`,
-:class:`RiemannianRSLVQ`, :class:`RiemannianMRSLVQ` and the one-class
-models :class:`OCDKRSLVQ`, :class:`OCWRSLVQ` and
-:class:`OCRiemannianRSLVQ`.
+:class:`RiemannianRSLVQ`, :class:`RiemannianMRSLVQ`,
+:class:`SoftDTWRSLVQ` and :class:`SoftDTWMRSLVQ`. The probabilistic
+models SLVQ, RSLVQ, MRSLVQ, LMRSLVQ and their neural gas forms do not
+have it. The one-class models :class:`OCDKRSLVQ`, :class:`OCWRSLVQ` and
+:class:`OCRiemannianRSLVQ` have the method but raise an error: they
+have no class posteriors, and their decision boundary is set with
+``nu``.
 
 Rejecting uncertain samples
 ---------------------------
 
-The ``RejectOptionMixin`` adds calibrated rejection to any supervised
-prototype classifier. When the model is uncertain about a prediction
-(the sample lies near the decision boundary), it abstains instead of
-guessing.
-
-The confidence measure is the GLVQ relative margin:
+The classifiers with several classes can abstain from a prediction when
+the sample lies near the decision boundary. The confidence is the
+relative margin between the nearest prototype, :math:`d^+(x)`, and the
+nearest prototype of another class, :math:`d^-(x)`, both measured with
+the distance the model was trained with:
 
 .. math::
 
    \text{confidence}(x) = \frac{d^-(x) - d^+(x)}{d^-(x) + d^+(x)}
 
-Values near 0 indicate the decision boundary; values near 1 indicate
-high confidence.
+It lies between 0 (on the boundary) and 1 (at a prototype). It is not a
+probability, and rejecting by it is not calibrated. A sample is rejected
+when its confidence is below ``threshold``; the default threshold is 0,
+which rejects nothing, so give one, or choose it with
+``optimal_threshold``. For the one-class models and for CBC the
+confidence is 1 for every sample and rejection has no effect.
+
+Rejected samples get the label -1, so -1 must not be one of the class
+labels.
 
 .. code-block:: python
 
@@ -120,11 +132,15 @@ rejecting the rest would gain.
 
 .. code-block:: python
 
+   import numpy as np
    from prosemble.core.evaluation import (
        expected_calibration_error, selective_accuracy)
 
    proba = model.predict_proba(X_test)
-   ece = expected_calibration_error(proba, y_test)
-   acc80 = selective_accuracy(proba, y_test, coverage=0.8)
+   # y must give the column of proba: 0 .. n_classes - 1, in the order
+   # of model.classes_. Other labels give wrong values without an error.
+   y_idx = np.searchsorted(model.classes_, y_test)
+   ece = expected_calibration_error(proba, y_idx)
+   acc80 = selective_accuracy(proba, y_idx, coverage=0.8)
 
 See :doc:`/tutorials/probabilities` for a complete example.

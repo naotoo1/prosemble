@@ -16,7 +16,10 @@ is the squared 2-Wasserstein distance:
 
 The variance term acts as a per-prototype learned "spread" — prototypes
 with smaller variance are more specific and attract nearby points more
-strongly.
+strongly. Only the total :math:`\sum_j \sigma_{kj}^2` enters the
+distance of WGLVQ, WGMLVQ, WGRLVQ and WRSLVQ, so in these models the
+entries of ``prototype_variances_`` keep the proportions of their
+initial values and must not be read as a spread per feature.
 
 **WGLVQ** — Wasserstein GLVQ (base variant):
 
@@ -39,7 +42,7 @@ strongly.
 
 .. math::
 
-   W_2^2(x, k) = \|\Omega(x - \mu_k)\|^2 + \sum_j \sigma_{kj}^2
+   W_2^2(x, k) = \|\Omega^T(x - \mu_k)\|^2 + \sum_j \sigma_{kj}^2
 
 .. code-block:: python
 

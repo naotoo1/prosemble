@@ -2,9 +2,13 @@ One-Class Classification
 ========================
 
 Prosemble provides one-class classification models in four families,
-all implemented in JAX with JIT compilation and ``lax.scan`` training loops.
-Every model follows the same ``fit`` / ``predict`` / ``decision_function`` /
-``predict_with_reject`` API.
+all implemented in JAX; except for ``OCRiemannianRSLVQ``, whose default is
+``use_scan=False``, they train with a compiled ``lax.scan`` loop by
+default. They follow the same ``fit`` / ``predict`` /
+``decision_function`` / ``predict_with_reject`` API. The one-class models
+with a kernel distance (``OCDKGLVQ`` and its relatives) are described in
+:doc:`kernels`; ``OCAlignmentDensity`` for time series has an API of its
+own (see :doc:`time_series`).
 
 The OC-GLVQ, OC-RSLVQ and SVQ-OCC families learn per-prototype
 **visibility thresholds** :math:`\theta_k` that define the boundary
@@ -34,7 +38,7 @@ the loss.
    model = OCGLVQ(
        n_prototypes=3,
        target_label=0,          # target (normal) class label
-       beta=10.0,               # sigmoid steepness
+       beta=10.0,               # steepness of decision_function
        max_iter=100,
        lr=0.01,
        random_seed=42,
@@ -54,6 +58,12 @@ the loss.
    # Learned thresholds
    print(model.thetas_)           # (n_prototypes,)
    print(model.visibility_radii)  # same as thetas_
+
+The thresholds are compared with the squared distance, so a prototype
+accepts the ball of radius :math:`\sqrt{\theta_k}` around it. ``beta``
+sets the steepness of ``decision_function``. It enters the training cost
+only when ``transfer_fn=sigmoid_beta`` is given: by default the transfer
+function is the identity, and ``beta`` does not change the trained model.
 
 OCGRLVQ — Feature Relevances
 ----------------------------
@@ -80,7 +90,7 @@ OCGMLVQ — Matrix Metric Learning
 --------------------------------
 
 Learns a global linear transformation :math:`\Omega` such that distance
-is :math:`d(x, w) = \|\Omega(x - w)\|^2`. Captures feature correlations.
+is :math:`d(x, w) = \|\Omega^T(x - w)\|^2`. Captures feature correlations.
 
 .. code-block:: python
 
@@ -200,7 +210,7 @@ OC-RSLVQ — Probabilistic One-Class
 ----------------------------------
 
 One-Class Robust Soft LVQ. Replaces hard nearest-prototype selection with
-soft Gaussian mixture responsibilities. All prototypes contribute,
+soft responsibilities. All prototypes contribute,
 weighted by proximity: :math:`p(k|x) = \text{softmax}(-d_k / 2\sigma^2)`.
 
 .. code-block:: python
@@ -275,8 +285,8 @@ Per-prototype :math:`\Omega_k` matrices with soft Gaussian weighting.
 OC-RSLVQ with Neural Gas
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-Combines soft Gaussian mixture with Neural Gas rank-based cooperation.
-Prototype weights are the product of Gaussian responsibility and NG rank:
+Combines soft responsibilities with Neural Gas rank-based cooperation.
+Prototype weights are the product of responsibility and NG rank:
 :math:`w_k = p(k|x) \cdot h_k / \sum_j p(j|x) \cdot h_j`.
 
 .. code-block:: python
@@ -437,7 +447,10 @@ an unnormalised mixture density over its prototypes,
 where :math:`d_k` is the distance of the family and the offsets
 :math:`b_k` are learned.  The model is trained to tell target samples
 from samples of a known **reference distribution** :math:`q`, drawn
-:math:`\nu` times as often (noise-contrastive estimation):
+:math:`\nu` times as often (noise-contrastive estimation), where
+:math:`\nu` is the argument ``noise_ratio`` (the argument ``nu`` is
+something else, the fraction of training targets that ``predict``
+rejects):
 
 .. math::
 
@@ -509,6 +522,10 @@ exponential map, on SPD(n) and in the Poincaré ball:
    model.fit(X_target)
    scores = model.decision_function(X_test)
 
+Like the supervised Riemannian models, ``OCRiemannianRSLVQ`` takes each
+point as a flattened row: here ``X_target`` has shape ``(n, 16)`` for
+4 × 4 matrices.
+
 **Choosing a model.**  ``OCDKRSLVQ`` has one kernel bandwidth per
 prototype, which lets a group of labelled outliers be narrower than the
 target class around it.  ``OCWRSLVQ`` uses one width for all prototypes
@@ -517,8 +534,10 @@ and gives each a learned weight through its variance.
 Common Patterns
 ---------------
 
-**Data preparation** — one-class models expect binary labels (target=0,
-outlier=1):
+**Data preparation** — one-class models take the label of the target
+class as ``target_label``; every other label counts as outlier. Without
+``target_label`` the most frequent label is taken as the target, so give
+it explicitly when outliers are the majority, as in this example:
 
 .. code-block:: python
 
@@ -556,20 +575,27 @@ outlier=1):
 **Fitted attributes** (after ``fit``):
 
 - ``model.prototypes_`` — prototype positions
-- ``model.thetas_`` — per-prototype visibility thresholds
+- ``model.thetas_`` — per-prototype visibility thresholds (squared
+  distance units)
 - ``model.n_iter_`` — number of iterations run
 - ``model.loss_`` — final loss value
 - ``model.loss_history_`` — loss per iteration
 - ``model.visibility_radii`` — same as ``thetas_``
 
-**NG-specific attributes** (OC-\*-NG and SVQ-OCC models):
+The contrastive models (``OCDKRSLVQ``, ``OCWRSLVQ``,
+``OCRiemannianRSLVQ``) have no ``thetas_`` or ``visibility_radii``; they
+hold the learned offsets as ``bias_`` and the decision level as
+``threshold_``.
 
-- ``model.gamma_`` — final gamma / lambda value after training
+**NG-specific attributes**:
+
+- ``model.gamma_`` — final neighbourhood range (OC-\*-NG models)
+- ``model.lambda_`` — final neighbourhood range (SVQ-OCC models)
 
 **Matrix-specific attributes** (M / LM variants):
 
 - ``model.omega_matrix`` — learned :math:`\Omega` projection
-- ``model.lambda_matrix`` — :math:`\Omega \Omega^T` (feature importance)
+- ``model.lambda_matrix`` — :math:`\Omega \Omega^T`, not normalised
 - ``model.omegas_`` — per-prototype :math:`\Omega_k` (local variants)
 
 Time series

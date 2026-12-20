@@ -15,7 +15,13 @@ Deep Variants (LVQMLN, PLVQ)
 ----------------------------
 
 Add a trainable MLP backbone for nonlinear feature extraction.
-Prototypes live in the latent space (not the input space).
+Prototypes live in the latent space (not the input space), whose width
+is ``latent_dim`` (default 2); the backbone applies ``activation``
+(default sigmoid) after every layer, the last one included.
+``transform(X)`` returns the latent representation. :class:`PLVQ` is the
+probabilistic form: a soft assignment with width ``sigma`` in the latent
+space, trained with the RSLVQ cost (``loss_type='rslvq'``, default) or
+the likelihood-ratio cost (``'nllr'``).
 
 .. code-block:: python
 
@@ -24,6 +30,7 @@ Prototypes live in the latent space (not the input space).
    model = LVQMLN(
        n_prototypes_per_class=2,
        hidden_sizes=[64, 32],  # MLP architecture
+       latent_dim=2,           # width of the latent space
        max_iter=100,
        lr=0.001,
    )
@@ -60,19 +67,24 @@ than half of the coefficients moved the test accuracy by about a point
 Image LVQ
 ---------
 
-Siamese architecture with a CNN backbone for image classification.
+Siamese architecture with a CNN backbone for image classification. The
+images are passed flattened, one per row of length
+``height * width * channels``, and ``input_shape`` (default
+``(28, 28, 1)``) tells the model how to fold them back.
 
 .. code-block:: python
 
    from prosemble.models import ImageGLVQ, ImageGMLVQ, ImageGTLVQ
 
    model = ImageGLVQ(
+       input_shape=(8, 8, 1),   # height, width, channels
        n_prototypes_per_class=2,
        max_iter=50,
        lr=0.001,
    )
-   # X_train should be image data: (n_samples, height, width, channels)
+   # X_train: shape (n_samples, 64), one flattened 8 x 8 image per row
    model.fit(X_train, y_train)
+   model.prototypes_.shape   # (n_prototypes, 8, 8, 1)
 
 CBC — Classification-By-Components
 ----------------------------------
@@ -91,3 +103,12 @@ classification.
        lr=0.001,
    )
    model.fit(X_train, y_train)
+
+``n_classes`` must be given (default 2) and is not checked against the
+labels: with fewer classes than in ``y``, the model predicts only the
+first ones without an error. ``components_`` holds the learned components
+and ``reasonings_`` how each component speaks for or against each class.
+The rows of ``predict_proba`` of CBC do not sum to 1: they are the
+reasoning scores of the classes, not probabilities. :class:`ImageCBC` is
+the same model with a CNN backbone; it takes flattened images and
+``input_shape`` like the image models above.

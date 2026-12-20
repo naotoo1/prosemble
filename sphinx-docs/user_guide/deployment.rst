@@ -12,7 +12,9 @@ Checkpointing and Resume
 ``save`` writes a fitted model to one ``.npz`` file and ``load`` builds it
 again. The file holds everything the predictions depend on: the fitted
 arrays, the settings of the model and the distance it was trained with.
-This holds for every model class. For the models with a network
+This holds for every model class except ``KNN``, ``NPC``, ``SOM``,
+``BGPC`` and ``KMeansPlusPlus`` (also named ``Kmeans``), which have no
+``save`` or ``load``. For the models with a network
 (``LVQMLN``, ``PLVQ``, the Siamese and the image models) the weights of
 the network are in the file as well.
 
@@ -32,11 +34,21 @@ the network are in the file as well.
    # Resume training from checkpoint
    loaded.fit(X_train, y_train, resume=True)
 
-The file does not hold the settings that only steer the training:
-``optimizer``, ``batch_size``, ``patience``, ``class_weight``,
-``freeze_params`` and ``callbacks``. A loaded model predicts as the saved
-one did, but if you train it further it uses the defaults for these
-unless you set them again:
+For the supervised models the file holds ``n_prototypes_per_class``,
+``max_iter``, ``lr``, ``epsilon``, ``convergence_epochs``,
+``random_seed``, ``margin``, ``mixed_precision``, the initializer when it
+was given by name, the settings of the model's own family (for example
+``beta`` or ``latent_dim``) and the distance. It does not hold the other
+training settings: ``optimizer``, ``batch_size``, ``patience``,
+``class_weight``, ``freeze_params``, ``callbacks``, ``transfer_fn``,
+``lr_scheduler`` and ``lr_scheduler_kwargs``, ``restore_best``,
+``ema_decay``, ``lookahead``, ``gradient_accumulation_steps``,
+``gradient_checkpointing``, ``use_scan`` and ``devices``. A loaded model
+predicts as the saved one did, but if you train it further it uses the
+defaults for these unless you set them again. This matters most for
+``transfer_fn``, which is part of the loss: a model trained with
+``sigmoid_beta`` goes on with the identity after ``load`` unless you set
+it again.
 
 .. code-block:: python
 
@@ -143,7 +155,8 @@ every prediction is computed in float32:
      - 8
      - Each number by at most ``(largest - smallest) / 510``, where
        largest and smallest are taken per feature (per index of the last
-       axis of an array). The smallest and the largest value are kept
+       axis) for an array with two or more axes, and over the whole array
+       for a one-dimensional one, such as a relevance vector. The smallest and the largest value are kept
        exactly.
    * - ``'float16'``
      - 16
@@ -175,6 +188,11 @@ of the scikit-learn digits data takes 52.6 kB as a full file, 10.2 kB as
 ``'float16'`` and 8.0 kB as ``'int8'``; one or two of its 1797 predictions
 change.
 
+``model.quantized_dtype`` gives the format a model is rounded to (or
+``None``), and ``model.dequantize()`` makes it an ordinary float32 model
+again; the rounded numbers stay as they are, and ``save`` then writes the
+model in full.
+
 A quantized file is meant for predicting. It leaves out the state of the
 optimizer, which for Adam is twice the size of the parameters, so
 ``fit(resume=True)`` on a model loaded from it starts the optimizer anew,
@@ -196,8 +214,14 @@ and the image models are not quantized; only their prototypes are.
 Export for Deployment
 ---------------------
 
-Export a JIT-compiled prediction function using ``jax.export`` for
-deployment without the full model or prosemble dependency:
+``export_predict`` turns the ``predict`` of a fitted model into a compiled
+function with ``jax.export``, which can be serialized and called later
+without the model object or prosemble. It exists for the supervised
+classifiers and the neural-gas and SOM models, but not for the fuzzy
+clustering models, ``OCAlignmentDensity`` or ``RiemannianNeuralGas``. The
+model must have been fitted with numeric labels, because the function
+returns the labels as numbers, and the function accepts only batches of
+the size given at export:
 
 .. code-block:: python
 
@@ -212,24 +236,26 @@ deployment without the full model or prosemble dependency:
    # Serialize to bytes
    blob = exported.serialize()
 
-   # Later, in a separate process without prosemble:
+   # Later, in a separate process with JAX but without prosemble:
    import jax
    loaded = jax.export.deserialize(blob)
    preds = loaded.call(X_batch)
 
 The exported function contains only the compiled XLA computation and
-the frozen prototype/metric parameters — no Python dependencies needed
-at inference time.
+the fitted parameters; calling it needs JAX, but not prosemble.
 
 ONNX Export
 -----------
 
 Prosemble can export fitted models to `ONNX <https://onnx.ai/>`_ format for
-cross-platform deployment.  An exported ONNX model reproduces the ``predict()``
-output of the original model and runs anywhere ONNX Runtime is available —
-no JAX or prosemble dependency needed at inference time.
+cross-platform deployment. The exported model runs anywhere ONNX Runtime
+is available, without JAX or prosemble.
 
-**88 of 114 models** are supported.
+Of the 133 model classes, 91 can be exported. For 89 of them the ONNX
+model reproduces ``predict()``. ``IPCM`` and ``IPCM2`` can be exported as
+well, but their graph assigns each sample to the nearest centroid, while
+their ``predict`` uses the typicality-weighted membership, so the two
+disagree on many samples; do not deploy these two through ONNX.
 
 Installation
 ~~~~~~~~~~~~
@@ -326,7 +352,7 @@ Supported Models
      - 9
      - GLVQ, GLVQ1, GLVQ21, LVQ1, LVQ21, MedianLVQ, CELVQ, SLVQ, RSLVQ
    * - Supervised LVQ (global omega)
-     - 2
+     - 3
      - GMLVQ, IRMA, MRSLVQ
    * - Supervised LVQ (local omega)
      - 2
@@ -338,8 +364,8 @@ Supported Models
      - 1
      - GTLVQ
    * - Supervised NG (squared Euclidean)
-     - 3
-     - SRNG, CELVQ_NG, RSLVQ_NG
+     - 4
+     - SNG, SRNG, CELVQ_NG, RSLVQ_NG
    * - Supervised NG (global omega)
      - 3
      - SMNG, MCELVQ_NG, MRSLVQ_NG
@@ -377,8 +403,8 @@ Supported Models
      - 3
      - DKNeuralGas, DKKohonenSOM, DKHeskesSOM
    * - Fuzzy clustering
-     - 8
-     - FCM, PCM, FPCM, PFCM, AFCM, HCM, IPCM, IPCM2
+     - 6
+     - FCM, PCM, FPCM, PFCM, AFCM, HCM
    * - One-class GLVQ
      - 10
      - OCGLVQ, OCGLVQ_NG, OCGRLVQ, OCGRLVQ_NG, OCGMLVQ, OCGMLVQ_NG, OCLGMLVQ, OCLGMLVQ_NG, OCGTLVQ, OCGTLVQ_NG
@@ -409,6 +435,8 @@ Supported Models
    * - Riemannian Grassmannian (tangent-space metric)
      - (same 3)
      - RiemannianSMNG, RiemannianSLNG, RiemannianSTNG (alternate manifold config)
+
+The counts add up to 89.
 
 Encoder Models
 ~~~~~~~~~~~~~~
@@ -483,6 +511,24 @@ Not Supported
    * - Models
      - Count
      - Reason
+   * - IPCM, IPCM2
+     - 2
+     - Exported, but the graph does not reproduce ``predict`` (see above)
+   * - Soft models (DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ, RiemannianRSLVQ,
+       RiemannianMRSLVQ, OCRiemannianRSLVQ, SoftDTWRSLVQ, SoftDTWMRSLVQ)
+     - 9
+     - They classify by the class posterior, summed over the prototypes of a
+       class; the exported graphs use the nearest prototype
+   * - Wasserstein models (WGLVQ, WGMLVQ, WGRLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ,
+       OCWRSLVQ)
+     - 7
+     - The variance term of their distance is not part of the exported graph
+   * - Riemannian kernel models (the twelve ``RiemannianDK*`` classes)
+     - 12
+     - Not implemented
+   * - OCAlignmentDensity
+     - 1
+     - Has no ``export_onnx``
    * - Kernel fuzzy clustering (KFCM, KPCM, KFPCM, KPFCM, KAFCM, KIPCM, KIPCM2)
      - 7
      - Kernel fuzzy membership requires iterative kernel-distance update incompatible with ONNX
@@ -507,9 +553,9 @@ Not Supported
    * - NPC
      - 1
      - Different predict pattern
-   * - Utility (KMeansPlusPlus, Kmeans, SOM, BGPC)
-     - 4
-     - Not prototype model base classes
+   * - KMeansPlusPlus (also named Kmeans), SOM, BGPC
+     - 3
+     - Not built on the prototype model base classes
 
 Export with Reject Option
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -518,13 +564,18 @@ Supervised models can be exported with a built-in reject option. When
 ``reject_threshold`` is provided, the ONNX model outputs two tensors:
 
 - ``predictions`` (INT64): class labels with ``-1`` for rejected samples
-- ``confidence`` (FLOAT): confidence scores in ``[-1, 1]``
+- ``confidence`` (FLOAT): confidence scores in ``[0, 1]``
 
-The confidence is the GLVQ relative margin:
+The confidence is the relative margin
 
 .. math::
 
-   \text{confidence}(x) = \frac{d^-(x) - d^+(x)}{d^-(x) + d^+(x)}
+   \text{confidence}(x) = \frac{d^-(x) - d^+(x)}{d^-(x) + d^+(x)},
+
+where :math:`d^+(x)` is the distance to the nearest prototype, whose
+class is predicted, and :math:`d^-(x)` the distance to the nearest
+prototype of any other class. It is 0 on the decision boundary and 1 at a
+prototype, so a threshold of 0 or below rejects nothing.
 
 Samples with confidence below the threshold are rejected (prediction = -1).
 
@@ -559,4 +610,7 @@ Samples with confidence below the threshold are rejected (prediction = -1).
 Works with all supervised model distance types: Euclidean, relevance-weighted,
 omega-projected, local omega, tangent, and all differentiating kernel variants.
 
-Not supported for one-class or unsupervised models (raises ``ValueError``).
+``reject_threshold`` raises a ``ValueError`` for the one-class,
+unsupervised and clustering models, and for ``CBC``, ``ImageCBC``,
+``PLVQ`` and the four Riemannian models RiemannianSRNG, RiemannianSMNG,
+RiemannianSLNG and RiemannianSTNG.

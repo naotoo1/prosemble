@@ -71,20 +71,30 @@ correlations.
        n_prototypes_per_class=1,
        latent_dim=2,        # project to 2D
        max_iter=100,
-       lr=0.001,
+       lr=0.01,
    )
    model.fit(X_train, y_train)
 
    # Learned matrices
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
-   print(model.lambda_matrix)        # Omega @ Omega^T — feature importance
+   print(model.lambda_matrix)        # Omega @ Omega^T
 
-   # Feature importance from diagonal
+   # Feature importance from the diagonal, as shares
    import jax.numpy as jnp
-   feature_importance = jnp.diag(model.lambda_matrix)
+   diag = jnp.diag(model.lambda_matrix)
+   feature_importance = diag / diag.sum()
 
 When ``latent_dim < n_features``, :math:`\Omega` also performs dimensionality
 reduction optimized for classification.
+
+:math:`\Lambda` is not normalised, so compare its diagonal entries as
+shares of their sum. :math:`\Omega` starts at the identity; with
+``latent_dim < n_features`` it starts at the first ``latent_dim`` columns
+of the identity, so at the start only the first ``latent_dim`` features
+count. A short training or a small learning rate leaves the matrix near
+that start, and its diagonal then reflects the order of the features, not
+their importance. Check that the matrix has moved before you read it, for
+instance by training longer or by changing the order of the features.
 
 LGMLVQ — Local Metrics
 ----------------------
@@ -156,32 +166,36 @@ classes are still separated as well as at first. The profiles show by what:
      - **18.5 ± 6.6**
      - 2.2 ± 2.2
      - 8.8 ± 7.6
-     - 4.7 ± 1.1
+     - 4.0 ± 0.9
    * - area error
      - 10.2 ± 5.6
      - **37.7 ± 8.0**
      - 1.6 ± 2.8
-     - 0.4 ± 0.6
+     - 0.5 ± 0.6
    * - worst radius
      - 10.2 ± 4.8
      - 7.1 ± 3.3
      - **12.2 ± 7.5**
-     - 0.9 ± 1.5
+     - 1.2 ± 1.5
    * - worst compactness
      - 1.7 ± 2.3
      - 0.5 ± 4.1
      - 2.6 ± 1.3
-     - **15.2 ± 7.6**
+     - **22.3 ± 7.6**
    * - mean radius
      - 0.2 ± 0.7
      - 1.2 ± 1.6
      - 0.6 ± 0.9
-     - 9.0 ± 2.2
+     - 8.7 ± 2.5
    * - mean symmetry
      - 0.1 ± 0.2
      - 0.4 ± 0.4
      - 0.5 ± 0.6
-     - 0.3 ± 0.5
+     - 0.7 ± 0.5
+
+On another machine the later rounds can differ in the first digit, because
+IRMA takes decisions that can turn on the last digit of a floating-point
+result (see ``benchmarks/irma/README.md``).
 
 In a single GMLVQ (round 1) the mean radius of the nuclei looks irrelevant.
 It is not: in round 4 it is among the stronger features of a model that is
@@ -196,7 +210,7 @@ folds share most of their training data they are rather too small than too
 large. For a publication, repeat the analysis on many random subsets. Among
 strongly correlated features a relevance can also move to another feature
 during training while the accuracy stays the same. With ``max_iter=1000``
-instead of 100 round 1 of this example is led by the worst radius (57 ± 14)
+instead of 100 round 1 of this example is led by the worst radius (57 ± 5)
 instead of the mean concavity, at the same balanced accuracy of 0.95. This
 holds for every GMLVQ, not only for IRMA. What both trainings agree on is
 safe to report, here that mean symmetry is below 1 in every round; repeat the
@@ -222,7 +236,7 @@ once:
    One row per direction. Left: the samples along it. Middle: the relevance
    of the features in its round, in the colour of the class that higher
    values point to; each row sums to 100 %, and the small
-   numbers are standard deviations over the cross-validation folds. Without ``n_features`` all features are shown.
+   numbers are standard deviations over the cross-validation folds. Without ``n_features`` at most 40 features are shown.
    Right: the balanced accuracy of its round.
 
 In every round the two classes lie apart, and in every round other features

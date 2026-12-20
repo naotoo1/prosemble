@@ -39,8 +39,8 @@ All of them share one interface:
       :link: probabilistic
       :link-type: doc
 
-      SLVQ, RSLVQ and their matrix variants: Gaussian mixtures with
-      posterior class probabilities.
+      SLVQ, RSLVQ and their matrix variants: soft assignments to the
+      prototypes with posterior class probabilities.
 
    .. grid-item-card:: :octicon:`git-merge` Neural Gas classifiers
       :link: neural_gas
@@ -80,7 +80,11 @@ The same ideas extend beyond Euclidean vectors: see
 Common interface
 ----------------
 
-Every classifier has these methods:
+The prototype classifiers trained by gradient descent have these
+methods. LVQ1, LVQ21 and MedianLVQ have no ``partial_fit``, and their
+``fit`` takes no ``validation_data``, ``sample_weight`` or ``resume``
+(:doc:`lvq`). :class:`KNN` and :class:`NPC` have ``fit``, ``predict`` and
+``predict_proba`` only.
 
 .. list-table::
    :widths: 40 60
@@ -93,10 +97,11 @@ Every classifier has these methods:
    * - ``predict(X)``
      - Class labels.
    * - ``predict_proba(X)``
-     - Class probabilities; columns follow ``classes_``.
+     - Class probabilities; columns follow ``classes_``. For CBC and
+       ImageCBC the rows are reasoning scores and do not sum to 1.
    * - ``predict_with_rejection(X, ...)``
-     - Labels, or ``-1`` where the model abstains
-       (:doc:`/user_guide/probabilities`).
+     - Labels, or ``-1`` where the model abstains, so ``-1`` must not be
+       a class label (:doc:`/user_guide/probabilities`).
    * - ``save(path)``, ``Model.load(path)``
      - Persistence (:doc:`/user_guide/deployment`).
    * - ``get_params()``, ``set_params(**params)``
@@ -111,11 +116,17 @@ and these fitted attributes:
    * - ``prototypes_``
      - Prototype positions, one row per prototype.
    * - ``prototype_labels_``
-     - The class of each prototype.
+     - The class of each prototype, as an index into ``classes_``: the
+       label is ``classes_[prototype_labels_]``.
    * - ``classes_``
      - The class labels seen in ``fit``.
    * - ``n_iter_``, ``loss_``, ``loss_history_``
-     - Iterations run, final loss, and the loss per iteration.
+     - Iterations run, final loss, and the loss per iteration. In the
+       compiled loop ``loss_history_`` has ``max_iter`` entries, and those
+       after ``n_iter_`` repeat the last loss; after ``partial_fit`` it
+       holds the loss of that one update.
 
-Labels can be any values; they are encoded internally and ``predict``
-returns the original values.
+Labels can be any integers (also booleans, or whole numbers stored as
+floats); they are encoded internally and ``predict`` returns the original
+values. Strings and other labels must be mapped to integers first, for
+example with ``numpy.unique(y, return_inverse=True)``.

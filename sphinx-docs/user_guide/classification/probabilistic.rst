@@ -32,7 +32,21 @@ not log-densities: they are discriminative classifiers, and their
 posteriors are valid conditional probabilities but not those of a
 normalised mixture.
 
-The same cost is available with other distances:
+:class:`SLVQ` trains another cost with the same posteriors: the negative
+log of the ratio of the probability of the correct class to that of the
+wrong classes, :math:`-\log\big(P(y \mid x) / (1 - P(y \mid x))\big)`.
+
+**Which label** ``predict`` **returns.** In :class:`SLVQ`, :class:`RSLVQ`,
+:class:`MRSLVQ`, :class:`LMRSLVQ` and their neural gas forms,
+``predict`` gives the label of the nearest prototype, while
+``predict_proba`` gives the posterior; near the class borders the two can
+disagree (for RSLVQ on iris, on about 3 % of the samples).
+``predict_with_rejection`` of these models takes the largest posterior.
+In the kernel, Wasserstein, Riemannian and soft-DTW models and in
+:class:`PLVQ`, ``predict`` is the class with the largest posterior, so
+both always agree.
+
+The RSLVQ cost is available with other distances:
 
 .. list-table::
    :header-rows: 1
@@ -41,7 +55,7 @@ The same cost is available with other distances:
    * - Distance
      - Models
    * - Euclidean, learned matrix
-     - :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ`, :class:`SLVQ`
+     - :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ`
    * - With Neural Gas cooperation
      - :class:`RSLVQ_NG`, :class:`MRSLVQ_NG`, :class:`LMRSLVQ_NG`
        (:doc:`neural_gas`)
@@ -54,8 +68,11 @@ The same cost is available with other distances:
    * - Riemannian manifolds
      - :class:`RiemannianRSLVQ`, :class:`RiemannianMRSLVQ`
        (:doc:`/user_guide/riemannian`)
+   * - Neural network in front (latent space)
+     - :class:`PLVQ` (:doc:`deep`)
 
-All of them can be calibrated and can reject uncertain samples; see
+All of them can reject uncertain samples. The kernel, Wasserstein,
+Riemannian and soft-DTW models can also be calibrated; see
 :doc:`/user_guide/probabilities`.
 
 Probabilistic Models (SLVQ, RSLVQ)

@@ -15,3 +15,4 @@ Small datasets for examples and tests, returned as JAX arrays in a
    load_iris_jax
    load_moons_jax
    dataset.DATASET_JAX
+   dataset.DATA_JAX

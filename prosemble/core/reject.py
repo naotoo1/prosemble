@@ -61,7 +61,7 @@ class RejectOptionMixin:
         The confidence is the negative of the GLVQ mu-ratio:
         confidence(x) = (d_minus - d_plus) / (d_minus + d_plus)
 
-        Values range from -1 (maximally wrong) to +1 (maximally confident).
+        Values range from 0 (on the decision boundary) to 1 (at a prototype).
         Values near 0 indicate the sample is on the decision boundary.
 
         Parameters
@@ -72,7 +72,7 @@ class RejectOptionMixin:
         Returns
         -------
         scores : array of shape (n_samples,)
-            Confidence scores in [-1, 1].
+            Confidence scores in [0, 1].
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)

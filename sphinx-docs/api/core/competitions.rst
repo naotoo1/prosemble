@@ -6,3 +6,11 @@
 
 .. currentmodule:: prosemble.core.competitions
 
+.. rubric:: Contents
+
+.. autosummary::
+   :toctree: ../generated/
+
+   wtac
+   knnc
+   cbcc

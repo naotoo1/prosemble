@@ -12,3 +12,6 @@
    :toctree: ../generated/
 
    get_activation
+   identity
+   sigmoid_beta
+   swish_beta

@@ -8,9 +8,12 @@ training on several devices, mixed precision and gradient checkpointing.
 JIT-Compiled Inference
 ----------------------
 
-Model inference (``predict``, ``predict_proba``) is automatically JIT-compiled
-for maximum speed. The first call triggers compilation; subsequent calls
-reuse the cached compilation.
+For models that measure distance with ``distance_fn`` alone (GLVQ, the
+LVQ and neural-gas models without a learned metric), ``predict`` runs
+through a JIT-compiled function: the first call compiles it and later
+calls with the same input shape reuse it. Models with a learned metric, a
+backbone, a kernel or a manifold compute their distances with ordinary
+JAX calls, which are not compiled as one function.
 
 .. code-block:: python
 
@@ -19,10 +22,10 @@ reuse the cached compilation.
    model = GLVQ(n_prototypes_per_class=2, max_iter=100, lr=0.01)
    model.fit(X_train, y_train)
 
-   # First call: triggers JIT compilation
+   # First call: compiles the prediction function
    preds = model.predict(X_test)
 
-   # Subsequent calls: use cached compiled function (fast)
+   # Later calls with the same shape reuse it
    preds = model.predict(X_test)
 
 GPU Acceleration
@@ -33,7 +36,7 @@ JAX automatically uses available GPUs. Check your device:
 .. code-block:: python
 
    import jax
-   print(jax.devices())        # [GpuDevice(id=0)]
+   print(jax.devices())        # one entry per device
    print(jax.default_backend())  # 'gpu' or 'cpu'
 
 All prosemble operations (training, inference, distance computation) run
@@ -57,7 +60,7 @@ models, whose convolutional or MLP backbones gain the most from it.
    from prosemble.models import GLVQ
 
    # Use all available devices
-   devices = jax.devices()  # e.g., [GpuDevice(id=0), GpuDevice(id=1), ...]
+   devices = jax.devices()
 
    model = GLVQ(
        n_prototypes_per_class=2,
@@ -78,8 +81,9 @@ When ``devices`` is specified:
 **Requirements:**
 
 - ``batch_size`` (if set) must be divisible by the number of devices
-- The number of training samples should be divisible by the number of devices
-- ``use_scan=False`` is recommended for multi-device training
+- The number of training samples must be divisible by the number of
+  devices; otherwise JAX raises an error when the data are sharded. This
+  also holds for the rows of every ``partial_fit`` call.
 
 ``partial_fit()`` also works with multi-device models:
 
@@ -91,17 +95,21 @@ When ``devices`` is specified:
 Mixed Precision
 ---------------
 
-Supervised models support built-in mixed precision training via the
-``mixed_precision`` parameter. Master weights stay in float32; the
-forward/backward pass runs in lower precision for faster computation
-and lower memory on GPU.
+Supervised models accept ``mixed_precision='bfloat16'`` or ``'float16'``.
+With it, the parameters are rounded to the 16-bit type before each loss
+evaluation, and the stored parameters stay in float32. The data stay in
+float32, so JAX carries out the distance and loss arithmetic in float32.
+The option therefore trains with rounded parameters but does not make
+training faster or use less memory. With ``'float16'`` the loss is
+multiplied by 2\ :sup:`15` before differentiation and the gradients are
+divided by the same factor.
 
 .. code-block:: python
 
    import jax.numpy as jnp
    from prosemble.models import GLVQ
 
-   # bfloat16 — recommended for training stability
+   # bfloat16
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=100,
@@ -110,7 +118,7 @@ and lower memory on GPU.
    )
    model.fit(X_train, y_train)
 
-   # float16 — maximum speed, uses loss scaling to prevent underflow
+   # float16, with loss scaling
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=100,
@@ -125,10 +133,9 @@ and lower memory on GPU.
 Gradient Checkpointing
 ----------------------
 
-Gradient checkpointing (``jax.remat``) trades compute for memory by
-recomputing forward activations during the backward pass instead of
-storing them, which lowers memory use when the loss is expensive to
-differentiate.
+With ``gradient_checkpointing=True`` the loss function is wrapped in
+``jax.checkpoint``, so the values of the forward pass are recomputed in
+the backward pass instead of being kept.
 
 .. code-block:: python
 
@@ -142,14 +149,10 @@ differentiate.
    )
    model.fit(X_train, y_train)
 
-When ``gradient_checkpointing=True``:
-
-- Forward activations are **not** stored during the forward pass
-- During backpropagation, the forward pass is **recomputed** to obtain
-  activations needed for gradient computation
-- Memory usage is reduced at the cost of ~33% more compute
-- Results are numerically identical to standard training
-
-For a shallow loss, such as GLVQ with the Euclidean distance, it saves
-little; it pays off for the image and Siamese models with deep
-backbones. All supervised models accept it.
+The whole loss is wrapped as one block, so the complete forward pass is
+rebuilt at once during the backward pass, and the peak memory is not
+lower. In a test with SiameseGLVQ (four hidden layers of 512 units,
+20000 rows of 100 features, on a CPU) the peak memory was the same or
+higher with the option and training took about 1.5 times as long. The
+results are the same as without it. All supervised models accept the
+option.

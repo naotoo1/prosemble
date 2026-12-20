@@ -9,8 +9,19 @@ nearest one. This neighbourhood cooperation makes training less sensitive
 to the initial prototypes, which matters most with many prototypes per
 class. The neighbourhood range :math:`\gamma` shrinks during training
 from ``gamma_init`` to ``gamma_final``; as :math:`\gamma \to 0` each model
-reduces to its LVQ counterpart. The RSLVQ-NG family is the exception, see
-its section below.
+reduces to its LVQ counterpart (for the models with ``lr_ratio``, when
+``lr_ratio=1.0``). The RSLVQ-NG family is the exception, see its section
+below.
+
+The range is not trained: it is excluded from the optimizer and
+multiplied by a fixed factor after every update, ``gamma_decay``, which
+by default is chosen so that :math:`\gamma` reaches ``gamma_final`` at the
+last update. ``gamma_init`` defaults to half the largest number of
+prototypes per class, ``gamma_final`` to 0.01, and the fitted model holds
+the last value as ``gamma_``. The rank weights are taken among the
+prototypes of one class, so with one prototype per class (the default of
+``n_prototypes_per_class``) these models have no cooperation and train
+like their LVQ counterparts.
 
 Three costs are available: the GLVQ cost (SNG, SRNG and the matrix
 variants), cross-entropy over all classes (the CELVQ-NG family) and the
@@ -22,7 +33,7 @@ Supervised Neural Gas (SNG)
 The simplest Supervised Neural Gas variant. Combines GLVQ loss with Neural Gas
 neighborhood cooperation using squared Euclidean distance. All same-class
 prototypes are updated per sample, weighted by rank. When :math:`\gamma \to 0`,
-SNG recovers standard GLVQ.
+SNG with ``lr_ratio=1.0`` recovers standard GLVQ.
 
 .. code-block:: python
 
@@ -69,10 +80,11 @@ The SMNG family extends SRNG with matrix metric adaptation while keeping
 Neural Gas neighborhood cooperation. All same-class prototypes participate
 in the loss weighted by rank.
 
-All supervised NG models support a ``lr_ratio`` parameter that controls
-separate learning rates for correct-class and wrong-class prototypes
-(Hammer et al. 2003). Setting ``lr_ratio < 1.0`` reduces the gradient
-magnitude flowing through the closest wrong-class prototype:
+SNG, SRNG, SMNG, SCMNG, SLNG and STNG take a ``lr_ratio`` parameter
+that controls separate learning rates for correct-class and wrong-class
+prototypes (Hammer et al. 2003). Setting ``lr_ratio < 1.0`` reduces the
+gradient magnitude flowing through the closest wrong-class prototype. The
+CELVQ-NG and RSLVQ-NG families do not take it.
 
 .. code-block:: python
 
@@ -85,8 +97,10 @@ magnitude flowing through the closest wrong-class prototype:
        lr=0.01,
    )
 
-When ``lr_ratio=1.0`` (default), correct and wrong-class prototypes
-receive equal gradient magnitude.
+The default is ``lr_ratio=0.5``, except for SCMNG, where it is 1.0. With
+``lr_ratio=1.0`` correct and wrong-class prototypes receive equal
+gradient magnitude. SCMNG also takes ``omega_lr``, a separate learning
+rate for its matrices (default: ``lr``).
 
 **SMNG** — Global Omega matrix (like GMLVQ + Neural Gas):
 
@@ -169,8 +183,10 @@ Cross-Entropy Neural Gas (CELVQ-NG Family)
 The CELVQ-NG family combines cross-entropy loss over all-class softmax logits
 with Neural Gas rank-based neighborhood cooperation. Unlike SRNG (which uses
 pairwise GLVQ :math:`\mu` cost), CELVQ-NG considers all classes simultaneously
-via softmax, providing better calibrated probabilities and gradient flow to
-all prototypes.
+via softmax, so every prototype receives gradient. ``predict_proba``
+returns the softmax of the negative smallest distance of each class; these
+probabilities are trained, not calibrated, and the family has no
+``calibrate``.
 
 Neural Gas cooperation replaces the hard per-class ``min`` pooling in CELVQ
 with NG-weighted soft pooling: for each class, prototypes are ranked by
@@ -191,7 +207,7 @@ distance and weighted by :math:`h_k = \exp(-\text{rank} / \gamma)`. When
        lr=0.01,
    )
    model.fit(X_train, y_train)
-   proba = model.predict_proba(X_test)  # calibrated probabilities
+   proba = model.predict_proba(X_test)  # softmax over classes
 
 **MCELVQ_NG** — Global Omega matrix metric learning:
 
@@ -211,7 +227,7 @@ distance and weighted by :math:`h_k = \exp(-\text{rank} / \gamma)`. When
 
    # Learned metric matrices
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
-   print(model.lambda_matrix)        # Omega @ Omega^T — feature importance
+   print(model.lambda_matrix)        # Omega @ Omega^T, not normalised
 
 **LCELVQ_NG** — Per-prototype local Omega matrices:
 
@@ -270,11 +286,11 @@ spectra, signals). It takes ``subspace_bound`` like GTLVQ
      - Prototypes only
      - General-purpose, fast training
    * - MCELVQ_NG
-     - :math:`\|\Omega(x-w)\|^2`
+     - :math:`\|\Omega^T(x-w)\|^2`
      - Global :math:`\Omega` matrix
      - Feature selection, dimensionality reduction
    * - LCELVQ_NG
-     - :math:`\|\Omega_k(x-w_k)\|^2`
+     - :math:`\|\Omega_k^T(x-w_k)\|^2`
      - Per-prototype :math:`\Omega_k`
      - Heterogeneous feature spaces
    * - TCELVQ_NG
@@ -285,10 +301,12 @@ spectra, signals). It takes ``subspace_bound`` like GTLVQ
 Probabilistic LVQ with Neural Gas (RSLVQ-NG Family)
 ---------------------------------------------------
 
-The RSLVQ-NG family combines RSLVQ's Gaussian mixture probabilistic
-assignment with Neural Gas rank-based neighborhood cooperation. All
-prototypes participate in the loss, weighted by both their Gaussian
-probability and NG rank.
+The RSLVQ-NG family combines RSLVQ's soft probabilistic assignment with
+Neural Gas rank-based neighborhood cooperation. With one matrix per
+prototype (LMRSLVQ_NG) the scores of the prototypes are not normalised
+densities, so the assignment is not a Gaussian mixture there. All prototypes
+participate in the loss, weighted by both their soft assignment and NG
+rank.
 
 The rank here is taken over all prototypes, not only those of the correct
 class, so the two ends of the range differ from the other families. With a

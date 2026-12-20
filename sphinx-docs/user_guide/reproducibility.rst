@@ -12,9 +12,13 @@ What repeats exactly
 --------------------
 
 Every model takes a ``random_seed`` (default 42), and so does every function
-that divides data. There is no hidden global state: the same seed, the same
-data and the same versions on the same machine give the same parameters to
-the last bit, with mini-batches as well.
+that divides data. The exceptions: SOM, NPC and BGPC take
+``random_state`` (default None) instead, KNN has no randomness, and
+OCAlignmentDensity defaults to 0; a :class:`~prosemble.core.study.Study`
+seeds its folds with ``split_seed`` (default 0). There is no hidden global
+state: the same seed, the same data and the same versions on the same
+machine give the same parameters to the last bit, with mini-batches as
+well.
 
 .. code-block:: python
 
@@ -133,7 +137,9 @@ writes it as JSON:
    * - ``extra``
      - whatever you add: scores, a description
 
-The record holds no user name and no computer name. The fingerprint of the
+The record holds no user name and no computer name, unless a path given
+in ``files=`` contains one: the paths are stored as given, so pass paths
+relative to the project. The fingerprint of the
 data is that of the arrays as they are passed: the same numbers in another
 data type or another order count as other data.
 

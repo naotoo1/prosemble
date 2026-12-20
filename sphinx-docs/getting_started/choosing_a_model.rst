@@ -97,7 +97,7 @@ Clustering and topology
      - :class:`HeskesSOM`
    * - Prototypes that follow the data's shape
      - :class:`NeuralGas`
-     - :class:`GrowingNeuralGas` (also learns how many prototypes)
+     - :class:`GrowingNeuralGas` (grows the graph up to ``max_nodes``)
 
 Settings that matter
 --------------------

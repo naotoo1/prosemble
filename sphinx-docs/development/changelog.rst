@@ -564,6 +564,17 @@ Unreleased
 * The training guide described an iteration with ``batch_size`` as one
   batch. It is an epoch: one pass through all batches. The guide now also
   names every option that selects the Python loop.
+* Every page of the documentation was read against the code, and its
+  examples were run. Statements that did not hold were corrected, among
+  them: mixed precision computes in float32 and gradient checkpointing
+  saves no memory at present; learning-rate schedules count optimizer
+  updates, not epochs; ``LVQ1``, ``LVQ21`` and ``MedianLVQ`` ignore most
+  training options; ``lr_ratio`` exists only on six supervised neural gas
+  models; the ONNX tables list 91 exportable classes, of which ``IPCM`` and
+  ``IPCM2`` do not reproduce ``predict``; the reject confidence lies in
+  [0, 1]; ``DKKohonenSOM`` gives the map of ``KohonenSOM``; the list of
+  settings a saved file does not hold is complete. The API pages now list
+  every public function of ``prosemble.core``.
 
 2.5.0 (2026-11-18)
 ------------------

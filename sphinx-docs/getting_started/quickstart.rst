@@ -54,9 +54,9 @@ Predict
    # Test accuracy: 0.978
 
    model.predict_proba(X_test[:3])
-   # [[1.   0.   0.  ]
-   #  [1.   0.   0.  ]
-   #  [0.   0.06 0.94]]
+   # [[1.     0.     0.    ]
+   #  [1.     0.     0.    ]
+   #  [0.     0.0036 0.9964]]
 
 Look inside
 -----------
@@ -92,7 +92,8 @@ this dataset. Training history is kept too:
 .. code-block:: python
 
    model.n_iter_          # iterations run
-   model.loss_history_    # the cost after each iteration
+   model.loss_history_    # the cost after each iteration; max_iter entries,
+                          # those after n_iter_ repeat the last one
 
 Save and load
 -------------

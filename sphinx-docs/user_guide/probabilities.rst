@@ -108,8 +108,10 @@ labels.
    thresholds, accuracies, coverages = model.accuracy_coverage_curve(X_val, y_val)
 
 The probabilistic models reject by the posterior instead: a sample is
-rejected when its largest class probability is below ``confidence``, or
-below the ``rejection_confidence`` given to the constructor.
+rejected when the posterior of the label that ``predict`` gives it is
+below ``confidence``, or below the ``rejection_confidence`` given to the
+constructor. Every accepted label is therefore the label of ``predict``,
+under either ``decision_rule`` (see :doc:`classification/probabilistic`).
 
 .. code-block:: python
 

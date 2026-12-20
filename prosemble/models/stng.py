@@ -48,6 +48,7 @@ from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
 from prosemble.core.losses import glvq_mu
+from prosemble.core.input_checks import check_subspace_dim
 
 
 @jit
@@ -260,6 +261,7 @@ class STNG(SupervisedPrototypeModel):
 
         # Initialize each Omega as random orthogonal
         keys = jax.random.split(key2, n_protos)
+        check_subspace_dim(self.subspace_dim, n_features, 'the data')
         omegas = jnp.stack([
             random_omega_init(n_features, self.subspace_dim, k) for k in keys
         ])  # (p, d, subspace_dim)

@@ -60,9 +60,11 @@ class TestLrRatioOneReproducesOldBehavior:
     @pytest.mark.parametrize("ModelClass", CORE_MODELS)
     def test_lr_ratio_1_same_loss_as_default_path(self, separable_2d, ModelClass):
         X, y = separable_2d
+        # in two dimensions the tangent subspace of STNG can have one
+        extra = {'subspace_dim': 1} if ModelClass is STNG else {}
         model = ModelClass(
             n_prototypes_per_class=2, max_iter=30, lr=0.01,
-            lr_ratio=1.0, random_seed=42,
+            lr_ratio=1.0, random_seed=42, **extra,
         )
         model.fit(X, y)
         preds = model.predict(X)

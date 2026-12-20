@@ -41,7 +41,10 @@ def fitted(cls, n=48):
         else set(inspect.signature(cls.__init__).parameters)
     settings = dict(max_iter=6, random_seed=0, n_prototypes_per_class=1, n_prototypes=4,
                     n_clusters=3, n_classes=3, input_dim=6, latent_dim=2,
-                    grid_height=3, grid_width=3)
+                    grid_height=3, grid_width=3,
+                    # a tangent subspace must be smaller than its space
+                    # (latent_dim=2 for the Siamese and Image models)
+                    subspace_dim=1)
     y = np.arange(n) % 3
     if name.startswith('SoftDTW') or 'Alignment' in name:
         t = np.linspace(0, 1, 12)

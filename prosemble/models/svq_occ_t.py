@@ -29,6 +29,7 @@ from prosemble.models.svq_occ import SVQOCC
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
+from prosemble.core.input_checks import check_subspace_dim
 
 
 class SVQOCC_T(SVQOCC):
@@ -232,6 +233,7 @@ class SVQOCC_T(SVQOCC):
         # Random orthonormal initialization per prototype
         key1, key2 = jax.random.split(self.key, 2)
         keys = jax.random.split(key2, n_protos)
+        check_subspace_dim(self.subspace_dim, n_features, 'the data')
         params['omegas'] = jnp.stack([
             random_omega_init(n_features, self.subspace_dim, k) for k in keys
         ])

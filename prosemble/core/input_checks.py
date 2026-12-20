@@ -107,6 +107,37 @@ def sample_weights(weights, n_samples):
 _checked = contextvars.ContextVar('prosemble_checked_models', default=frozenset())
 
 
+
+def check_subspace_dim(subspace_dim, space_dim, space='the data'):
+    """Refuse a tangent subspace that fills the whole space.
+
+    The tangent distance is the squared norm of the part of a difference
+    that lies outside the span of the basis :math:`\\Omega`. A basis of
+    ``space_dim`` or more directions spans the whole space, so that part
+    is zero for every difference: all distances are 0 and the model
+    cannot tell the classes apart.
+
+    Parameters
+    ----------
+    subspace_dim : int
+        Number of basis directions per prototype.
+    space_dim : int
+        Dimension of the space the basis lives in.
+    space : str
+        Name of that space, for the message.
+
+    Raises
+    ------
+    ValueError
+        If ``subspace_dim >= space_dim``.
+    """
+    if subspace_dim >= space_dim:
+        raise ValueError(
+            f"subspace_dim={subspace_dim} must be smaller than the dimension "
+            f"of {space} ({space_dim}): a subspace of {subspace_dim} directions "
+            f"spans all of it, so every tangent distance is 0.")
+
+
 def _checks_X(method):
     """Wrap a method so that its ``X`` is checked once, by the outermost call."""
 

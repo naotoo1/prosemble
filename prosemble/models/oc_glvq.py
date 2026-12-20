@@ -178,6 +178,9 @@ class OCGLVQ(SupervisedPrototypeModel):
         Learned scalar square roots whose squares define the thresholds.
     """
 
+    # the score 1 - sigmoid(beta * mu) uses beta with any transfer function
+    _beta_acts_without_transfer = True
+
     # Labels mean target / non-target here (see ``target_label``), not
     # classes to be indexed, so they are used as given.
     _encode_labels = False

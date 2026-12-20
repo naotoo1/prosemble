@@ -50,38 +50,65 @@ learns prototype positions to minimize the relative distance cost
    predictions = model.predict(X_test)
    probabilities = model.predict_proba(X_test)
 
+GLVQ minimises the mean of :math:`f(\mu(x) + \text{margin})`, where
+:math:`f` is ``transfer_fn``: the identity by default, or
+``sigmoid_beta`` / ``swish_beta`` from :mod:`prosemble.core.activations`,
+whose steepness is ``beta`` (default 10). ``beta`` has no effect with the
+identity. ``margin`` (default 0) asks for a margin beyond the boundary.
+
+.. code-block:: python
+
+   from prosemble.core.activations import sigmoid_beta
+
+   model = GLVQ(n_prototypes_per_class=2, transfer_fn=sigmoid_beta,
+                beta=5.0)
+
+:class:`GLVQ1` and :class:`GLVQ21` are gradient-trained forms of the
+classic rules: GLVQ1 minimises :math:`d^+` for correctly classified
+samples and :math:`-d^-` for the others, GLVQ21 minimises
+:math:`d^+ - d^-` without the normalisation of :math:`\mu`.
+
 **Unequal prototypes per class:**
 
 .. code-block:: python
 
    model = GLVQ(
        n_prototypes_per_class={0: 3, 1: 2, 2: 1},
-       prototypes_initializer='class_conditional_mean',
+       prototypes_initializer='stratified_random',
    )
+
+The keys are class indices (positions in ``classes_``), not the labels:
+with labels 3, 7 and 9 write ``{0: 3, 1: 2, 2: 1}``.
 
 **Prototype initializers** (pass as string):
 
 - ``'stratified_random'`` — random samples per class (default)
-- ``'class_mean'`` — class centroids
+- ``'class_mean'`` — class centroids; one prototype per class, whatever
+  ``n_prototypes_per_class`` says
 - ``'class_conditional_mean'`` — class centroids replicated
 - ``'stratified_noise'`` — random samples + Gaussian noise
 - ``'random_normal'`` — random normal initialization
 - ``'uniform'`` — random uniform
 - ``'zeros'`` — zero initialization
 - ``'ones'`` — ones initialization
-- ``'fill_value'`` — constant fill value (pass ``value=`` kwarg)
+- ``'fill_value'`` — the value 0, the same as ``'zeros'``
 
-For unsupervised models, ``selection_init`` and ``mean_init`` from
-``prosemble.core.initializers`` provide classless alternatives.
+With ``'class_conditional_mean'``, ``'zeros'``, ``'ones'`` and
+``'fill_value'`` all prototypes of one class begin at one point, get
+identical gradients and never separate, so several prototypes per
+class act as one. Use them with one prototype per class.
 
-You can also pass a callable for custom initialization (e.g., ``literal_init(values)``
-from ``prosemble.core.initializers``).
+You can also pass a callable ``init(X, y, n_per_class, key)`` that returns
+``(prototypes, prototype_labels)``. To start from given positions, pass
+them to ``fit``: ``fit(X, y, initial_prototypes=W, initial_labels=c)``.
 
 CELVQ — Cross-Entropy
 ---------------------
 
 Replaces the GLVQ :math:`\mu` cost with cross-entropy loss over class
-probabilities derived from distances. Produces calibrated probabilities.
+probabilities derived from distances: the softmax of the negative
+distance to the nearest prototype of each class. These probabilities
+are trained, but not calibrated, and CELVQ has no ``calibrate``.
 
 .. code-block:: python
 
@@ -93,13 +120,24 @@ probabilities derived from distances. Produces calibrated probabilities.
        lr=0.01,
    )
    model.fit(X_train, y_train)
-   proba = model.predict_proba(X_test)  # calibrated class probabilities
+   proba = model.predict_proba(X_test)  # softmax of negative class distances
 
 LVQ1 and LVQ2.1 — Classic Non-Gradient
 --------------------------------------
 
 Simple competitive learning without explicit gradients. LVQ1 updates only
 the nearest prototype; LVQ2.1 updates both nearest correct and incorrect.
+
+LVQ1, LVQ21 and MedianLVQ have their own training loop. They use
+``n_prototypes_per_class``, ``max_iter``, ``lr``, ``epsilon``,
+``convergence_epochs``, ``random_seed`` and ``prototypes_initializer``;
+the other constructor options of the base class (``optimizer``,
+``batch_size``, ``callbacks``, ``patience``, ``restore_best``,
+``class_weight``, ``lr_scheduler``, ``ema_decay``, ``lookahead``,
+``transfer_fn``, ``margin``) are accepted without effect, and
+``distance_fn`` is used by ``predict`` but not in training. ``fit``
+takes no ``sample_weight``, ``validation_data`` or ``resume``, and there
+is no ``partial_fit``.
 
 .. code-block:: python
 
@@ -116,6 +154,8 @@ Median LVQ
 ----------
 
 Constrains prototypes to be actual data points for maximum interpretability.
+``lr`` has no effect on MedianLVQ, and several prototypes of one class
+can end on the same data point.
 
 .. code-block:: python
 

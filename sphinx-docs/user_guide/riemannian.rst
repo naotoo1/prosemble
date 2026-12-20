@@ -2,9 +2,15 @@ Riemannian Models
 =================
 
 Prosemble provides prototype-based learning on Riemannian manifolds.
-Prototypes live directly on the manifold and distances are computed via
-the intrinsic geodesic metric, preserving the geometric structure of the
-data.
+Prototypes live directly on the manifold. Distances are the geodesic
+distances of the manifold, except on SO(n), where the supervised models
+use the chordal distance :math:`\|R - S\|_F` (see RiemannianRSLVQ below),
+and the models with a metric, a subspace or a kernel, which measure in
+the tangent space.
+
+The supervised models take each point as one flattened row of ``X``
+(shape ``(n_samples, n_entries)``); RiemannianNeuralGas takes the points
+unflattened, with shape ``(n_samples, *manifold.point_shape)``.
 
 Four tutorials work through an example on each manifold and compare it
 with a Euclidean representation of the same data:
@@ -107,30 +113,42 @@ tree-like structure, as distances grow exponentially toward the boundary.
    model.fit(X, y)
    labels = model.predict(X)
 
-All supervised Riemannian models (RiemannianSRNG, RiemannianSMNG,
-RiemannianSLNG, RiemannianSTNG) and the unsupervised RiemannianNeuralGas
-work with ``HyperbolicPoincare`` without any code changes.
+All supervised Riemannian models (RiemannianSRNG, RiemannianRSLVQ,
+RiemannianMRSLVQ, RiemannianSMNG, RiemannianSLNG, RiemannianSTNG) and the
+unsupervised RiemannianNeuralGas work with ``HyperbolicPoincare`` without
+any code changes.
 
 RiemannianSRNG
 --------------
 
+The examples on this page build their own data where it is short to do
+so; elsewhere ``X`` and ``y`` stand for points of the manifold the
+example names, one flattened point per row.
+
 Supervised Riemannian Neural Gas.  Combines GLVQ-style margin-based
 classification with Neural Gas neighbourhood cooperation on the manifold.
 
-The loss for each sample uses all same-class prototypes, rank-weighted by
-:math:`h(k) = \exp(-k / \gamma)`:
+The cost of each sample uses all prototypes of its class, weighted by
+their rank :math:`k_j` among them, :math:`h(k) = \exp(-k / \gamma)`:
 
 .. math::
 
-   \mathcal{L} = \sum_i \sum_j h(k_j) \cdot \sigma\!\left(\frac{d^+(x_i) - d^-(x_i)}{d^+(x_i) + d^-(x_i)}\right)
+   \mathcal{L} = \frac{1}{n} \sum_i \sum_{j:\,c(w_j) = y_i}
+   \frac{h(k_j)}{\sum_{l:\,c(w_l) = y_i} h(k_l)}\,
+   f\!\left(\frac{d_j(x_i) - d^-(x_i)}{d_j(x_i) + d^-(x_i)}\right)
 
-where :math:`d^+, d^-` are the nearest same-class and different-class
-geodesic distances.
+where :math:`d_j(x_i)` is the squared distance from :math:`x_i` to
+prototype :math:`w_j`, :math:`d^-(x_i)` the smallest squared distance to
+a prototype of another class, and :math:`f` the ``transfer_fn`` (the
+identity by default; ``sigmoid_beta`` gives the sigmoid with steepness
+``beta``). The distance is the squared geodesic distance, except on
+SO(n), where it is the squared chordal distance.
 
 .. code-block:: python
 
    from prosemble.models import RiemannianSRNG
    from prosemble.core.manifolds import SO
+   import jax
    import jax.numpy as jnp
 
    # Generate synthetic rotation data
@@ -250,7 +268,10 @@ these coordinates:
 
 With the exact log map :math:`\|u_k(x)\|` is the geodesic distance, so
 :math:`\Lambda = I`, where training starts, is the isotropic component of
-RiemannianRSLVQ.  One matrix is learned for all prototypes, more slowly
+RiemannianRSLVQ on SPD(n) and in the Poincaré ball. On SO(n)
+RiemannianRSLVQ uses the chordal distance instead, and on the
+Grassmannian the default log map is the first-order one, whose length is
+:math:`\sin\theta`, not :math:`\theta`.  One matrix is learned for all prototypes, more slowly
 than the prototypes (``matrix_lr_ratio``).
 
 .. code-block:: python
@@ -358,9 +379,9 @@ matrix acts on it:
 * ``'manifold'`` writes the vector in an orthonormal frame of the tangent
   space (:math:`w^T \xi / \sqrt2` on SO(n),
   :math:`w^{-1/2} \xi\, w^{-1/2}` on SPD(n), :math:`\lambda_w \xi` in the
-  Poincaré ball). Its squared length is the squared geodesic distance, so
-  a model that starts from :math:`\Omega = I` starts from the distance of
-  the manifold.
+  Poincaré ball). With the exact log map its squared length is the
+  squared geodesic distance, so a model that starts from
+  :math:`\Omega = I` starts from the distance of the manifold.
 * ``'ambient'`` uses the entries of the vector as they are stored. On the
   Grassmannian this is the same thing, and on SO(n) it differs by the
   constant factor 2. On SPD(n) and in the Poincaré ball the length then
@@ -469,7 +490,7 @@ scaled down continuously to zero.
 .. code-block:: python
 
    from prosemble.models import RiemannianSMNG
-   from prosemble.core.manifolds import SO
+   from prosemble.core.manifolds import SO, Grassmannian
 
    model = RiemannianSMNG(
        manifold=SO(3),
@@ -504,7 +525,7 @@ each prototype:
 
 .. math::
 
-   d(x, w_k) = \|\Omega \cdot \text{Log}_{w_k}(x)\|^2
+   d(x, w_k) = \|\Omega^T \text{Log}_{w_k}(x)\|^2
 
 where :math:`\text{Log}_{w_k}` is the Riemannian logarithmic map
 (tangent vector from :math:`w_k` to :math:`x`).
@@ -535,7 +556,7 @@ its own metric matrix :math:`\Omega_k`:
 
 .. math::
 
-   d(x, w_k) = \|\Omega_k \cdot \text{Log}_{w_k}(x)\|^2
+   d(x, w_k) = \|\Omega_k^T \text{Log}_{w_k}(x)\|^2
 
 This allows different prototypes to focus on different tangent directions,
 useful when the discriminative structure varies across the manifold.
@@ -625,7 +646,9 @@ bound elsewhere:
 
 Bounds of 0.5 and 2.0 gave nearly the same accuracy in the ball as 1.0
 for three of the four models; RiemannianDKMSTNG was less stable with them
-(0.78 and 0.76). The bound is in units of geodesic length. The Euclidean
+(0.78 and 0.76). With ``tangent_norm='manifold'`` (the default in the
+ball) the bound is in units of geodesic length; with ``'ambient'`` it is
+in the units of the stored tangent vector. The Euclidean
 GTLVQ takes the same option, with no bound as its default: on the same
 tree samples read as points of the plane it rose from 0.82 to 0.98, while
 on the handwritten digits, where the directions of the subspace are real
@@ -691,10 +714,16 @@ data and ``topology(X)`` computes it for other data.
 
 .. code-block:: python
 
+   import jax
+   import jax.numpy as jnp
    from prosemble.models import RiemannianNeuralGas
    from prosemble.core.manifolds import SO
 
    manifold = SO(3)
+   # Points unflattened: shape (n_samples, 3, 3)
+   key = jax.random.PRNGKey(0)
+   X = jnp.stack([manifold.random_point(jax.random.fold_in(key, i))
+                  for i in range(40)])
    model = RiemannianNeuralGas(
        manifold=manifold,
        n_prototypes=5,
@@ -726,8 +755,14 @@ Choosing a Model
      - Metric
      - Best For
    * - RiemannianSRNG
-     - Geodesic distance
+     - Geodesic distance (chordal on SO(n))
      - General manifold classification
+   * - RiemannianRSLVQ
+     - Geodesic distance (chordal on SO(n)), soft assignment
+     - Class probabilities on manifolds
+   * - RiemannianMRSLVQ
+     - Global :math:`\Omega` in tangent space, soft assignment
+     - Class probabilities with feature weighting
    * - RiemannianSMNG
      - Global :math:`\Omega` in tangent space
      - Feature selection on manifolds

@@ -1084,10 +1084,13 @@ __all__ = [
     'omega_distance_matrix',
     'lomega_distance_matrix',
     'tangent_distance_matrix',
+    'tangent_residual',
+    'check_subspace_bound',
     # Wasserstein distance functions
     'wasserstein2_distance_matrix',
     'wasserstein2_omega_distance_matrix',
     'wasserstein2_relevance_distance_matrix',
+    'wasserstein2_pushforward_distance_matrix',
     # Kernel functions
     'gaussian_kernel_matrix',
     'polynomial_kernel_matrix',

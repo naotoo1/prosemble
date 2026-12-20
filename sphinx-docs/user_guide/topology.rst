@@ -36,7 +36,7 @@ controls the neighborhood range.
    # Assign samples to nearest prototype
    labels = model.predict(X)
 
-   # Distance to all prototypes
+   # Squared Euclidean distance to all prototypes
    distances = model.transform(X)
 
    print(f"Prototypes: {model.prototypes_.shape}")
@@ -60,7 +60,9 @@ to their final value sample by sample. ``update='batch'`` instead takes
 one step per epoch along the mean of the weighted differences. On iris,
 wine, the digits and two synthetic sets the default reached a lower
 quantization error than the batch step in every setting tried, for
-example 0.355 against 0.624 on iris with 10 prototypes and 50 epochs.
+example a mean squared distance to the nearest prototype of 0.353
+against 0.651 on standardised iris with 10 prototypes, 50 epochs and
+``random_seed=42``.
 
 ``loss_history_`` holds the neural gas energy at the start of each epoch,
 
@@ -101,7 +103,11 @@ are defined by **grid position**, not data-space distance.
 
 The key difference from Neural Gas: SOM neighborhoods are defined by fixed
 grid distance, so the 2D grid topology is preserved in the mapping. This
-makes SOM ideal for data visualization on a 2D map.
+makes SOM ideal for data visualization on a 2D map: ``bmu_map(X)``
+returns the grid position (row, column) of the best-matching unit of
+each sample. The Kohonen SOM takes one batch step per epoch, and
+``loss_`` is the mean squared distance of the samples to their
+best-matching unit.
 
 Heskes SOM
 ----------
@@ -132,8 +138,11 @@ guaranteeing convergence.
 Growing Neural Gas
 ------------------
 
-Starts with 2 nodes and dynamically **adds and removes** prototypes during
-training, adapting model complexity to the data.
+Starts with 2 nodes and adds one every ``insert_interval`` steps until
+``max_nodes`` is reached; nodes are not removed, only edges older than
+``max_age``. The learned graph is ``edges_``, a matrix of edge ages with
+-1 where two nodes are not connected; ``n_active_`` is the number of
+nodes.
 
 .. code-block:: python
 
@@ -151,7 +160,8 @@ training, adapting model complexity to the data.
    )
    model.fit(X)
 
-   print(f"Final nodes: {model.prototypes_.shape[0]}")  # may be < max_nodes
+   print(f"Final nodes: {model.prototypes_.shape[0]}")  # < max_nodes only if
+                                                        # training ends first
 
 **Node insertion** places new prototypes where the representation error
 is highest, automatically focusing model capacity on complex data regions.

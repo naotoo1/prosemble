@@ -1,9 +1,14 @@
 Fuzzy Clustering
 ================
 
-Prosemble provides 15 fuzzy clustering algorithms, all implemented in JAX
-with JIT compilation and ``lax.scan`` training loops. Every model follows
-the same ``fit`` / ``predict`` / ``predict_proba`` API.
+Prosemble provides 15 fuzzy clustering algorithms in JAX, and two hard
+ones (HCM, KMeansPlusPlus). Most train in a compiled ``lax.scan`` loop;
+IPCM, IPCM2, KIPCM and KIPCM2 run a Python loop over a compiled step, and
+every model switches to the Python loop with ``callbacks``, ``patience``,
+``restore_best`` or ``plot_steps``. The fuzzy models share the ``fit`` /
+``predict`` / ``predict_proba`` API; for PCM and KPCM ``predict_proba``
+returns typicalities, whose rows do not sum to 1. KMeansPlusPlus has
+``fit`` and ``predict`` only.
 
 FCM — Fuzzy C-Means
 -------------------
@@ -103,8 +108,11 @@ Combines FCM and PCM with explicit weighting parameters ``a`` and ``b``.
 AFCM — Adaptive Fuzzy C-Means
 -----------------------------
 
-Extends FCM with per-cluster adaptive weights that balance local vs global
-influence.
+Combines FCM memberships :math:`U` with exponential typicalities
+:math:`T`, each cluster with its own scale :math:`\gamma_j` (``k``
+scales it). The centroids are computed from :math:`aU^m + bT`, with the
+weights ``a`` and ``b``. The fitted model has ``U_``, ``T_`` and
+``gamma_``.
 
 .. code-block:: python
 
@@ -142,8 +150,14 @@ K-Means with the K-Means++ initialization algorithm for better convergence.
 IPCM / IPCM2 — Improved PCM
 ---------------------------
 
-Two-phase algorithms that improve PCM by alternating between FCM and PCM
-phases to avoid the coincident cluster problem.
+Two-phase algorithms that improve PCM and avoid coincident clusters.
+Every iteration updates the typicalities, the memberships and the
+centroids; the two phases run one after the other and differ only in how
+the scale :math:`\gamma` of each cluster is computed, first from the
+memberships alone, then from memberships and typicalities. ``max_iter``
+applies to each phase, so the training can run up to twice ``max_iter``
+iterations, and ``n_iter_`` counts those of the first phase only. The
+option ``tipifier`` chooses the typicality function.
 
 .. code-block:: python
 
@@ -205,6 +219,9 @@ bandwidth. Smaller sigma = sharper kernel (more local), larger sigma = smoother.
 Common Patterns
 ---------------
 
+The patterns below hold for the 15 fuzzy models; KMeansPlusPlus takes
+neither ``resume`` nor ``initial_centroids``.
+
 **Resume training:**
 
 .. code-block:: python
@@ -227,7 +244,10 @@ Common Patterns
 .. code-block:: python
 
    import matplotlib.pyplot as plt
-   plt.plot(model.objective_history_)
+   # The history has max_iter entries; those after n_iter_ only repeat the
+   # last state and are not objectives of the returned model.
+   history = model.get_objective_history()[:model.n_iter_]
+   plt.plot(history)
    plt.xlabel('Iteration')
    plt.ylabel('Objective')
    plt.title('Convergence')
@@ -235,8 +255,22 @@ Common Patterns
 **Fitted attributes** (after ``fit``):
 
 - ``model.centroids_`` — cluster centers
-- ``model.U_`` — fuzzy membership matrix (FCM-family)
-- ``model.T_`` — typicality matrix (FPCM, PFCM)
-- ``model.n_iter_`` — iterations run
+- ``model.U_`` — fuzzy membership matrix (all fuzzy models except PCM
+  and KPCM)
+- ``model.T_`` — typicality matrix (every model with "P" in its name, and
+  AFCM, KAFCM)
+- ``model.gamma_`` — scale of each cluster (the models with typicalities
+  except FPCM and KFPCM)
+- ``model.labels_`` — the hard assignment (HCM)
+- ``model.n_iter_`` — iterations run (first phase only for the IPCM
+  family)
 - ``model.objective_`` — final objective value
-- ``model.objective_history_`` — objective per iteration
+- ``model.get_objective_history()`` — objective per iteration, padded to
+  ``max_iter`` entries in the compiled loop; ``objective_history_`` holds
+  the same array but is ``None`` for FCM, PFCM and KMeansPlusPlus
+
+The PCM-type models have the option ``k``, a factor on the cluster scale
+:math:`\gamma`. PCM starts by default from the FCM result
+(``init_method='fcm'``); its first step then often changes the centroids
+by less than ``epsilon``, so it returns the FCM centroids after one
+iteration.

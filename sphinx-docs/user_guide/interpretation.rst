@@ -5,8 +5,9 @@ Interpreting models
 
 A prototype model's decision can be traced to a few learned objects: the
 prototypes a sample was compared with, the metric used to compare them,
-and, for the soft models, the width of each mixture component. This page
-shows how to read them. :doc:`/tutorials/interpretable_classification`
+and, for the soft models, the width :math:`\sigma` of the components
+(one value for the whole model, ``sigma_``). This page shows how to read
+them. :doc:`/tutorials/interpretable_classification`
 works through a complete example.
 
 Prototypes
@@ -24,8 +25,9 @@ reporting them in the original units.
    model = GLVQ(n_prototypes_per_class=2, max_iter=200, lr=0.01)
    model.fit(X_train, y_train)
 
-   for w, label in zip(model.prototypes_, model.prototype_labels_):
-       print(label, w)
+   # prototype_labels_ holds indices into classes_
+   for w, k in zip(model.prototypes_, model.prototype_labels_):
+       print(model.classes_[k], w)
 
 The confidence of a decision is the relative margin between the nearest
 prototype of the predicted class and the nearest prototype of any other
@@ -62,7 +64,10 @@ weigh the features:
 :func:`~prosemble.core.vis.plot_relevances` draws these values as bars,
 the most relevant feature on top, each as its share of the total. It works
 for every model with one relevance per feature (``relevances_`` or the
-diagonal of ``lambda_matrix``); ``top=10`` keeps the ten largest.
+diagonal of ``lambda_matrix``); ``top=10`` keeps the ten largest and
+must not exceed the number of features. ``relevances_`` sum to 1; the
+diagonal of ``lambda_matrix`` is not normalised, so compare its entries
+with each other, not across models.
 :func:`~prosemble.core.vis.plot_relevance_matrix` shows the whole matrix
 with its off-diagonal entries.
 
@@ -100,7 +105,7 @@ candidates for removal or reinitialization:
    ratios = model.prototype_win_ratios(X_train, y_train)
 
    for i, r in enumerate(ratios):
-       label = model.prototype_labels_[i]
+       label = model.classes_[model.prototype_labels_[i]]
        print(f"Prototype {i} (class {label}): win ratio {r:.3f}")
 
 A win ratio of 0.0 means the prototype never won on any correctly
@@ -125,8 +130,12 @@ Enable real-time training visualization for clustering models:
 Geodesic Interpolation
 ----------------------
 
-For Riemannian models, geodesic utilities enable visualization and
-analysis of decision boundaries on curved manifolds.
+For Riemannian models, geodesic utilities give paths between prototypes
+and the point on such a path that is equally far from both. They measure
+with the geodesic distance of the manifold, not with the distance a model
+was trained with (a metric, a subspace, a kernel, or the chordal distance
+on SO(n)), so for those models the point found is not on the model's
+decision boundary.
 
 .. code-block:: python
 
@@ -141,6 +150,11 @@ analysis of decision boundaries on curved manifolds.
 
    manifold = SO(3)
 
+   # The models store prototypes as flat rows; reshape them to points.
+   prototypes = model.prototypes_.reshape(-1, *manifold.point_shape)
+   proto_labels = model.prototype_labels_
+   proto_a, proto_b = prototypes[0], prototypes[1]
+
    # Compute geodesic path between two SO(3) prototypes
    path = geodesic_interpolation(manifold, proto_a, proto_b, n_points=50)
 
@@ -148,7 +162,10 @@ analysis of decision boundaries on curved manifolds.
    boundary_pt, t_boundary = decision_boundary_point(
        manifold, proto_a, proto_b,
    )
-   print(f"Boundary at t={t_boundary:.3f}")  # t=0.5 for symmetric manifolds
+   # Along a shortest geodesic the midpoint is equally far from both
+   # ends, so t is 0.5 up to the step of the search grid (n_search=100
+   # points: 0.495 or 0.505).
+   print(f"Boundary at t={t_boundary:.3f}")
 
    # Pairwise geodesic distance matrix between all prototypes
    dist_matrix = prototype_geodesic_distances(

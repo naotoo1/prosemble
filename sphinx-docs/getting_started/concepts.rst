@@ -75,7 +75,7 @@ distance is learned, it is also an explanation of what the model learned.
    * - Relevance-weighted
      - One weight per feature.
      - :class:`GRLVQ`
-   * - Matrix (:math:`\|\Omega(x - w)\|^2`)
+   * - Matrix (:math:`\|\Omega^T(x - w)\|^2`)
      - Weights of features and of pairs of features; a low-dimensional
        projection when :math:`\Omega` is rectangular.
      - :class:`GMLVQ`, :class:`LGMLVQ` (one matrix per prototype)
@@ -103,8 +103,10 @@ GLVQ-type models compare distances and give a label and a margin. **Soft**
 Gaussian component with width :math:`\sigma`. A class probability is the
 share of the mixture density that belongs to the class, and training
 maximises the likelihood of the correct class (robust soft LVQ,
-:class:`RSLVQ`). Soft models give probabilities that can be calibrated and
-used to reject uncertain samples; see :doc:`/user_guide/probabilities`.
+:class:`RSLVQ`). Soft models give probabilities that can be used to
+reject uncertain samples; those with a kernel, Wasserstein, Riemannian or
+soft-DTW distance can also be calibrated. See
+:doc:`/user_guide/probabilities`.
 
 Cooperation between prototypes
 ------------------------------
@@ -123,8 +125,9 @@ Beyond classification
 The same building blocks serve other tasks:
 
 * **One-class classification** learns prototypes of a single, normal class
-  and a threshold :math:`\theta_k` per prototype. A sample farther than the
-  threshold from every prototype is an outlier. See
+  and a threshold :math:`\theta_k` per prototype. A sample is an outlier
+  when its squared distance to the nearest prototype exceeds the threshold
+  of that prototype. See
   :doc:`/user_guide/one_class`.
 * **Clustering** learns prototypes (cluster centres) without labels. The
   fuzzy and possibilistic c-means models give each sample a degree of
@@ -136,14 +139,16 @@ The same building blocks serve other tasks:
 A common interface
 ------------------
 
-All models follow the conventions of scikit-learn: hyperparameters go to the
+The models follow the conventions of scikit-learn: hyperparameters go to the
 constructor, ``fit`` learns from data, and fitted attributes end in an
 underscore (``prototypes_``, ``loss_history_``). Supervised models have
 ``predict`` and ``predict_proba``; one-class models add
 ``decision_function``; clustering models have ``predict`` and memberships.
 Models work with :class:`~prosemble.core.pipeline.Pipeline`,
 :func:`~prosemble.core.model_selection.cross_val_score` and
-:class:`~prosemble.core.model_selection.GridSearchCV`.
+:class:`~prosemble.core.model_selection.GridSearchCV`. The exceptions are
+KNN, NPC, SOM, BGPC, KMeansPlusPlus and OCAlignmentDensity, which have
+no ``get_params`` and cannot be cloned.
 
 Glossary
 --------
@@ -174,5 +179,7 @@ Glossary
       ranked prototypes share an update in Neural Gas models.
 
    Visibility threshold
-      The radius :math:`\theta_k` around a prototype within which a one-class
-      model accepts samples as normal.
+      The threshold :math:`\theta_k` on the squared distance to a
+      prototype: a one-class model accepts a sample as normal when its
+      squared distance to the nearest prototype is at most that
+      prototype's threshold.

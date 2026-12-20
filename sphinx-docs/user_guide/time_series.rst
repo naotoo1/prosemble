@@ -172,6 +172,12 @@ the channels instead.
    model.prototypes_                     # (3, T, C) prototype series
    model.step_probabilities_             # probabilities of steps 0, 1, 2
 
+The model standardises each channel with the mean and scale of the
+training series (``channel_mean_``, ``channel_scale_``), and
+``prototypes_`` and ``score_samples`` are in these standardised units.
+To draw the prototypes next to the data, use
+``prototypes_ * channel_scale_ + channel_mean_``.
+
 The boundary of :meth:`~OCAlignmentDensity.decision_function` is placed
 so that the fraction ``nu`` of the training series falls outside it. An
 EM step costs time proportional to the number of training series times

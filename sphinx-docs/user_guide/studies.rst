@@ -64,7 +64,20 @@ Two rules make the runs comparable:
 * **The seed belongs to the model.** Each seed in ``seeds`` is set as the
   ``random_seed`` of the model, for a pipeline of each of its steps. It
   changes the start of the prototypes and the order of the mini-batches,
-  not the folds.
+  not the folds. A model without ``random_seed`` is trained once per seed
+  with the same result each time.
+
+Further options of ``Study``:
+
+* ``scoring``: the scores computed for every run, as names
+  (default ``('accuracy', 'balanced_accuracy')``) or as a dictionary
+  ``{name: function(y_true, y_pred)}``.
+* ``split_seed`` (default 0): the seed of the folds when ``cv`` is a
+  number. :func:`~prosemble.core.model_selection.cross_val_score` seeds
+  its folds with 42, so ``Study(cv=5)`` and ``cross_val_score(cv=5)`` do
+  not use the same folds unless ``split_seed=42`` is given.
+* A list of index pairs as ``cv`` fits one dataset only; a study with
+  several datasets needs a number or a splitter.
 
 Stopping and continuing
 -----------------------
@@ -191,8 +204,8 @@ confusion matrix in double precision.
    table = study.score_table('balanced_accuracy')
    table.models        # ('glvq', 'grlvq', 'gmlvq')
    table.table
-   # iris            0.8711  0.8733  0.9533
-   # breast-cancer   0.8430  0.8455  0.9555
+   # iris            0.8711  0.9267  0.9533
+   # breast-cancer   0.8430  0.8666  0.9555
 
 ``table.table`` has one row per dataset and one column per model, the
 layout :func:`~prosemble.core.evaluation.friedman_test` and
@@ -256,6 +269,9 @@ labels, so any other measure can be computed later without training again:
    confusion_matrix(stored['y_true'], stored['y_pred']).recall
 
 With ``save_models=True`` the fitted model of every run is saved too.
+This needs models with a ``save`` method; a ``Pipeline``, as in the
+example above, has none, and the study then stops with an error before
+the first run.
 
 What is on disk
 ---------------

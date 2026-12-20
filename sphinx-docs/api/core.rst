@@ -113,7 +113,7 @@ Persistence and export
    :widths: 30 70
 
    * - :doc:`prosemble.core.serialization <core/serialization>`
-     - ``save`` and ``load`` of every model, with the distance it was trained with.
+     - ``save`` and ``load`` of every model except KNN, NPC, SOM, BGPC, Kmeans and KMeansPlusPlus, with the distance it was trained with.
    * - :doc:`prosemble.core.reproducibility <core/reproducibility>`
      - Fingerprints of parameters and data, the record of a run, comparison of two models.
    * - :doc:`prosemble.core.study <core/study>`

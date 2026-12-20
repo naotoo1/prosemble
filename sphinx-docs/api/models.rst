@@ -174,14 +174,15 @@ User guide: :doc:`/user_guide/time_series`
    SoftDTWMRSLVQ
    OCAlignmentDensity
 
-Nearest neighbours
-~~~~~~~~~~~~~~~~~~
+Nearest neighbours and nearest prototype
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. autosummary::
    :toctree: generated/
    :template: class.rst
 
    KNN
+   NPC
 
 One-class classification
 ------------------------
@@ -277,7 +278,6 @@ Fuzzy and possibilistic c-means
    AFCM
    IPCM
    IPCM2
-   NPC
    BGPC
 
 Kernel c-means
@@ -335,3 +335,4 @@ Base classes
    SupervisedPrototypeModel
    UnsupervisedPrototypeModel
    FuzzyClusteringBase
+   NotFittedError

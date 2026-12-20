@@ -5,15 +5,28 @@ Every model is trained by ``fit``. This page covers the options that
 control how: the training loop, mini-batches, sample and class weights,
 validation and early stopping, optimizers and learning-rate schedules,
 regularization, curriculum learning and custom gradients. Unless noted,
-the options apply to all supervised models; most also apply to the
-clustering models.
+the options apply to the supervised models trained by gradient descent.
+Of them, the fuzzy clustering models accept only ``callbacks``,
+``patience`` and ``restore_best`` (see :ref:`training-other-models`).
+
+.. note::
+
+   ``LVQ1``, ``LVQ21`` and ``MedianLVQ`` are trained by their own update
+   rules. They accept the options of this page without error, but only
+   ``max_iter``, ``lr`` (not for ``MedianLVQ``) and
+   ``convergence_epochs`` act on them: ``batch_size``, ``optimizer``,
+   ``class_weight``, ``ema_decay``, ``lookahead``, ``lr_scheduler``,
+   ``use_scan``, ``restore_best``, ``patience`` and ``callbacks`` leave
+   the result unchanged. They have no ``partial_fit``, and their ``fit``
+   takes no ``sample_weight`` or ``validation_data``.
 
 .. tip::
 
    By default the whole training loop is compiled into one XLA program
    with ``jax.lax.scan``, which runs all ``max_iter`` iterations. Options
    that need Python control flow (validation data, patience, class or
-   sample weights, EMA, lookahead) switch to a Python loop automatically.
+   sample weights, callbacks, ``restore_best``, EMA, lookahead) switch to
+   a Python loop automatically.
 
 .. _training-input:
 
@@ -33,7 +46,10 @@ the result would look like any other result.
    * - NaN or infinite values in ``X``
      - ``fit``, ``predict``, ``predict_proba``, ``transform`` and every
        other method that takes ``X``; also the ``X`` of
-       ``validation_data``. All models.
+       ``validation_data``. All models except ``KNN``, ``NPC``, ``SOM``
+       and ``OCAlignmentDensity``, whose ``fit`` accepts NaN, and
+       ``KNN``, ``NPC``, ``BGPC`` and ``OCAlignmentDensity``, whose
+       ``predict`` accepts it.
    * - Labels with a fractional part (``0.5``), labels that are NaN or not
        numbers, labels that are not one per sample
      - ``fit`` and every method that takes ``y``. Whole numbers stored as
@@ -81,9 +97,10 @@ entire training loop into a single XLA program. This eliminates Python
 loop overhead and is the fastest option.
 
 Set ``use_scan=False`` to switch to a Python loop. The Python loop is
-also used automatically with callbacks, sample weights, validation data,
-``patience``, ``restore_best``, ``ema_decay`` or ``lookahead``, which the
-compiled loop does not implement.
+also used automatically with callbacks, sample weights, ``class_weight``
+(which ``fit`` turns into sample weights), validation data, ``patience``,
+``restore_best``, ``ema_decay`` or ``lookahead``, which the compiled loop
+does not implement.
 
 .. code-block:: python
 
@@ -111,10 +128,12 @@ Models that always use Python loops regardless of ``use_scan``:
 
 - Growing Neural Gas (dynamic topology)
 - Riemannian Neural Gas (manifold operations)
-- Median LVQ (combinatorial M-step)
+- LVQ1, LVQ21 and Median LVQ (their own update rules)
+- IPCM, IPCM2, KIPCM and KIPCM2 (two phases run one after the other)
 
-Fuzzy clustering models use ``lax.scan`` by default and fall back to a
-Python loop when callbacks, patience, or ``restore_best`` are enabled.
+The other fuzzy clustering models use ``lax.scan`` by default and fall
+back to a Python loop when callbacks, patience, or ``restore_best`` are
+enabled.
 
 Mini-Batch Training
 ~~~~~~~~~~~~~~~~~~~
@@ -165,7 +184,11 @@ preserving optimizer state across calls.
    # Prototypes and optimizer state are preserved across calls
    preds = model.predict(X_test)
 
-All supervised models support ``partial_fit()``.
+The supervised models trained by gradient descent have ``partial_fit()``;
+``LVQ1``, ``LVQ21`` and ``MedianLVQ`` do not. Each call makes one update
+on the rows it is given and adds one to ``n_iter_``. It uses no sample or
+class weights, EMA or lookahead, and afterwards ``loss_history_`` holds
+only the loss of that call.
 
 Sample Weighting and Class Balancing
 ------------------------------------
@@ -192,7 +215,9 @@ Class Balancing
 ~~~~~~~~~~~~~~~
 
 For imbalanced datasets, use ``class_weight`` to automatically compute
-per-sample weights inversely proportional to class frequency:
+per-sample weights inversely proportional to class frequency. When
+``fit`` is also given ``sample_weight``, the sample weights are used and
+``class_weight`` is ignored:
 
 .. code-block:: python
 
@@ -313,6 +338,13 @@ the full training.
 With mini-batches the loss of an epoch is noisy and seldom stays within
 ``epsilon`` for five epochs. Such a training usually runs all its epochs.
 
+``n_iter_`` is the epoch at which training stopped. In the Python loop
+``loss_history_`` ends there. The compiled loop (``lax.scan``) always has
+``max_iter`` steps: after convergence the remaining steps leave the
+parameters unchanged, and ``loss_history_`` has ``max_iter`` entries, of
+which those after ``n_iter_`` repeat the last loss. Use
+``model.loss_history_[:model.n_iter_]`` for the epochs that were trained.
+
 **Patience.** ``patience`` ends the training when the loss has stopped
 improving, whether it stands still or rises: the monitored loss has then
 not fallen more than ``epsilon`` below its best earlier value for
@@ -345,9 +377,12 @@ those of the last:
 epoch: the prototypes and, where the model has them, the metric, the
 relevances, the widths, the thresholds or the backbone. The best epoch is
 the one with the lowest validation loss, or with the lowest training loss
-when no validation data are given.
+when no validation data are given. With ``restore_best`` the model holds
+these parameters, so the averages of ``ema_decay`` and ``lookahead`` are
+not used.
 
-Fuzzy clustering models also support patience-based early stopping:
+The fuzzy clustering models other than KIPCM and KIPCM2 also stop on
+``patience``:
 
 .. code-block:: python
 
@@ -363,6 +398,20 @@ Fuzzy clustering models also support patience-based early stopping:
 
    print(f"Stopped at iteration {model.n_iter_}")
 
+.. _training-other-models:
+
+Clustering and topology models
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Of the options on this page, the fuzzy clustering models accept only
+``callbacks``, ``patience`` and ``restore_best``. KIPCM and KIPCM2 accept
+``patience`` and ``restore_best`` but do not use them. The neural-gas,
+growing-neural-gas and SOM models, their kernel forms and
+RiemannianNeuralGas accept ``callbacks`` without calling them, and
+NeuralGas, DKNeuralGas, GrowingNeuralGas and RiemannianNeuralGas also do
+not use
+``patience`` or ``restore_best``.
+
 .. _training-divergence:
 
 Divergence
@@ -375,8 +424,9 @@ seen so far. It does not keep the last finite ones, because the loss
 usually rises in the iterations before a numerical blow-up. This
 applies to every training loop: ``lax.scan`` and Python, full batch and
 mini-batch, with or without callbacks. With mini-batches the check is
-made once per epoch. ``loss_history_`` and ``n_iter_`` end where
-training stopped.
+made once per epoch. ``n_iter_`` ends where training stopped; in the
+compiled loop ``loss_history_`` keeps ``max_iter`` entries, as described
+above.
 
 The usual cause is a learning rate that is too large for the data. To
 turn the warning into an error, for example in a hyperparameter search:
@@ -392,14 +442,14 @@ turn the warning into an error, for example in a hyperparameter search:
 Optimizer Configuration
 -----------------------
 
-Prosemble supports 25 optimizers via optax. Pass a string name or a
-pre-built ``optax.GradientTransformation`` to the ``optimizer`` parameter:
+Pass the name of an optax optimizer or a pre-built
+``optax.GradientTransformation`` to the ``optimizer`` parameter:
 
 .. code-block:: python
 
    from prosemble.models import GLVQ
 
-   # String name (25 options)
+   # Optimizer by name
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=100,
@@ -412,9 +462,12 @@ Available optimizer strings: ``adam``, ``adamw``, ``adamax``, ``adamaxw``,
 ``adan``, ``adabelief``, ``amsgrad``, ``radam``, ``lamb``, ``lion``,
 ``novograd``, ``sgd``, ``sign_sgd``, ``signum``, ``noisy_sgd``, ``lars``,
 ``rmsprop``, ``adagrad``, ``adadelta``, ``adafactor``, ``sm3``, ``yogi``,
-``rprop``, ``fromage``, ``lbfgs``.
+``rprop``, ``fromage``. The name ``lbfgs`` is accepted as well, but
+training with it fails at present with a ``TypeError``: its line search
+needs arguments that the training loop does not pass.
 
-You can also pass a custom optax optimizer directly:
+You can also pass a custom optax optimizer directly. It carries its own
+learning rate, so ``lr`` has no effect on it:
 
 .. code-block:: python
 
@@ -428,8 +481,7 @@ You can also pass a custom optax optimizer directly:
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=100,
-       lr=0.01,
-       optimizer=custom_opt,
+       optimizer=custom_opt,   # lr is not used
    )
    model.fit(X_train, y_train)
 
@@ -437,13 +489,24 @@ Learning Rate Scheduling
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 Decay or warm up the learning rate during training using the
-``lr_scheduler`` parameter. Nine built-in schedules are available:
+``lr_scheduler`` parameter. Nine built-in schedules are available. They
+need the optimizer by name: ``lr_scheduler`` raises a ``ValueError`` with
+a pre-built optax optimizer (build that one with the schedule instead)
+and with ``'sm3'`` and ``'rprop'``, which take only a constant rate.
+
+A schedule counts optimizer updates, not epochs, and its default length
+is ``max_iter`` updates. In full-batch training that is one update per
+epoch. With ``batch_size`` there are ``ceil(n / batch_size)`` updates per
+epoch, so a decaying schedule with the default length ends long before
+the training and leaves the learning rate at its end value; set
+``decay_steps`` or ``transition_steps`` to
+``max_iter * ceil(n / batch_size)``.
 
 .. code-block:: python
 
    from prosemble.models import GLVQ
 
-   # Cosine decay: lr decays smoothly from 0.01 to 0 over training
+   # Cosine decay: lr decays from 0.01 to 0 over max_iter updates
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=200,
@@ -483,25 +546,36 @@ Available schedules:
    :widths: 30 70
 
    * - Schedule
-     - Description
+     - Description and keywords of ``lr_scheduler_kwargs`` (defaults)
    * - ``exponential_decay``
-     - Exponential decay: ``lr * decay_rate^(step / transition_steps)``
+     - ``lr * decay_rate^(step / transition_steps)``; ``decay_rate``
+       (0.99), ``transition_steps`` (1)
    * - ``cosine_decay``
-     - Cosine annealing from ``lr`` to 0
+     - Cosine annealing from ``lr`` to 0; ``decay_steps`` (``max_iter``)
    * - ``warmup_cosine_decay``
-     - Linear warmup then cosine decay
+     - Linear warmup from ``init_value`` (0) to ``peak_value`` (``lr``),
+       then cosine decay to ``end_value`` (0); ``warmup_steps`` (10),
+       ``decay_steps`` (``max_iter``, counted from the start and larger
+       than ``warmup_steps``, else a ``ValueError``)
    * - ``warmup_exponential_decay``
-     - Linear warmup then exponential decay
+     - Linear warmup as above, then exponential decay; ``warmup_steps``
+       (10), ``transition_steps`` (1), ``decay_rate`` (0.99)
    * - ``warmup_constant``
-     - Linear warmup then constant learning rate
+     - Linear warmup from ``init_value`` (0) to ``peak_value`` (``lr``),
+       then constant; ``warmup_steps`` (10)
    * - ``polynomial``
-     - Polynomial decay with configurable power
+     - Polynomial decay from ``lr`` to ``end_value`` (0); ``power`` (1.0,
+       which makes it linear), ``transition_steps`` (``max_iter``)
    * - ``linear``
-     - Linear decay from ``lr`` to ``end_value``
+     - Linear decay from ``lr`` to ``end_value`` (0);
+       ``transition_steps`` (``max_iter``)
    * - ``piecewise_constant``
-     - Step-wise constant schedule with boundaries
+     - ``lr`` multiplied by the scale of each boundary passed;
+       ``boundaries_and_scales`` (none, which keeps ``lr`` constant)
    * - ``sgdr``
-     - Cosine annealing with warm restarts (SGDR)
+     - Cosine annealing with warm restarts; ``cosine_kwargs`` (a list with
+       one cycle per entry). The default is a single cycle over
+       ``max_iter`` updates, without a restart.
 
 Lookahead Optimizer
 ~~~~~~~~~~~~~~~~~~~
@@ -559,7 +633,14 @@ Gradient Accumulation
 ~~~~~~~~~~~~~~~~~~~~~
 
 Accumulate gradients over multiple steps before applying an update,
-effectively increasing the batch size without increasing memory usage:
+effectively increasing the batch size without increasing memory usage.
+The option is meant for mini-batches: with ``batch_size`` it averages the
+gradients of ``gradient_accumulation_steps`` batches into one update.
+Without ``batch_size`` it makes one update every
+``gradient_accumulation_steps`` epochs, and the loss of the epochs between
+stays the same; from ``convergence_epochs + 1`` steps on, training then
+stops as converged after the first few epochs, with nearly untrained
+prototypes and without a warning.
 
 .. code-block:: python
 
@@ -598,7 +679,31 @@ Common use cases:
 
 - Freeze ``'omega'`` in GMLVQ to train prototypes with a fixed metric
 - Freeze ``'prototypes'`` to learn only the metric adaptation matrix
-- Two-phase training: first train prototypes, then freeze them and train omega
+
+A name the model does not train raises a ``ValueError`` that lists the
+names it does train.
+
+For two-phase training (first the prototypes with a fixed metric, then
+the metric with fixed prototypes) start the second phase as a new model
+from the prototypes of the first:
+
+.. code-block:: python
+
+   first = GMLVQ(n_prototypes_per_class=1, max_iter=100,
+                 freeze_params=['omega'])
+   first.fit(X_train, y_train)
+
+   second = GMLVQ(n_prototypes_per_class=1, max_iter=100,
+                  freeze_params=['prototypes'])
+   second.fit(X_train, y_train,
+              initial_prototypes=first.prototypes_,
+              initial_labels=first.prototype_labels_)
+
+Changing ``freeze_params`` with ``set_params`` and continuing with
+``fit(resume=True)`` works when the first phase froze nothing. When the
+first phase froze a parameter, the continued training fails with a
+``ValueError`` about the pytree structure, because the stored optimizer
+state belongs to the first setting.
 
 Exponential Moving Average
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -697,15 +802,24 @@ each parameter group independently:
 Hypergradient Descent
 ~~~~~~~~~~~~~~~~~~~~~
 
-Adaptive per-parameter learning rates via gradient correlation (Baydin
-et al. 2017). If consecutive gradients point in the same direction,
-the learning rate increases; if they oscillate, it decreases:
+One learning rate per parameter group, adapted from the correlation of
+consecutive gradients (Baydin et al. 2017). A group is one entry of the
+parameter dictionary of the model, for example the prototypes or
+``omega``, and has a single learning rate. If consecutive gradients point
+in the same direction, the learning rate increases; if they oscillate, it
+decreases:
 
 .. math::
 
    \eta_k^{t+1} = \text{clip}\left(
        \eta_k^t + \beta \cdot \langle g_k^t, g_k^{t-1} \rangle
    \right)
+
+where :math:`k` is the group, :math:`g_k^t` its gradient at step
+:math:`t`, :math:`\beta` is ``hyper_lr`` and the clip keeps the rate
+between ``min_lr`` and ``max_lr``. The update is
+:math:`-\eta_k^{t+1} g_k^t`. The optimizer brings its own learning rate,
+so ``lr`` of the model is not used:
 
 .. code-block:: python
 
@@ -715,7 +829,6 @@ the learning rate increases; if they oscillate, it decreases:
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=200,
-       lr=0.01,
        optimizer=hypergradient_descent(
            init_lr=0.01,
            hyper_lr=1e-4,
@@ -728,10 +841,16 @@ the learning rate increases; if they oscillate, it decreases:
 Riemannian Nesterov Momentum
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Nesterov accelerated gradient providing :math:`O(1/t^2)` convergence
-rate versus :math:`O(1/t)` for vanilla gradient descent. Designed for
-use with Riemannian models where manifold projection is handled by
-``_post_update()``:
+Nesterov momentum with a constant coefficient :math:`\mu`
+(``momentum``), in the form of Sutskever et al. (2013):
+:math:`v_{t+1} = \mu v_t + g_t` and the update
+:math:`-\eta\,(\mu v_{t+1} + g_t)`. The momentum is computed in the
+coordinates in which the parameters are stored, as in Euclidean space;
+for the Riemannian models the model then maps the result back onto the
+manifold after each update (``_post_update()``). The faster rate known
+for Nesterov's method is proved for convex objectives, which the LVQ
+costs are not, so no rate is promised here. ``lr`` of the model is not
+used:
 
 .. code-block:: python
 
@@ -741,7 +860,6 @@ use with Riemannian models where manifold projection is handled by
    model = GLVQ(
        n_prototypes_per_class=2,
        max_iter=200,
-       lr=0.01,
        optimizer=riemannian_nesterov(
            learning_rate=0.01,
            momentum=0.9,
@@ -751,6 +869,31 @@ use with Riemannian models where manifold projection is handled by
 
 Prototype Regularization
 ------------------------
+
+The functions of this section and of :ref:`training-curriculum` are
+building blocks: no model calls them, and none of them is an option of
+``fit``. To use one, subclass a model and add it to ``_compute_loss``.
+For the diversity penalty:
+
+.. code-block:: python
+
+   from prosemble.core.regularization import prototype_diversity_loss
+   from prosemble.models import GLVQ
+
+   class DiverseGLVQ(GLVQ):
+       def _compute_loss(self, params, X, y, proto_labels):
+           loss = super()._compute_loss(params, X, y, proto_labels)
+           penalty = prototype_diversity_loss(
+               params['prototypes'], proto_labels, sigma_div=1.0)
+           return loss + 0.01 * penalty
+
+   model = DiverseGLVQ(n_prototypes_per_class=3, max_iter=100,
+                       use_scan=False)
+   model.fit(X_train, y_train)
+
+``use_scan=False`` is needed at present: in the compiled loop
+``prototype_diversity_loss`` fails, because it reads the number of
+classes from the labels while they are traced.
 
 Prototype Diversity (DPP)
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -795,6 +938,8 @@ zero, and the operators are not meant for those logits.
    sparse_rel = elastic_net_proximal(
        relevances, l1_weight=0.01, l2_weight=0.001, lr=0.01,
    )
+
+.. _training-curriculum:
 
 Curriculum Learning
 -------------------
@@ -851,6 +996,11 @@ Three scheduling strategies:
 - ``'exponential'``: slow start, fast growth
 - ``'cosine'``: smooth cosine schedule from init to final threshold
 
+``_compute_loss`` receives no iteration counter, so a subclass that uses
+``curriculum_threshold`` or ``apply_curriculum_to_loss`` has to keep
+count of the epochs itself, for instance in the Python loop through a
+callback.
+
 Training Callbacks
 ------------------
 
@@ -870,6 +1020,17 @@ A callback is an object that is called after every epoch. Pass a list of
 them as ``callbacks``; subclass :class:`~prosemble.core.callbacks.Callback`
 to write your own. A callback only observes: the model ends with the same
 parameters as without it in the same training loop.
+
+``on_fit_start(model, X)`` is called once before training,
+``on_iteration_end(model, info)`` after every epoch and
+``on_fit_end(model, info)`` once at the end. For the supervised models
+``info`` holds ``prototypes``, ``prototype_labels``, ``params``,
+``iteration`` (counted from 0), ``loss`` and ``max_iter``, and
+``val_loss`` when validation data are given. For the fuzzy clustering
+models it holds ``centroids``, ``labels``, ``weights``, ``iteration``,
+``objective`` and ``max_iter``. The neural-gas, growing-neural-gas and
+SOM models and RiemannianNeuralGas accept ``callbacks`` but do not call
+them (see :ref:`training-other-models`).
 
 Accuracy per epoch
 ~~~~~~~~~~~~~~~~~~

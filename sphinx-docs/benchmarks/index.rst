@@ -10,6 +10,14 @@ reports are in the
 `benchmarks directory <https://github.com/naotoo1/prosemble/tree/main/benchmarks>`_
 of the repository.
 
+Both benchmarks below were run on 16 November 2026 with the code of
+version 2.5.0. Changes made since, listed under "Unreleased" in the
+:doc:`changelog </development/changelog>`, alter some of the numbers; in
+particular ``predict_proba`` of GMLVQ and LGMLVQ now uses the learned
+metric, so their log-loss and calibration in the tables are out of date
+(on breast cancer, over three 70/30 splits, the log-loss of GMLVQ is
+now 0.42 to 0.65, where the old ``predict_proba`` gave 0.97 to 1.40).
+
 How results are compared
 ------------------------
 
@@ -30,8 +38,9 @@ Tabular classification
 Logistic regression, k-nearest neighbours and an RBF SVM are tuned by an
 inner grid search; random forest (500 trees) and gradient boosting run at
 their defaults. The prosemble models run at one fixed setting on every
-dataset (200 iterations, learning rate 0.01), and the soft models are
-calibrated with ``calibrate(cv=3)``. The baselines are tuned and the
+dataset (200 iterations, learning rate 0.01, two prototypes per class,
+one for DKLMRSLVQ), and the soft models are calibrated with
+``calibrate(cv=3)``. The baselines are tuned and the
 prosemble models are not, so the comparison favours the baselines.
 
 .. list-table:: Means over 36 datasets, mean ranks in brackets; bold marks the best mean rank
@@ -118,8 +127,9 @@ Time-series classification
 **Protocol.** 24 univariate datasets of the UCR archive (2018 release),
 with the archive's own train/test splits; every series is z-normalised.
 The baselines are 1-nearest neighbour under the Euclidean distance, under
-DTW and under DTW with a 10 % band; an RBF SVM and a random forest at
-their defaults; and :class:`WRSLVQ`. :class:`SoftDTWRSLVQ` runs at fixed
+DTW and under DTW with a 10 % band; an RBF SVM at its defaults; a random
+forest of 500 trees; and :class:`WRSLVQ` (two prototypes per class, 200
+iterations, learning rate 0.01). :class:`SoftDTWRSLVQ` runs at fixed
 settings (150 iterations, learning rate 0.05) in three configurations,
 all fixed before the run. Nothing is tuned.
 
@@ -170,12 +180,16 @@ separately (Holm-adjusted Wilcoxon tests, :math:`p < 0.05`):
 * The nearest-neighbour baselines reproduce the error rates published with
   the archive on all 24 datasets.
 * SoftDTWRSLVQ is much slower to train: about three hours of computation
-  over the 24 datasets for one configuration, against nine minutes for
-  1NN-DTW.
+  over the 24 datasets with one prototype per class and about six hours
+  with two, against nine minutes for 1NN-DTW.
 
 The full report is
 `benchmarks/time_series/RESULTS.md
 <https://github.com/naotoo1/prosemble/blob/main/benchmarks/time_series/RESULTS.md>`_.
+The same directory holds the results on multivariate series
+(``RESULTS_multivariate.md``) and of the one-class models
+(``RESULTS_one_class.md``); ``benchmarks/irma`` holds the comparisons of
+IRMA.
 
 Reproducing the results
 -----------------------

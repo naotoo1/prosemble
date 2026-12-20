@@ -95,8 +95,10 @@ K-fold that does not look at the labels. For anything else pass a splitter:
 
 If the samples of a group are similar and the groups are divided, the model
 is tested on patients it has seen, and the score is too good for new
-patients. Groups that are passed to a splitter that would ignore them give
-an error, not a silently wrong score.
+patients. Groups that are passed to a prosemble splitter that would
+ignore them give an error, not a silently wrong score. A splitter from
+another library is not checked: it receives the groups and may ignore
+them.
 
 The scores of a repeated cross-validation are not independent of each
 other, because every repeat uses the same samples. Their mean is a better
@@ -204,7 +206,7 @@ data it gives 0.50.
        outer_cv=StratifiedKFold(5),    # measures the accuracy
        inner_cv=StratifiedKFold(3),    # chooses the setting
    )
-   result.scores.mean()     # 0.981: accuracy of the tuned model on new data
+   result.scores.mean()     # 0.979: accuracy of the tuned model on new data
    result.best_params       # the setting chosen in each outer split
    result.inner_scores      # what each search reported
 
@@ -293,6 +295,8 @@ scores, one row per dataset and one column per method:
 
    # Each method against a reference, Wilcoxon signed-rank tests with
    # Holm's correction for the number of comparisons
+   # wins, ties and losses count the datasets on which the reference
+   # scores higher, equal or lower than method r.method
    for r in compare_to_reference(table, reference=0):
        print(r.method, r.wins, r.ties, r.losses, r.holm_p_value)
 

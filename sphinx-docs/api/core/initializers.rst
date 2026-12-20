@@ -28,3 +28,4 @@
    stratified_selection_init
    uniform_init
    zeros_init
+   kmeans_plusplus_centroids

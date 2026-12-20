@@ -29,7 +29,11 @@ the induced distance in feature space is:
                        \right)\right)
 
 This distance is bounded in :math:`[0, 2]` regardless of input magnitude,
-making it naturally robust to outliers.
+making it naturally robust to outliers. The bound has a price: in float32
+the distance is exactly 2 once :math:`\|x - w\|` exceeds about six
+bandwidths. A sample that far from every prototype has equal distances to
+all of them, and ``predict`` then returns the class of the first
+prototype (the soft models give it equal posteriors).
 
 Relevance-Weighted Kernel Distance
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -63,6 +67,13 @@ three-term distance formula is required:
    d_\kappa^2(x, w) = \exp\!\bigl(x^T \hat\Lambda\, x\bigr)
                     + \exp\!\bigl(w^T \hat\Lambda\, w\bigr)
                     - 2\exp\!\bigl(x^T \hat\Lambda\, w\bigr)
+
+The exponents grow with the size of :math:`x`, and :math:`\exp` overflows
+float32 above 88, so the models with this kernel (DKGMLVQ, DKGMLVQ_NG,
+OCDKGMLVQ, OCDKGMLVQ_NG) need standardised data, centred and on unit
+scale; on iris multiplied by 10, DKGMLVQ diverges. The kernel also depends
+on where the origin is. The Riemannian models with this kernel clip the
+exponent at 20.
 
 
 Supervised Models
@@ -161,7 +172,7 @@ which can be analyzed for feature correlations learned by the model.
 
 
 DKRSLVQ
-^^^^^^^
+~~~~~~~
 
 Differentiable Kernel Robust Soft LVQ, the probabilistic counterpart of
 DKGLVQ.  The Gaussian kernel distance with one bandwidth
@@ -198,7 +209,7 @@ receives nearly uniform posteriors rather than a confident label.
 
 
 DKMRSLVQ and DKLMRSLVQ
-^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~
 
 DKRSLVQ with an adaptive matrix inside the Gaussian kernel:
 
@@ -213,7 +224,9 @@ positive definite for every :math:`\Omega` and the distance stays in
 [0, 2].  **DKMRSLVQ** learns one matrix for all prototypes;
 **DKLMRSLVQ** learns one matrix :math:`\Lambda_k` per prototype, which
 gives every prototype its own kernel.  :math:`\Omega` starts at the
-identity, so training starts from DKRSLVQ.
+identity, so with the default ``latent_dim`` training starts from DKRSLVQ;
+with a smaller ``latent_dim`` it starts at the first columns of the
+identity.
 
 .. code-block:: python
 
@@ -350,7 +363,7 @@ transformation matrix :math:`\hat\Omega`.
    print(f"Lambda hat (PSD): {model.lambda_hat_matrix.shape}")
 
 Supervised Models with Neural Gas
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+---------------------------------
 
 The supervised DK-NG variants combine differentiating kernel distances with
 Neural Gas class-aware neighborhood cooperation. All **same-class** prototypes
@@ -366,7 +379,7 @@ where :math:`\gamma` decays during training from ``gamma_init`` to
 
 .. math::
 
-   \mu_k = \frac{d_\kappa(x, w_k) - d^-}{d_\kappa(x, w_k) + d^-}
+   \mu_k = \frac{d_\kappa^2(x, w_k) - d^-}{d_\kappa^2(x, w_k) + d^-}
 
 with :math:`d^-` being the nearest different-class prototype distance.
 
@@ -393,7 +406,7 @@ distance with learnable :math:`\hat\Omega` transformation.
 
 
 One-Class Models with Neural Gas
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+--------------------------------
 
 The OC-DK-NG variants extend the one-class kernel models with Neural Gas
 neighborhood cooperation. Instead of only the nearest prototype contributing
@@ -457,9 +470,14 @@ kernel model stayed closer to the data in all nine settings tried (three
 data sets, three bandwidths). The constant
 :math:`2/\sigma^2` of the gradient is part of the learning rate, so
 ``lr_init`` means the same for every bandwidth, and a very wide kernel
-gives :class:`NeuralGas` back. Choose :math:`\sigma` near the typical
+gives :class:`NeuralGas` back, up to the precision of float32: on iris a
+bandwidth of 100 gave prototypes within 0.01 of those of NeuralGas, while
+at 1000 and above the distances lose their resolution and the ranking
+breaks down. Choose :math:`\sigma` near the typical
 distance between samples: with a much smaller value prototypes that start
-far from the data receive almost no pull.
+far from the data receive almost no pull. ``update='online'`` (the
+default) makes one update per sample and ``update='batch'`` one step per
+epoch along the mean of the updates, as in :class:`NeuralGas`.
 
 .. code-block:: python
 
@@ -487,7 +505,15 @@ DKKohonenSOM
 ~~~~~~~~~~~~
 
 Kohonen SOM with Gaussian kernel distance for BMU selection. The grid
-neighborhood is unchanged — only the data-space metric changes.
+neighborhood is unchanged, and so is the update: the prototypes move
+towards the samples as in :class:`KohonenSOM`. With one bandwidth for all
+prototypes the kernel distance is an increasing function of the
+Euclidean one, so the BMU is the same as in KohonenSOM, and the trained
+map does not depend on ``kernel_sigma`` (on iris the prototypes were
+within 0.003 of those of KohonenSOM for bandwidths 1 and 10). Only a
+bandwidth so small that distances reach the bound of 2 changes it, by
+ties that go to the first unit. The model therefore gives the map of
+KohonenSOM at present.
 
 .. code-block:: python
 
@@ -553,6 +579,14 @@ Choosing a Model
      - Gaussian
      - :math:`w_k, \sigma_k`
      - Per-prototype bandwidth adaptation
+   * - DKRSLVQ
+     - Gaussian
+     - :math:`w_k, \sigma_k`
+     - Soft assignments and posterior class probabilities
+   * - DKMRSLVQ, DKLMRSLVQ
+     - Gaussian (linear map)
+     - :math:`w_k, \sigma_k, \Omega` (or :math:`\Omega_k`)
+     - Soft model with a learned metric
    * - DKGRLVQ
      - Gaussian (weighted)
      - :math:`w_k, \sigma_k, \lambda`
@@ -563,15 +597,15 @@ Choosing a Model
      - Full metric adaptation in kernel space
    * - DKGLVQ_NG
      - Gaussian
-     - :math:`w_k, \sigma_k, \gamma`
+     - :math:`w_k, \sigma_k` (:math:`\gamma` follows a schedule)
      - Supervised kernel + NG cooperation
    * - DKGRLVQ_NG
      - Gaussian (weighted)
-     - :math:`w_k, \sigma_k, \lambda, \gamma`
+     - :math:`w_k, \sigma_k, \lambda` (:math:`\gamma` follows a schedule)
      - Supervised kernel + relevances + NG cooperation
    * - DKGMLVQ_NG
      - Exponential
-     - :math:`w_k, \hat\Omega, \gamma`
+     - :math:`w_k, \hat\Omega` (:math:`\gamma` follows a schedule)
      - Supervised kernel matrix + NG cooperation
    * - OCDKGLVQ
      - Gaussian
@@ -587,15 +621,15 @@ Choosing a Model
      - One-class with full metric adaptation in kernel space
    * - OCDKGLVQ_NG
      - Gaussian
-     - :math:`w_k, \sigma_k, \theta_k, \gamma`
+     - :math:`w_k, \sigma_k, \theta_k` (:math:`\gamma` follows a schedule)
      - One-class kernel + NG cooperation
    * - OCDKGRLVQ_NG
      - Gaussian (weighted)
-     - :math:`w_k, \sigma_k, \lambda, \theta_k, \gamma`
+     - :math:`w_k, \sigma_k, \lambda, \theta_k` (:math:`\gamma` follows a schedule)
      - One-class kernel + relevances + NG cooperation
    * - OCDKGMLVQ_NG
      - Exponential
-     - :math:`w_k, \hat\Omega, \theta_k, \gamma`
+     - :math:`w_k, \hat\Omega, \theta_k` (:math:`\gamma` follows a schedule)
      - One-class kernel matrix + NG cooperation
    * - DKNeuralGas
      - Gaussian (fixed :math:`\sigma`)
@@ -604,7 +638,7 @@ Choosing a Model
    * - DKKohonenSOM
      - Gaussian (fixed :math:`\sigma`)
      - :math:`w_k`
-     - SOM visualization with kernel distance
+     - Gives the map of KohonenSOM at present (see above)
    * - DKHeskesSOM
      - Gaussian (fixed :math:`\sigma`)
      - :math:`w_k`
@@ -617,7 +651,8 @@ Differentiating kernel distances can also be applied on Riemannian manifolds.
 Three models combine the RiemannianSRNG framework (prototypes on manifold,
 NG rank cooperation, manifold projection) with kernel distance formulas:
 
-- **RiemannianDKGLVQ** — Gaussian kernel on geodesic distance:
+- **RiemannianDKGLVQ** — Gaussian kernel on the distance of the model
+  (geodesic, chordal on SO(n)):
   :math:`d_\kappa^2(x, w_k) = 2(1 - \exp(-d_{\text{geo}}^2(x, w_k) / 2\sigma_k^2))`
 - **RiemannianDKGRLVQ** — Relevance-weighted kernel in tangent space:
   :math:`d_\kappa^2(x, w_k) = 2(1 - \exp(-\sum_j \lambda_j v_j^2 / 2\sigma_k^2))`
@@ -626,7 +661,12 @@ NG rank cooperation, manifold projection) with kernel distance formulas:
   :math:`d_\kappa^2(x, w_k) = \exp(v^T \hat\Lambda v) - 1`
   where :math:`\hat\Lambda = \hat\Omega \hat\Omega^T`
 
-All three support SO(n), SPD(n), and Grassmannian(n,k) manifolds.
+All three support SO(n), SPD(n), the Grassmannian(n,k) and the Poincaré
+ball (``HyperbolicPoincare``). On SO(n) the chordal distance is a
+Euclidean distance between matrices, so there the Gaussian function of it
+is a kernel of a feature space; on the other manifolds it is a bounded,
+increasing function of the geodesic distance. The tangent-space models
+take ``tangent_norm`` and ``log_map`` as described in :doc:`riemannian`.
 
 .. code-block:: python
 
@@ -653,21 +693,26 @@ kernel distance learning on Riemannian manifolds, completing a 3x3 grid
 
 **Gaussian kernel variants** (per-prototype :math:`\sigma_k`):
 
-- **RiemannianDKSMNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\|\Omega \cdot v\|^2 / 2\sigma_k^2))`
-- **RiemannianDKSLNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\|\Omega_k \cdot v\|^2 / 2\sigma_k^2))`
+- **RiemannianDKSMNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\|\Omega^T v\|^2 / 2\sigma_k^2))`
+- **RiemannianDKSLNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\|\Omega_k^T v\|^2 / 2\sigma_k^2))`
 - **RiemannianDKSTNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\|(I - \Omega_k\Omega_k^T) \cdot v\|^2 / 2\sigma_k^2))`
 
 **Relevance kernel variants** (:math:`\sigma_k` + relevance :math:`\lambda`):
 
-- **RiemannianDKRSMNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\sum_j \lambda_j (\Omega \cdot v)_j^2 / 2\sigma_k^2))`
-- **RiemannianDKRSLNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\sum_j \lambda_j (\Omega_k \cdot v)_j^2 / 2\sigma_k^2))`
+- **RiemannianDKRSMNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\sum_j \lambda_j (\Omega^T v)_j^2 / 2\sigma_k^2))`
+- **RiemannianDKRSLNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\sum_j \lambda_j (\Omega_k^T v)_j^2 / 2\sigma_k^2))`
 - **RiemannianDKRSTNG** — :math:`d_\kappa^2 = 2(1 - \exp(-\sum_j \lambda_j r_j^2 / 2\sigma_k^2))`
 
 **Matrix kernel variants** (exponential with :math:`\hat\Lambda = \hat\Omega\hat\Omega^T`):
 
-- **RiemannianDKMSMNG** — :math:`d_\kappa^2 = \exp((\Omega \cdot v)^T \hat\Lambda (\Omega \cdot v)) - 1`
-- **RiemannianDKMSLNG** — :math:`d_\kappa^2 = \exp((\Omega_k \cdot v)^T \hat\Lambda (\Omega_k \cdot v)) - 1`
+- **RiemannianDKMSMNG** — :math:`d_\kappa^2 = \exp((\Omega^T v)^T \hat\Lambda\, \Omega^T v) - 1`
+- **RiemannianDKMSLNG** — :math:`d_\kappa^2 = \exp((\Omega_k^T v)^T \hat\Lambda\, \Omega_k^T v) - 1`
 - **RiemannianDKMSTNG** — :math:`d_\kappa^2 = \exp(r^T \hat\Lambda r) - 1`
+
+Here :math:`v = \text{Log}_{w_k}(x)` flattened, and :math:`r` is the tangent
+residual :math:`(I - \Omega_k\Omega_k^T)\,v`, restricted as for STNG when a
+bound is set. The three subspace models take ``subspace_bound``, which
+defaults to ``'auto'`` here (see :doc:`riemannian`).
 
 .. code-block:: python
 
@@ -687,8 +732,13 @@ kernel distance learning on Riemannian manifolds, completing a 3x3 grid
 ONNX Export
 -----------
 
-All 15 differentiating kernel models support ONNX export.  The three kernel
-distance types are implemented as native ONNX subgraphs:
+Fifteen kernel models can be exported to ONNX: DKGLVQ, DKGRLVQ, DKGMLVQ,
+their ``_NG`` forms, the six one-class OCDK-GLVQ models, DKNeuralGas,
+DKKohonenSOM and DKHeskesSOM. The soft models (DKRSLVQ, DKMRSLVQ,
+DKLMRSLVQ, OCDKRSLVQ) and the Riemannian kernel models cannot be
+exported. The three kernel distance types are implemented as native ONNX
+subgraphs. The graph takes batches of ``batch_size`` rows (default 1);
+pass ``batch_size=-1`` for any number of rows:
 
 .. code-block:: python
 
@@ -699,7 +749,7 @@ distance types are implemented as native ONNX subgraphs:
    model.fit(X_train, y_train)
 
    # Export to ONNX — kernel distance computed in the graph
-   onnx_model = export_onnx(model, path='dkglvq.onnx')
+   onnx_model = export_onnx(model, batch_size=-1, path='dkglvq.onnx')
 
 Per-prototype bandwidths :math:`\sigma_k` are clamped at export time
 (``sigma_min``), and relevance logits are normalized via a Softmax node in

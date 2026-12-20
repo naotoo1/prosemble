@@ -91,9 +91,11 @@ def geodesic_midpoint(manifold, point_a, point_b):
 def decision_boundary_point(manifold, proto_a, proto_b, n_search=100):
     """Find the decision boundary point along the geodesic between prototypes.
 
-    On curved manifolds, the equidistant point (where d(x, w_a) = d(x, w_b))
-    is not necessarily at t = 0.5. This function searches along the geodesic
-    for the point where distances to both prototypes are equal.
+    The geodesic from ``proto_a`` to ``proto_b`` is searched on a grid
+    for the point where the distances to both prototypes are equal. When
+    the geodesic is the shortest path between them, that point is at
+    t = 0.5, on curved manifolds as well. The distance is the geodesic
+    distance of the manifold, not the distance a model was trained with.
 
     Parameters
     ----------
@@ -111,8 +113,9 @@ def decision_boundary_point(manifold, proto_a, proto_b, n_search=100):
     boundary_point : array
         Point on the geodesic where d(point, proto_a) = d(point, proto_b).
     t_boundary : float
-        Parameter value t in [0, 1] where the boundary lies.
-        t = 0.5 for symmetric manifolds, may differ on curved spaces.
+        Parameter value t in [0, 1] where the boundary lies: 0.5 up to
+        the step of the search grid when the geodesic is the shortest
+        path.
     """
     tangent = manifold.log_map(proto_a, proto_b)
     t_values = jnp.linspace(0.0, 1.0, n_search)

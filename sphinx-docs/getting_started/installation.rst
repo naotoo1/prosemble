@@ -4,6 +4,13 @@ Installation
 Prosemble requires Python 3.11 or later. JAX, Optax and the other
 dependencies are installed with it.
 
+.. note::
+
+   This documentation describes the development version. Some of what it
+   names (for example ``IRMA``, ``Study``, ``evaluate``,
+   ``RandomizedSearchCV``, ``nested_cross_val_score``) is not in the
+   latest release on PyPI yet; install from source to use it.
+
 .. tab-set::
 
    .. tab-item:: pip
@@ -54,6 +61,9 @@ Optional extras
      - The packages needed to build this documentation.
    * - ``dev``
      - Test, lint and release tools (see :doc:`/development/contributing`).
+   * - ``all``
+     - The test and documentation tools of ``dev`` and ``docs`` together
+       (without ``onnx``).
 
 Install an extra with ``pip install "prosemble[onnx]"``.
 

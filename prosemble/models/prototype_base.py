@@ -2082,14 +2082,19 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
+        return self._nearest_prototype_class(X)
+
+    predict = _decode_predictions(predict)
+
+    def _nearest_prototype_class(self, X):
+        """Class index (into ``classes_``) of the nearest prototype in the
+        distance of the trained model, for a float32 array ``X``."""
         if self._has_trained_distance():
             return wtac(self._compute_distances_for_rejection(X),
                         self.prototype_labels_)
         return _predict_supervised_jit(
             X, self.prototypes_, self.prototype_labels_, self.distance_fn
         )
-
-    predict = _decode_predictions(predict)
 
     def _has_trained_distance(self):
         """Whether the model measures distances in its own way (a learned

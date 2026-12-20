@@ -27,6 +27,7 @@ from jax import jit
 from functools import partial
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
+from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rule
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.losses import gaussian_mixture_class_proba, rslvq_loss
@@ -68,7 +69,7 @@ def _predict_proba_lmrslvq_jit(X, prototypes, omegas, proto_labels, n_classes, s
     return gaussian_mixture_class_proba(distances, proto_labels, n_classes, sigma)
 
 
-class MRSLVQ(SupervisedPrototypeModel):
+class MRSLVQ(DecisionRuleMixin, SupervisedPrototypeModel):
     """Matrix Robust Soft Learning Vector Quantization.
 
     Combines the RSLVQ probabilistic loss with a learned global linear
@@ -91,6 +92,12 @@ class MRSLVQ(SupervisedPrototypeModel):
         Minimum class probability for a confident prediction (0 to 1).
         Samples below this threshold are rejected (labeled -1) when using
         ``predict_with_rejection()``. Default is None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class of the nearest prototype
+        (``'nearest'``, default, the rule of the original method) or the
+        class with the largest posterior (``'posterior'``). Rejection keeps
+        that label; ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -191,7 +198,8 @@ class MRSLVQ(SupervisedPrototypeModel):
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 decision_rule='nearest'):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -211,6 +219,7 @@ class MRSLVQ(SupervisedPrototypeModel):
         self.sigma = sigma
         self.latent_dim = latent_dim
         self.rejection_confidence = rejection_confidence
+        self.decision_rule = check_decision_rule(decision_rule)
         self.omega_ = None
 
     def _get_resume_params(self, params):
@@ -276,8 +285,8 @@ class MRSLVQ(SupervisedPrototypeModel):
         projected = jnp.einsum('npd,dl->npl', diff, self.omega_)
         return jnp.sum(projected ** 2, axis=2)
 
-    def predict(self, X):
-        """Predict using learned :math:`\\Omega` distance."""
+    def _nearest_prototype_class(self, X):
+        """Class of the nearest prototype in the learned distance."""
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
         return _predict_mrslvq_jit(
@@ -293,34 +302,6 @@ class MRSLVQ(SupervisedPrototypeModel):
             self.n_classes_, self.sigma
         )
 
-    def predict_with_rejection(self, X, confidence=None):
-        """Predict with rejection option.
-
-        Samples whose maximum class probability is below the confidence
-        threshold are assigned label -1 (rejected / "I don't know").
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-        confidence : float, optional
-            Override the model's rejection_confidence for this call.
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-            Predicted labels, or -1 for rejected samples.
-        """
-        self._check_fitted()
-        threshold = (confidence if confidence is not None
-                     else self.rejection_confidence)
-        if threshold is None:
-            return self.predict(X)
-
-        X = jnp.asarray(X, dtype=jnp.float32)
-        proba = self.predict_proba(X)
-        max_proba = jnp.max(proba, axis=1)
-        preds = jnp.argmax(proba, axis=1)
-        return jnp.where(max_proba >= threshold, self._decode_y(preds), -1)
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()
@@ -348,7 +329,7 @@ class MRSLVQ(SupervisedPrototypeModel):
         return hp
 
 
-class LMRSLVQ(SupervisedPrototypeModel):
+class LMRSLVQ(DecisionRuleMixin, SupervisedPrototypeModel):
     """Localized Matrix Robust Soft Learning Vector Quantization.
 
     Each prototype :math:`k` has its own :math:`\\Omega_k` matrix. The distance from
@@ -378,6 +359,12 @@ class LMRSLVQ(SupervisedPrototypeModel):
         Minimum class probability for a confident prediction (0 to 1).
         Samples below this threshold are rejected (labeled -1) when using
         ``predict_with_rejection()``. Default is None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class of the nearest prototype
+        (``'nearest'``, default, the rule of the original method) or the
+        class with the largest posterior (``'posterior'``). Rejection keeps
+        that label; ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -478,7 +465,8 @@ class LMRSLVQ(SupervisedPrototypeModel):
                  restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 decision_rule='nearest'):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -498,6 +486,7 @@ class LMRSLVQ(SupervisedPrototypeModel):
         self.sigma = sigma
         self.latent_dim = latent_dim
         self.rejection_confidence = rejection_confidence
+        self.decision_rule = check_decision_rule(decision_rule)
         self.omegas_ = None
 
     def _get_resume_params(self, params):
@@ -551,8 +540,8 @@ class LMRSLVQ(SupervisedPrototypeModel):
         projected = jnp.einsum('npd,pdl->npl', diff, self.omegas_)
         return jnp.sum(projected ** 2, axis=2)
 
-    def predict(self, X):
-        """Predict using local :math:`\\Omega` distances."""
+    def _nearest_prototype_class(self, X):
+        """Class of the nearest prototype in the learned distance."""
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
         return _predict_lmrslvq_jit(
@@ -568,34 +557,6 @@ class LMRSLVQ(SupervisedPrototypeModel):
             self.n_classes_, self.sigma
         )
 
-    def predict_with_rejection(self, X, confidence=None):
-        """Predict with rejection option.
-
-        Samples whose maximum class probability is below the confidence
-        threshold are assigned label -1 (rejected / "I don't know").
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-        confidence : float, optional
-            Override the model's rejection_confidence for this call.
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-            Predicted labels, or -1 for rejected samples.
-        """
-        self._check_fitted()
-        threshold = (confidence if confidence is not None
-                     else self.rejection_confidence)
-        if threshold is None:
-            return self.predict(X)
-
-        X = jnp.asarray(X, dtype=jnp.float32)
-        proba = self.predict_proba(X)
-        max_proba = jnp.max(proba, axis=1)
-        preds = jnp.argmax(proba, axis=1)
-        return jnp.where(max_proba >= threshold, self._decode_y(preds), -1)
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

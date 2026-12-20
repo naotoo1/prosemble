@@ -576,6 +576,12 @@ class is predicted, and :math:`d^-(x)` the distance to the nearest
 prototype of any other class. It is 0 on the decision boundary and 1 at a
 prototype, so a threshold of 0 or below rejects nothing.
 
+For :class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ` and
+their neural gas forms the confidence is instead the posterior
+:math:`P(c \mid x)` of the returned label, and the label follows the
+model's ``decision_rule``, so the exported model rejects exactly as
+``predict_with_rejection`` does.
+
 Samples with confidence below the threshold are rejected (prediction = -1).
 
 .. code-block:: python

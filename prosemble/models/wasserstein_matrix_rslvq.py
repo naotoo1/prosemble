@@ -75,6 +75,12 @@ class WMRSLVQ(SoftMetricMixin, WRSLVQ):
     rejection_confidence : float, optional
         Minimum class posterior for ``predict_with_rejection``.
         Default: None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class with the largest
+        posterior (``'posterior'``, default) or the class of the nearest
+        prototype (``'nearest'``). Rejection keeps that label;
+        ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
 
     Attributes
     ----------
@@ -106,7 +112,8 @@ class WMRSLVQ(SoftMetricMixin, WRSLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 decision_rule='posterior'):
         super().__init__(
             sigma=sigma, adapt_sigma=adapt_sigma,
             rejection_confidence=rejection_confidence,
@@ -122,7 +129,7 @@ class WMRSLVQ(SoftMetricMixin, WRSLVQ):
             gradient_accumulation_steps=gradient_accumulation_steps,
             ema_decay=ema_decay, freeze_params=freeze_params,
             lookahead=lookahead, mixed_precision=mixed_precision,
-            gradient_checkpointing=gradient_checkpointing, devices=devices,
+            gradient_checkpointing=gradient_checkpointing, devices=devices, decision_rule=decision_rule,
         )
         self._setup_metric(latent_dim, matrix_lr_ratio)
 

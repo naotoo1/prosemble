@@ -2597,6 +2597,82 @@ def _plvq_onnx(dist_name, model):
     return nodes, inits
 
 
+def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None):
+    """Decision of the soft models with a fixed width (RSLVQ, SLVQ, their
+    matrix and neural gas forms), as ``predict`` and
+    ``predict_with_rejection`` make it.
+
+    Computes::
+
+        P(c | x)  = softmax(-d / 2 sigma^2) @ M     M[k, c] = 1 if c(k) = c
+        class     = c(argmin_k d_k)                 decision_rule='nearest'
+                  = argmax_c P(c | x)               decision_rule='posterior'
+        predictions = classes_[class]
+
+    With ``reject_threshold`` the graph also outputs
+    ``confidence = P(class | x)``, the posterior of the returned label,
+    and ``predictions`` is -1 where it is below the threshold.
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+    from prosemble.models.decision_rule import check_decision_rule
+
+    rule = check_decision_rule(model.decision_rule)
+    proto_labels = np.asarray(model.prototype_labels_, dtype=np.int64)
+    n_classes = int(model.n_classes_)
+    class_mask = np.zeros((len(proto_labels), n_classes), dtype=np.float32)
+    class_mask[np.arange(len(proto_labels)), proto_labels] = 1.0
+    labels = _class_labels(model, np.arange(n_classes))
+
+    inits = [
+        oh.make_tensor('_gm_scale', TensorProto.FLOAT, [],
+                       [-1.0 / (2.0 * float(model.sigma) ** 2)]),
+        oh.make_tensor('_gm_mask', TensorProto.FLOAT, list(class_mask.shape),
+                       class_mask.flatten().tolist()),
+        oh.make_tensor('_gm_classes', TensorProto.INT64, [n_classes],
+                       labels.tolist()),
+    ]
+    nodes = [
+        oh.make_node('Mul', [dist_name, '_gm_scale'], ['_gm_logits']),
+        oh.make_node('Softmax', ['_gm_logits'], ['_gm_probs'], axis=1),
+        oh.make_node('MatMul', ['_gm_probs', '_gm_mask'], ['_gm_class_probs']),
+    ]
+    if rule == 'nearest':
+        inits.append(oh.make_tensor('_gm_proto_class', TensorProto.INT64,
+                                    [len(proto_labels)], proto_labels.tolist()))
+        nodes += [
+            oh.make_node('ArgMin', [dist_name], ['_gm_winner'],
+                         axis=1, keepdims=0),
+            oh.make_node('Gather', ['_gm_proto_class', '_gm_winner'],
+                         ['_gm_class']),
+        ]
+    else:
+        nodes.append(oh.make_node('ArgMax', ['_gm_class_probs'], ['_gm_class'],
+                                  axis=1, keepdims=0))
+    label_out = 'predictions' if reject_threshold is None else '_gm_label'
+    nodes.append(oh.make_node('Gather', ['_gm_classes', '_gm_class'], [label_out]))
+    if reject_threshold is None:
+        return nodes, inits
+
+    inits += [
+        oh.make_tensor('_gm_column', TensorProto.INT64, [2], [-1, 1]),
+        oh.make_tensor('_gm_flat', TensorProto.INT64, [1], [-1]),
+        oh.make_tensor('_gm_threshold', TensorProto.FLOAT, [],
+                       [float(reject_threshold)]),
+        oh.make_tensor('_gm_rejected', TensorProto.INT64, [], [-1]),
+    ]
+    nodes += [
+        oh.make_node('Reshape', ['_gm_class', '_gm_column'], ['_gm_class_col']),
+        oh.make_node('GatherElements', ['_gm_class_probs', '_gm_class_col'],
+                     ['_gm_conf_col'], axis=1),
+        oh.make_node('Reshape', ['_gm_conf_col', '_gm_flat'], ['confidence']),
+        oh.make_node('Less', ['confidence', '_gm_threshold'], ['_gm_below']),
+        oh.make_node('Where', ['_gm_below', '_gm_rejected', '_gm_label'],
+                     ['predictions']),
+    ]
+    return nodes, inits
+
+
 # ---------------------------------------------------------------------------
 # Model type and distance identification
 # ---------------------------------------------------------------------------
@@ -2881,7 +2957,9 @@ def export_onnx(
         Samples with confidence below this threshold are assigned
         prediction -1 (rejected). The exported model produces two
         outputs: ``predictions`` (INT64, with -1 for rejected) and
-        ``confidence`` (FLOAT, in [-1, 1]).
+        ``confidence`` (FLOAT): the relative distance margin in [-1, 1],
+        or for SLVQ, RSLVQ and their matrix and neural gas forms the
+        posterior of the returned label, as in ``predict_with_rejection``.
         Only supported for supervised models (WTAC decision).
 
     Returns
@@ -3016,8 +3094,11 @@ def export_onnx(
     )
 
     # Prototype labels for supervised models
+    # (the soft models with a fixed width build their own decision)
+    from prosemble.models.decision_rule import DecisionRuleMixin
     has_labels = (
         model_type == 'supervised'
+        and not isinstance(model, DecisionRuleMixin)
         and hasattr(model, 'prototype_labels_')
         and model.prototype_labels_ is not None
     )
@@ -3150,7 +3231,12 @@ def export_onnx(
     # --- Decision / competition nodes ---
     use_rejection = reject_threshold is not None
 
-    if use_rejection:
+    if isinstance(model, DecisionRuleMixin):
+        # the soft models with a fixed width: their own label rule, and a
+        # reject option on the posterior of that label
+        comp_nodes, comp_inits = _gaussian_mixture_decision_onnx(
+            dist_out, model, reject_threshold)
+    elif use_rejection:
         if model_type != 'supervised':
             raise ValueError(
                 "reject_threshold is only supported for supervised models "

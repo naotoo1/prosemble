@@ -29,10 +29,12 @@ import numpy as np
 import optax
 
 from prosemble.core.initializers import identity_omega_init
+from prosemble.core.competitions import wtac
 from prosemble.core.losses import likelihood_ratio_loss, class_log_posterior
+from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rule
 
 
-class SoftAssignmentMixin:
+class SoftAssignmentMixin(DecisionRuleMixin):
     """Likelihood-ratio training and posterior prediction for labelled mixtures.
 
     Place it before the prototype base class in the bases. Subclasses
@@ -53,12 +55,14 @@ class SoftAssignmentMixin:
     _hyperparams = ('sigma', 'adapt_sigma', 'rejection_confidence')
     _fitted_array_names = ('sigma_', 'temperature_')
 
-    def _setup_soft(self, sigma, adapt_sigma, rejection_confidence):
+    def _setup_soft(self, sigma, adapt_sigma, rejection_confidence,
+                    decision_rule='posterior'):
         if not (sigma == 'auto' or (isinstance(sigma, (int, float)) and sigma > 0)):
             raise ValueError(f"sigma must be 'auto' or a positive number, got {sigma!r}")
         self.sigma = sigma
         self.adapt_sigma = adapt_sigma
         self.rejection_confidence = rejection_confidence
+        self.decision_rule = check_decision_rule(decision_rule)
         self.sigma_ = None
         self.temperature_ = None
         if not adapt_sigma:
@@ -213,26 +217,25 @@ class SoftAssignmentMixin:
             dtype=jnp.float32)
         return self
 
-    def predict(self, X):
-        """Predict the class with the largest posterior :math:`P(c | x)`.
+    def _decision_posterior(self, X):
+        """The posterior of the trained model, so :meth:`calibrate` does not
+        change the labels of ``decision_rule='posterior'``."""
+        return jnp.exp(self._class_log_posterior(X, calibrated=False))
 
-        With several prototypes per class this sums over the prototypes
-        of a class and can differ from the label of the closest prototype.
-        The posterior of the trained model is used, so :meth:`calibrate`
-        does not change the predicted labels.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-        """
-        return jnp.argmax(self._class_log_posterior(X, calibrated=False), axis=1)
+    def _nearest_prototype_class(self, X):
+        """Class of the component with the largest score :math:`f_k(x)`,
+        which is the nearest prototype in the trained distance (one
+        shared width). For a Gaussian kernel the winner is taken on the
+        kernel exponent, which orders the prototypes in the same way but
+        does not round to a constant far from them."""
+        from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
+        if isinstance(self, GaussianKernelWinnerMixin):
+            return wtac(self._kernel_exponent(X), self.prototype_labels_)
+        scores = self._logits(self._fitted_params(), X)
+        return wtac(-scores, self.prototype_labels_)
 
     def predict_proba(self, X):
-        """Class posteriors :math:`P(c | x)`.
+        """Class posteriors :math:`P(c | x)`, under either ``decision_rule``.
 
         Returns
         -------
@@ -240,28 +243,6 @@ class SoftAssignmentMixin:
             Columns follow the order of ``classes_``.
         """
         return jnp.exp(self._class_log_posterior(X))
-
-    def predict_with_rejection(self, X, confidence=None):
-        """Predict, labelling samples with a low posterior as -1.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features)
-        confidence : float, optional
-            Minimum class posterior. Defaults to ``rejection_confidence``.
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-            Predicted labels, or -1 for rejected samples.
-        """
-        threshold = confidence if confidence is not None else self.rejection_confidence
-        if threshold is None:
-            return self.predict(X)
-        preds = jnp.argmax(self._class_log_posterior(X, calibrated=False), axis=1)
-        proba = self.predict_proba(X)
-        confidence_of_label = jnp.take_along_axis(proba, preds[:, None], axis=1)[:, 0]
-        return jnp.where(confidence_of_label >= threshold, self._decode_y(preds), -1)
 
     # ------------------------------------------------------------------
     # Persistence

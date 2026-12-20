@@ -36,15 +36,37 @@ normalised mixture.
 log of the ratio of the probability of the correct class to that of the
 wrong classes, :math:`-\log\big(P(y \mid x) / (1 - P(y \mid x))\big)`.
 
-**Which label** ``predict`` **returns.** In :class:`SLVQ`, :class:`RSLVQ`,
-:class:`MRSLVQ`, :class:`LMRSLVQ` and their neural gas forms,
-``predict`` gives the label of the nearest prototype, while
-``predict_proba`` gives the posterior; near the class borders the two can
-disagree (for RSLVQ on iris, on about 3 % of the samples).
-``predict_with_rejection`` of these models takes the largest posterior.
-In the kernel, Wasserstein, Riemannian and soft-DTW models and in
-:class:`PLVQ`, ``predict`` is the class with the largest posterior, so
-both always agree.
+**Which label** ``predict`` **returns.** Every soft model has a
+``decision_rule`` with two values:
+
+- ``'nearest'``: the class of the nearest prototype in the trained
+  distance. This is the nearest prototype classifier that Seo and
+  Obermayer derive RSLVQ for.
+- ``'posterior'``: the class with the largest posterior
+  :math:`P(c \mid x)`, which adds up all components of a class.
+
+With one prototype per class the two give the same label. With several,
+they can differ near the class borders, where two components of one
+class together outweigh the single nearest component of another (for
+RSLVQ on iris, on about 3 % of the samples).
+
+:class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ` and their
+neural gas forms default to ``'nearest'``. The kernel, Wasserstein,
+Riemannian and soft-DTW models default to ``'posterior'``. Under either
+rule ``predict_proba`` is the posterior, so with ``'nearest'`` its arg
+max can differ from ``predict`` near the borders, and with
+``'posterior'`` the two always agree. ``predict_with_rejection`` keeps
+the label of ``predict`` and rejects it when the posterior of that label
+is below the threshold. :class:`PLVQ` always predicts the class with the
+largest posterior.
+
+.. code-block:: python
+
+   from prosemble.models import RSLVQ
+
+   model = RSLVQ(n_prototypes_per_class=3, decision_rule='posterior')
+   model.fit(X_train, y_train)
+   labels = model.predict(X_test)        # arg max of predict_proba
 
 The RSLVQ cost is available with other distances:
 

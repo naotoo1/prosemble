@@ -113,6 +113,12 @@ class RiemannianMRSLVQ(SoftMetricMixin, RiemannianRSLVQ):
     rejection_confidence : float, optional
         Minimum class posterior for ``predict_with_rejection``.
         Default: None (no rejection).
+    decision_rule : {'nearest', 'posterior'}
+        Label that ``predict`` returns: the class with the largest
+        posterior (``'posterior'``, default) or the class of the nearest
+        prototype (``'nearest'``). Rejection keeps that label;
+        ``predict_proba`` is the posterior under both. See
+        ``prosemble.models.decision_rule``.
     prototype_prior : bool
         If True, keep each prototype near the Karcher mean of its class with
         a Riemannian Gaussian prior (see :class:`RiemannianRSLVQ`).
@@ -151,7 +157,8 @@ class RiemannianMRSLVQ(SoftMetricMixin, RiemannianRSLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 decision_rule='posterior'):
         super().__init__(
             manifold=manifold, sigma=sigma, adapt_sigma=adapt_sigma,
             rejection_confidence=rejection_confidence,
@@ -169,7 +176,7 @@ class RiemannianMRSLVQ(SoftMetricMixin, RiemannianRSLVQ):
             gradient_accumulation_steps=gradient_accumulation_steps,
             ema_decay=ema_decay, freeze_params=freeze_params,
             lookahead=lookahead, mixed_precision=mixed_precision,
-            gradient_checkpointing=gradient_checkpointing, devices=devices,
+            gradient_checkpointing=gradient_checkpointing, devices=devices, decision_rule=decision_rule,
         )
         self.log_map = _check_log_map(log_map, manifold)
         self._setup_metric(latent_dim, matrix_lr_ratio)

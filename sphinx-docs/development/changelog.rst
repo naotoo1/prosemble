@@ -11,6 +11,14 @@ Unreleased
 
 **New models and features**
 
+* ``decision_rule`` on the 17 soft models (SLVQ, RSLVQ, MRSLVQ, LMRSLVQ,
+  their neural gas forms, and the kernel, Wasserstein, Riemannian and
+  soft-DTW RSLVQ models): ``'nearest'`` predicts the class of the nearest
+  prototype, ``'posterior'`` the class with the largest posterior. Each
+  model keeps the rule it used before as its default, so ``predict`` does
+  not change. ``predict_proba`` is the posterior under both rules.
+  ``predict_with_rejection``, ``export_predict`` and the ONNX graphs
+  follow the rule.
 * :class:`~prosemble.core.study.Study` trains every model on every
   dataset, fold and seed, writes each run to disk when it has finished
   and trains only the missing runs when called again, so a comparison
@@ -108,6 +116,15 @@ Unreleased
 
 **Changed behaviour**
 
+* ``predict_with_rejection`` of SLVQ, RSLVQ, MRSLVQ, LMRSLVQ and their
+  neural gas forms labelled an accepted sample with the class of the
+  largest posterior, while ``predict`` gave the class of the nearest
+  prototype; near the class borders an accepted label could differ from
+  ``predict``. It now keeps the label of ``predict`` and rejects it when
+  the posterior of that label is below the threshold. Their ONNX graphs
+  with ``reject_threshold`` used the relative distance margin of GLVQ as
+  confidence; they now use the same posterior and reject as
+  ``predict_with_rejection`` does.
 * Supervised models end training for convergence after five epochs in a
   row whose loss changed by less than ``epsilon``, where they ended at
   the first such epoch. A single small change occurs by chance while the

@@ -485,6 +485,28 @@ Unreleased
   distortion changed by less than 3 % in all nine settings tried; with
   points far outside the data added to the training set, a tenth of its
   size, it was lower in all nine.
+* ``ema_decay``: the running average started at the initial parameters,
+  so the fitted model kept the weight ``ema_decay ** t`` on the untrained
+  start after ``t`` updates (0.905 at a decay of 0.999 and 100 epochs).
+  It now starts at zero and is divided by ``1 - ema_decay ** t``, as in
+  section 7.2 of Kingma and Ba (2015): a weighted mean of the parameters
+  seen in training. In mini-batch training it counts updates, where it
+  counted epochs.
+* ``lookahead``: a training that ended between two outer steps returned
+  the slow weights of the last one, and one shorter than ``sync_period``
+  returned the initial model. One closing outer step now takes in the
+  updates made since. In mini-batch training ``sync_period`` counts
+  updates, as in Algorithm 1 of Zhang et al. (2019), where it counted
+  epochs.
+* ``ema_decay`` and ``lookahead`` averaged the neighbourhood range of the
+  neural gas models with its earlier values, which undid part of its
+  schedule (an SRNG ended at a range of 0.46 or 0.085 where the schedule
+  says 0.01), and returned subspace bases that were no longer
+  orthonormal. Quantities that are not trained keep the value of the
+  schedule, and the constraints of the model are restored.
+  Results of trainings with either option change; in our comparison on
+  three data sets the test accuracy was higher or equal in 124 of 132
+  combinations of model, data set and setting.
 * ``restore_best=True`` restored the prototypes of the best epoch
   together with the metric, relevances, widths, thresholds or backbone
   of the last epoch. All learned quantities now come from the best

@@ -137,6 +137,10 @@ batch. ``max_iter`` counts epochs, so the model below passes over the data
    )
    model.fit(X_large, y_large)
 
+Every row is used once per epoch. When the number of rows is not a
+multiple of ``batch_size``, the last batch of the epoch is smaller, and a
+``batch_size`` at or above the number of rows is full-batch training.
+
 Online / Incremental Learning
 -----------------------------
 
@@ -220,6 +224,18 @@ With ``class_weight='balanced'``, the weight for class *c* is computed as:
 
 where *N* is the total number of samples, *K* is the number of classes,
 and *N_c* is the number of samples in class *c*.
+
+How the Weights Act
+~~~~~~~~~~~~~~~~~~~
+
+Sample and class weights are applied by resampling. In every epoch the
+rows that enter the update are drawn with replacement, each with a
+probability proportional to its weight: a row with three times the weight
+is drawn three times as often, and a row with weight zero is never used.
+With ``batch_size`` the rows of the epoch are drawn in this way over the
+whole data set and then split into batches, so the weights act across
+batches and also at a batch size of 1. The draw is random, so two
+trainings with different ``random_seed`` use different rows.
 
 Validation and Early Stopping
 -----------------------------
@@ -324,6 +340,12 @@ those of the last:
    )
 
    print(f"Stopped at iteration {model.n_iter_}")
+
+``restore_best`` gives back everything the model had learned at that
+epoch: the prototypes and, where the model has them, the metric, the
+relevances, the widths, the thresholds or the backbone. The best epoch is
+the one with the lowest validation loss, or with the lowest training loss
+when no validation data are given.
 
 Fuzzy clustering models also support patience-based early stopping:
 
@@ -484,9 +506,17 @@ Available schedules:
 Lookahead Optimizer
 ~~~~~~~~~~~~~~~~~~~
 
-Lookahead maintains two sets of weights — "fast" weights updated every
-step, and "slow" weights updated by interpolating toward the fast weights
-every *k* steps. This improves generalization and reduces variance:
+Lookahead (Zhang, Lucas, Hinton and Ba, 2019) keeps two sets of weights.
+The fast weights :math:`\theta` are the ones the optimizer updates. After
+``sync_period`` updates the slow weights :math:`\phi` move a part
+``slow_step_size`` (:math:`\alpha`) of the way to the fast ones,
+
+.. math::
+
+   \phi \leftarrow \phi + \alpha\,(\theta - \phi),
+
+and the fast weights start again from :math:`\phi`. The fitted model
+holds the slow weights.
 
 .. code-block:: python
 
@@ -497,15 +527,33 @@ every *k* steps. This improves generalization and reduces variance:
        max_iter=200,
        lr=0.01,
        lookahead={
-           'sync_period': 6,         # sync slow weights every 6 steps
-           'slow_step_size': 0.5,    # interpolation factor
+           'sync_period': 6,         # outer step every 6 updates
+           'slow_step_size': 0.5,    # alpha
        },
        use_scan=False,               # optional: lookahead selects the Python loop anyway
    )
    model.fit(X_train, y_train)
 
-After training, the slow weights (which generalize better) are used for
-inference.
+What to know:
+
+* An update is one step of the optimizer: one epoch in full-batch
+  training, one mini-batch when ``batch_size`` is set.
+* When training ends between two outer steps, one more outer step takes
+  in the updates made since the last one. The paper only describes whole
+  rounds; this closing step is our choice, so that no update is thrown
+  away and a training shorter than ``sync_period`` does not give back the
+  initial model.
+* Quantities that follow a schedule and are not trained, such as the
+  neighbourhood range of the neural gas models, are not interpolated: the
+  slow weights take them from the fast ones. After each outer step the
+  constraints of the model (orthonormal subspace bases, points on a
+  manifold, bounds) are restored.
+* Lookahead damps the noise of mini-batch updates. In full-batch training
+  there is no such noise and the slow weights only lag behind: in our runs
+  (GLVQ, GMLVQ, SRNG and GTLVQ on wine, breast cancer and digits) the
+  test accuracy after 100 full-batch epochs was 0.906 with lookahead and
+  0.923 without, while with batches of 16 rows it was 0.940 against
+  0.933, and higher or equal in 11 of the 12 combinations.
 
 Gradient Accumulation
 ~~~~~~~~~~~~~~~~~~~~~
@@ -555,9 +603,9 @@ Common use cases:
 Exponential Moving Average
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Maintain an exponential moving average of parameters during training.
-EMA parameters often generalize better than the final training
-parameters:
+With ``ema_decay`` the fitted model does not hold the last parameters of
+the training but a weighted mean of the parameters after every update, in
+which recent updates count more:
 
 .. code-block:: python
 
@@ -572,13 +620,44 @@ parameters:
    )
    model.fit(X_train, y_train)
 
-The EMA update rule at each step is:
+After every update of the optimizer the running average is
 
 .. math::
 
-   \theta_{\text{ema}} = \alpha \cdot \theta_{\text{ema}} + (1 - \alpha) \cdot \theta
+   \bar\theta_t = \beta\,\bar\theta_{t-1} + (1 - \beta)\,\theta_t,
+   \qquad \bar\theta_0 = 0,
 
-where :math:`\alpha` is the ``ema_decay`` factor.
+where :math:`\beta` is ``ema_decay``, and the model receives
+
+.. math::
+
+   \hat\theta_t = \frac{\bar\theta_t}{1 - \beta^t}
+   = \frac{\sum_{i=1}^{t} \beta^{\,t-i}\,\theta_i}{\sum_{i=1}^{t} \beta^{\,t-i}}
+
+(Kingma and Ba, 2015, section 7.2). The division removes the pull towards
+zero that the start value causes, so the result is a mean of parameters
+that training has produced; the initial parameters have no weight in it.
+
+What to know:
+
+* An update is one step of the optimizer: one epoch in full-batch
+  training, one mini-batch when ``batch_size`` is set.
+* The mean reaches back about :math:`1/(1-\beta)` updates: 10 for 0.9,
+  1000 for 0.999. When the training has fewer updates than that, the
+  result is close to the plain mean over the whole training.
+* Quantities that follow a schedule and are not trained (the
+  neighbourhood range of the neural gas models) keep their last value,
+  and the constraints of the model (orthonormal subspace bases, points on
+  a manifold, bounds) are restored on the mean. Both are our choices; the
+  paper states the average for unconstrained parameters.
+* Averaging removes noise between mini-batch updates. In full-batch
+  training the parameters move steadily and a mean over them lags behind
+  the last ones: in our runs (GLVQ, GMLVQ, SRNG and GTLVQ on wine, breast
+  cancer and digits) 100 full-batch epochs gave a test accuracy of 0.923
+  without averaging and 0.923, 0.907 and 0.901 with a decay of 0.9, 0.99
+  and 0.999. With batches of 16 rows and 15 epochs the plain training gave
+  0.933 and the three decays 0.936, 0.940 and 0.940, with a spread between
+  seeds of 0.006 without and 0.004 to 0.007 with averaging.
 
 Custom LVQ Optimizers
 ---------------------

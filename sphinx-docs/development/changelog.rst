@@ -125,6 +125,14 @@ Unreleased
   with ``reject_threshold`` used the relative distance margin of GLVQ as
   confidence; they now use the same posterior and reject as
   ``predict_with_rejection`` does.
+* ``LVQ1``, ``LVQ21`` and ``MedianLVQ`` accepted the settings of the
+  gradient-trained models (``optimizer``, ``batch_size``,
+  ``class_weight``, ``lr_scheduler``, ``callbacks``, ``patience``,
+  ``restore_best``, ``ema_decay``, ``lookahead``, ``freeze_params``,
+  ``mixed_precision``, ...) and ignored them; ``distance_fn`` was used by
+  ``predict`` but not in training, and MedianLVQ ignored ``lr``. ``fit``
+  now raises a ``ValueError`` naming each of these settings that differs
+  from its default.
 * Supervised models end training for convergence after five epochs in a
   row whose loss changed by less than ``epsilon``, where they ended at
   the first such epoch. A single small change occurs by chance while the

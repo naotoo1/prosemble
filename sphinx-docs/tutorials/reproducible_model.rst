@@ -159,11 +159,13 @@ If the count is not zero, look at which samples change before using the
 smaller file. A small change of the parameters can only turn a prediction
 whose two nearest classes were almost equally close.
 
-A distance of your own
-----------------------
+Another distance than the default
+---------------------------------
 
-A model that was trained with another distance keeps it in the file. The
-receiver does not have to know which one it was:
+A model that was trained with another distance function of prosemble keeps
+it in the file. The receiver does not have to know which one it was. A
+distance function of your own is not in the file: send it along, and load
+the model with ``Model.load(path, distance_fn=...)``.
 
 .. code-block:: python
 

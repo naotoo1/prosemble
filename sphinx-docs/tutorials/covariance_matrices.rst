@@ -64,7 +64,7 @@ The Riemannian models take each matrix flattened to a row of
                            max_iter=300, lr=0.01, random_seed=0)
    model.fit(X_train, jnp.asarray(y_train))
 
-   np.mean(np.asarray(model.predict(X_test)) == y_test)     # 0.958
+   np.mean(np.asarray(model.predict(X_test)) == y_test)     # 0.960
 
 The distance is the affine-invariant one,
 :math:`d(A, B) = \|\log(A^{-1/2} B A^{-1/2})\|_F`. The prototypes are
@@ -74,7 +74,7 @@ reject uncertain samples (:doc:`/user_guide/probabilities`).
 
 For comparison, :class:`GLVQ` on the same matrices flattened into vectors
 of 36 standardised values classifies 88.8 % of the test recordings
-correctly, against 95.8 % for the Riemannian model.
+correctly, against 96.0 % for the Riemannian model.
 
 Why the geometry matters
 ------------------------

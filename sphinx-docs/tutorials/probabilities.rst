@@ -37,14 +37,14 @@ model makes enough mistakes to measure its calibration:
 
 :class:`DKLMRSLVQ` is a soft model: each prototype scores a sample with
 its own learned kernel metric, and ``predict_proba`` returns the class
-posteriors that the model is trained on. It classifies 84.2 % of the test samples correctly.
+posteriors that the model is trained on. It classifies 84.5 % of the test samples correctly.
 
 Calibrate
 ---------
 
 The fitted model is overconfident. Its mean confidence on the test data
 (the largest class probability, averaged) is 0.93, while its accuracy is
-0.84. ``calibrate`` fits a single temperature :math:`T` on data the model
+0.85. ``calibrate`` fits a single temperature :math:`T` on data the model
 was not trained on, here by 3-fold cross-fitting on the training data, and
 divides the model's scores by it:
 
@@ -64,7 +64,12 @@ divides the model's scores by it:
    most confident about.
 
 After calibration the mean confidence is 0.80, and the reliability curve
-follows the diagonal. Calibration does not change any predicted label.
+follows the diagonal. Calibration does not change what ``predict``
+returns. With several prototypes per class a temperature can reorder the
+class probabilities, though, so the largest calibrated probability can
+belong to another class than the predicted label: here on 13 of the 600
+test samples, and the class with the largest calibrated probability is
+right on 84.2 % of them.
 
 .. list-table::
    :header-rows: 1
@@ -78,8 +83,8 @@ follows the diagonal. Calibration does not change any predicted label.
      - 0.399
    * - Expected calibration error
      - 0.089
-     - 0.048
-   * - Mean confidence (accuracy 0.842)
+     - 0.049
+   * - Mean confidence
      - 0.929
      - 0.800
 
@@ -88,7 +93,7 @@ follows the diagonal. Calibration does not change any predicted label.
    from prosemble.core.evaluation import expected_calibration_error
 
    proba = model.predict_proba(X_test)
-   expected_calibration_error(proba, y_test)     # 0.048
+   expected_calibration_error(proba, y_test)     # 0.049
 
 Calibration minimises the log-loss of the held-out scores, so the log-loss
 always benefits; the calibration error usually drops too, but not
@@ -99,7 +104,8 @@ Reject uncertain samples
 
 With calibrated probabilities, the confidence can decide which samples to
 leave to a person. Keeping the 80 % of test samples with the highest
-confidence raises the accuracy on them from 0.842 to 0.912:
+confidence raises the accuracy on them from 0.842 (that of the largest
+calibrated probability on all samples) to 0.912:
 
 .. code-block:: python
 
@@ -108,7 +114,7 @@ confidence raises the accuracy on them from 0.842 to 0.912:
    selective_accuracy(proba, y_test, coverage=0.8)       # 0.912
 
    labels = model.predict_with_rejection(X_test, confidence=0.7)
-   # -1 where the largest class probability is below 0.7
+   # -1 where the calibrated probability of the predicted label is below 0.7
 
 Next steps
 ----------

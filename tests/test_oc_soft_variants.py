@@ -240,6 +240,59 @@ class TestEuclideanOneClassModels:
         model.fit(X, y)
         assert model.prototype_labels_.tolist() == [TARGET, TARGET, OUTLIER, OUTLIER]
 
+    @pytest.fixture(scope='class')
+    def far_outliers(self):
+        """A tight target cluster; labelled outliers far outside the
+        reference, where its log density is tens of nats lower."""
+        rng = np.random.default_rng(5)
+        f = lambda a: jnp.asarray(a, dtype=jnp.float32)
+        targets = rng.normal(size=(160, 4)) * 0.3
+        outliers = rng.normal(size=(120, 4)) * 0.8 + np.array([5.66, 5.66, 0.0, 0.0])
+        return f(targets[:120]), f(targets[120:]), f(outliers[:60]), f(outliers[60:])
+
+    @pytest.mark.parametrize('cls', EUCLIDEAN)
+    def test_far_labelled_outliers_leave_the_targets_accepted(self, far_outliers, cls):
+        train, held_out, labelled, outliers = far_outliers
+        model = cls(n_prototypes=3, n_outlier_prototypes=3, max_iter=200, target_label=0)
+        model.fit(jnp.concatenate([train, labelled]),
+                  jnp.concatenate([jnp.zeros(120, dtype=jnp.int32),
+                                   jnp.ones(60, dtype=jnp.int32)]))
+        assert float(jnp.mean(model.predict(held_out) == 0)) >= 0.75
+        assert float(jnp.mean(model.predict(outliers) == 1)) >= 0.95
+        # nu is the fraction of training targets rejected: no target lies
+        # where the outlier density is the larger
+        rejected = float(jnp.mean(model.predict(train) != 0))
+        assert abs(rejected - model.nu) <= 0.03
+
+    def test_level_is_minus_infinity_not_nan_when_targets_look_like_outliers(
+            self, far_outliers):
+        """More than nu of the samples have p_O >= p_T: they are rejected
+        at any level. With 41 samples the nu-quantile falls exactly on the
+        third value, where interpolating between two -inf gives nan."""
+        train, _, labelled, _ = far_outliers
+        model = OCWRSLVQ(n_prototypes=3, n_outlier_prototypes=3, max_iter=100,
+                         target_label=0)
+        model.fit(jnp.concatenate([train, labelled]),
+                  jnp.concatenate([jnp.zeros(120, dtype=jnp.int32),
+                                   jnp.ones(60, dtype=jnp.int32)]))
+        level = float(model._calibrated_threshold(labelled[:41]))
+        assert level == -np.inf
+
+    @pytest.mark.parametrize('cls', EUCLIDEAN)
+    def test_each_class_starts_at_even_odds_against_the_reference(self, far_outliers, cls):
+        train, _, labelled, _ = far_outliers
+        X = jnp.concatenate([train, labelled])
+        y = jnp.concatenate([jnp.zeros(120, dtype=jnp.int32), jnp.ones(60, dtype=jnp.int32)])
+        model = cls(n_prototypes=3, n_outlier_prototypes=3, max_iter=1, target_label=0)
+        model._fit_reference(train)
+        _, params, labels = model._init_state(X, y, model.key)
+        scores = model._component_scores(params, X)
+        offset = model._offset(X)
+        for code in (TARGET, OUTLIER):
+            own = jax.scipy.special.logsumexp(
+                jnp.where(labels[None, :] == code, scores, -jnp.inf), axis=1)
+            assert abs(float(jnp.mean((own - offset)[y == code]))) < 1e-3
+
     @pytest.mark.parametrize('cls', EUCLIDEAN)
     def test_labelled_outliers_inside_the_target_region_are_rejected(self, cls):
         """A compact outlier group inside a wide target class."""

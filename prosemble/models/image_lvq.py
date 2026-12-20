@@ -32,6 +32,7 @@ from prosemble.core.initializers import identity_omega_init, random_omega_init
 from prosemble.models.lvqmln import _cnn_init, _cnn_forward
 from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
+from prosemble.core.input_checks import check_subspace_dim
 
 
 class ImageGLVQ(SupervisedPrototypeModel):
@@ -774,6 +775,7 @@ class ImageGTLVQ(SupervisedPrototypeModel):
         n_protos = prototypes.shape[0]
 
         keys = jax.random.split(key3, n_protos)
+        check_subspace_dim(self.subspace_dim, self.latent_dim, 'the latent space')
         omegas = jnp.stack([
             random_omega_init(self.latent_dim, self.subspace_dim, k) for k in keys
         ])

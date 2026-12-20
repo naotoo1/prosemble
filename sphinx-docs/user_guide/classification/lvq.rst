@@ -54,7 +54,9 @@ GLVQ minimises the mean of :math:`f(\mu(x) + \text{margin})`, where
 :math:`f` is ``transfer_fn``: the identity by default, or
 ``sigmoid_beta`` / ``swish_beta`` from :mod:`prosemble.core.activations`,
 whose steepness is ``beta`` (default 10). ``beta`` has no effect with the
-identity. ``margin`` (default 0) asks for a margin beyond the boundary.
+identity, and ``fit`` warns when it is set without a transfer function
+that uses it. In the one-class models ``beta`` is also the slope of the
+score, so there it acts with any transfer function. ``margin`` (default 0) asks for a margin beyond the boundary.
 
 .. code-block:: python
 

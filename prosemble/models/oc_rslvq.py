@@ -151,6 +151,9 @@ class OCRSLVQ(OCGLVQ):
         Learned per-prototype acceptance thresholds.
     """
 
+    # the score 1 - sigmoid(beta * mu) uses beta with any transfer function
+    _beta_acts_without_transfer = True
+
     def __init__(self, sigma=1.0, n_prototypes=3, target_label=None,
                  beta=10.0, max_iter=100, lr=0.01, epsilon=1e-6,
                  random_seed=42, distance_fn=None, optimizer='adam',

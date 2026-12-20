@@ -30,6 +30,7 @@ from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
+from prosemble.core.input_checks import check_subspace_dim
 
 
 class OCGTLVQ(OCGLVQ):
@@ -193,6 +194,7 @@ class OCGTLVQ(OCGLVQ):
         n_protos = self.n_prototypes
         key1, key2 = jax.random.split(self.key, 2)
         keys = jax.random.split(key2, n_protos)
+        check_subspace_dim(self.subspace_dim, n_features, 'the data')
         params['omegas'] = jnp.stack([
             random_omega_init(n_features, self.subspace_dim, k) for k in keys
         ])

@@ -11,6 +11,7 @@ Both follow prosemble's established patterns:
 """
 
 import functools
+import inspect
 import copy
 import itertools
 import json
@@ -963,6 +964,32 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         loss = self._compute_loss(params_mp, X_mp, y, proto_labels)
         return loss.astype(jnp.float32) * self._loss_scale
 
+    # True where ``beta`` also shapes the output, not only the transfer
+    # function (the one-class models: their score is a sigmoid of slope beta)
+    _beta_acts_without_transfer = False
+
+    def _warn_if_beta_is_ignored(self):
+        """Warn when ``beta`` was set but no transfer function uses it.
+
+        ``beta`` is the slope of the transfer functions ``sigmoid_beta``
+        and ``swish_beta``. With the default identity transfer it has no
+        effect in the models that use it only there.
+        """
+        from prosemble.core.activations import identity
+
+        if self._beta_acts_without_transfer or self.transfer_fn is not identity:
+            return
+        default = self._constructor_parameters().get('beta', inspect.Parameter.empty)
+        if default is inspect.Parameter.empty or not hasattr(self, 'beta'):
+            return
+        if self.beta != default:
+            warnings.warn(
+                f"beta={self.beta} has no effect in {type(self).__name__} with "
+                f"the identity transfer function: beta is the slope of "
+                f"transfer_fn=sigmoid_beta or swish_beta "
+                f"(from prosemble.core.activations).",
+                UserWarning, stacklevel=3)
+
     def _value_and_grad_fn(self, params, X, y, proto_labels):
         """Compute loss and gradients.
 
@@ -1336,6 +1363,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         # Record classes and encode labels to 0..n_classes-1
         n_samples = X.shape[0]
         y = self._prepare_labels(y, n_samples)
+        self._warn_if_beta_is_ignored()
 
         # Multi-device sharding setup
         if self.devices is not None:

@@ -183,6 +183,16 @@ Unreleased
 * ``prototype_diversity_loss`` failed in the compiled training loop,
   because it read the number of classes from traced labels. It is now
   one block-diagonal log-determinant and works under ``jit``.
+* The tangent models (GTLVQ, STNG, TCELVQ_NG, the one-class tangent
+  models, SVQOCC_T, SiameseGTLVQ, ImageGTLVQ and the Riemannian STNG
+  models) accepted a ``subspace_dim`` as large as the space of their
+  basis. Such a subspace contains every difference, so every tangent
+  distance was 0 and the predictions were rounding noise. ``fit`` now
+  raises a ``ValueError``.
+* ``beta`` set without a transfer function that uses it (the default
+  identity) was ignored without notice in the 44 models where it is only
+  the slope of the transfer function; ``fit`` now warns. In the one-class
+  models ``beta`` also shapes the score and nothing changes.
 * ``patience`` waited for one epoch, whatever its value: training ended
   at the first epoch that did not improve on the epoch before, so
   ``patience=5`` and ``patience=50`` stopped at the same epoch as the

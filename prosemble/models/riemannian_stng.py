@@ -17,6 +17,7 @@ from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
 from prosemble.core.manifolds import HyperbolicPoincare
 from prosemble.core.losses import glvq_mu
+from prosemble.core.input_checks import check_subspace_dim
 
 
 #: Bound of the tangent subspace that ``subspace_bound='auto'`` selects in
@@ -237,6 +238,7 @@ class RiemannianSTNG(RiemannianSMNG):
         d_flat = X.shape[1]
         n_protos = params['prototypes'].shape[0]
         subspace_dim = self.subspace_dim if self.subspace_dim is not None else d_flat // 2
+        check_subspace_dim(subspace_dim, d_flat, 'the flattened points')
 
         key_omega = jax.random.PRNGKey(self.random_seed + 1)
         omegas = jax.random.normal(key_omega, (n_protos, d_flat, subspace_dim))

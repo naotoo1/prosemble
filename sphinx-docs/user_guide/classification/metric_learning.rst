@@ -321,6 +321,10 @@ GTLVQ — Tangent Distance
 Learns per-prototype invariance subspaces. The tangent distance measures
 distance only in directions orthogonal to the invariance subspace:
 :math:`d(x, w_k) = \|(I - \Omega_k \Omega_k^T)(x - w_k)\|^2`.
+``subspace_dim`` must be smaller than the number of features (for the
+Siamese and Image models, than ``latent_dim``): a subspace of full size
+contains every difference, so every distance would be 0, and ``fit``
+raises a ``ValueError``. The same holds for all tangent models.
 
 .. code-block:: python
 

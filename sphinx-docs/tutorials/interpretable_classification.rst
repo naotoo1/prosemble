@@ -49,8 +49,8 @@ Train
 
    accuracy = jnp.mean(model.predict(X_test) == y_test)    # 0.981
 
-The model classifies 53 of the 54 test wines correctly. Plain
-:class:`GLVQ`, which uses the Euclidean distance, classifies all 54
+The model classifies 52 of the 53 test wines correctly. Plain
+:class:`GLVQ`, which uses the Euclidean distance, classifies all 53
 correctly: this dataset is easy, and the metric is not needed for accuracy.
 What it adds is an explanation.
 

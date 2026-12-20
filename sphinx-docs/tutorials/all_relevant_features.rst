@@ -130,7 +130,9 @@ among the three leading measurements of round 6. Nonflavanoid phenols
 
 Malic acid is the clearest case. It has 17.0 % in round 6, and a GLVQ
 that sees nothing but malic acid reaches a cross-validated balanced
-accuracy of 0.670 ± 0.082, twice the value of guessing. The first model
+accuracy of 0.670 ± 0.082, twice the value of guessing (``GLVQ(max_iter=100,
+lr=0.01, random_seed=0)`` on that one column, five stratified folds with
+``random_seed=0``, mean ± standard deviation over the folds). The first model
 did not need it because flavanoids and proline already separate the
 cultivars. Its low relevance says that it is redundant there, not that it
 is uninformative.
@@ -144,7 +146,7 @@ Three rules follow for a report:
 
 * A low relevance in one GMLVQ does not show that a feature is
   uninformative. Look down its column over all rounds.
-* The standard deviations grow from round to round. A relevance of
+* The standard deviations tend to grow with the rounds. A relevance of
   9.7 ± 12.6 (flavanoids in round 3) is not a finding.
 * What a late round finds is weak evidence, because its accuracy is low.
 
@@ -163,9 +165,8 @@ far above guessing. Without the limit,
 
 all 13 rounds stay above guessing at the 5 % level, the last two with
 p = 0.0061 and p = 0.0045. On these data no direction of the measurement
-space is free of class information. Thirteen tests at the 5 % level are
-not one test at that level, and the weak late rounds are the ones that can
-change with the seed, the folds or the machine
+space is free of class information. The weak late rounds are the ones
+that can change with the seed, the folds or the machine
 (:doc:`/user_guide/reproducibility`).
 
 Classifying with the result

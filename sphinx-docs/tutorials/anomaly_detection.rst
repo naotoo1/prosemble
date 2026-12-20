@@ -25,6 +25,11 @@ testing are drawn uniformly, away from the normal data:
    blob = rng.normal([3.2, -2.2], 0.35, (100, 2))
    normal = jnp.asarray(np.r_[ring, blob], dtype=jnp.float32)
 
+   # 40 test outliers: uniform points more than 0.8 from every normal sample
+   test = rng.uniform(-4, 5, (400, 2)).astype(np.float32)
+   far = np.min(np.linalg.norm(test[:, None] - np.asarray(normal)[None], axis=2), 1) > 0.8
+   outliers = jnp.asarray(test[far][:40])
+
 Train on normal samples only
 ----------------------------
 

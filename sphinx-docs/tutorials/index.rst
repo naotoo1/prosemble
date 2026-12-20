@@ -199,7 +199,7 @@ More examples
 -------------
 
 The `examples directory <https://github.com/naotoo1/prosemble/tree/main/examples>`_
-of the repository has a short script for most models, most of them on the
+of the repository has a short script for many models, most of them on the
 Iris data, and scripts for the tools around the models:
 
 .. list-table::
@@ -220,5 +220,5 @@ Iris data, and scripts for the tools around the models:
    * - ``reproducibility_iris.py``
      - fingerprints, the comparison of two fitted models, the run record
    * - ``save_load_quantize_iris.py``
-     - a custom distance kept on load, further training, the three storage
+     - a non-default distance kept on load, further training, the three storage
        formats

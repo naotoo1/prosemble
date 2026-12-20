@@ -11,6 +11,9 @@ Unreleased
 
 **New models and features**
 
+* The method ``export_onnx`` of the supervised models takes
+  ``reject_threshold``, as the function
+  ``prosemble.core.onnx_export.export_onnx`` already did.
 * ``decision_rule`` on the 17 soft models (SLVQ, RSLVQ, MRSLVQ, LMRSLVQ,
   their neural gas forms, and the kernel, Wasserstein, Riemannian and
   soft-DTW RSLVQ models): ``'nearest'`` predicts the class of the nearest

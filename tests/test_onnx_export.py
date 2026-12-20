@@ -1913,6 +1913,25 @@ class TestRejectOptionExport:
         output_names = [o.name for o in onnx_model.graph.output]
         assert output_names == ['predictions', 'confidence']
 
+    def test_method_takes_reject_threshold(self, fitted_gmlvq, tmp_path):
+        """model.export_onnx gives the same reject graph as the function."""
+        model, X, y = fitted_gmlvq
+        from prosemble.core.onnx_export import export_onnx
+        threshold = 0.3
+        path = str(tmp_path / 'reject.onnx')
+        model.export_onnx(batch_size=-1, path=path,
+                          reject_threshold=threshold)
+        via_method = ort.InferenceSession(path).run(None, {'X': np.asarray(X)})
+        via_function = ort.InferenceSession(export_onnx(
+            model, batch_size=-1, reject_threshold=threshold,
+        ).SerializeToString()).run(None, {'X': np.asarray(X)})
+        assert len(via_method) == 2
+        npt.assert_array_equal(
+            via_method[0],
+            np.asarray(model.predict_with_rejection(X, threshold=threshold)))
+        npt.assert_array_equal(via_method[0], via_function[0])
+        npt.assert_array_equal(via_method[1], via_function[1])
+
     def test_reject_glvq_predictions_match(self, fitted_glvq):
         model, X, y = fitted_glvq
         from prosemble.core.onnx_export import export_onnx

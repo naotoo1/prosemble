@@ -154,7 +154,8 @@ Unreleased
   every activation for the backward pass and saved no memory. The
   network layers are now run in segments of about sqrt(L) layers; for
   16 layers of width 512 the temporary memory of a training step falls
-  from 696 MB to 328 MB.
+  from 696 MB to 328 MB with JAX 0.12.1 on a CPU. With JAX 0.10.2, the
+  newest for Python 3.11, it rises instead (to 860 MB).
 * ``patience`` waited for one epoch, whatever its value: training ended
   at the first epoch that did not improve on the epoch before, so
   ``patience=5`` and ``patience=50`` stopped at the same epoch as the

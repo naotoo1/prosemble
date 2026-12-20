@@ -155,9 +155,14 @@ segment again, which costs about one more forward pass.
    )
    model.fit(X_train, y_train)
 
-For 20000 rows of 100 features on a CPU, the temporary memory of one
-training step of SiameseGLVQ fell from 696 MB to 328 MB with 16 hidden
-layers of 512 units and from 205 MB to 164 MB with four, and a step took
-1.14 and 1.16 times as long. A network of one or two layers gains
-nothing. The results are the same as without the option. All supervised
+For 20000 rows of 100 features on a CPU with JAX 0.12.1, the temporary
+memory of one training step of SiameseGLVQ fell from 696 MB to 328 MB
+with 16 hidden layers of 512 units and from 205 MB to 164 MB with four,
+and a step took 1.14 and 1.16 times as long. A network of one or two
+layers gains nothing. The saving depends on the compiler of the JAX
+version: with JAX 0.10.2 (the newest for Python 3.11) the same steps
+took more memory with the option, 860 MB and 287 MB. To see what it
+does on your setup, compare
+``jax.jit(f).lower(...).compile().memory_analysis().temp_size_in_bytes``
+with and without it. The results are the same as without the option. All supervised
 models accept it; models without a network are not affected.

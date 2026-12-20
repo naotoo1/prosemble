@@ -414,8 +414,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         of the segments are kept for the backward pass, and the
         activations inside a segment are computed again. This trades
         compute for memory and pays off for deep networks (for 16 layers
-        of width 512 the peak of temporary memory halves); a network of
-        one or two layers gains nothing. Models without a network are not
+        of width 512 the peak of temporary memory halved on a CPU with
+        JAX 0.12.1, while with JAX 0.10.2 it rose); a network of one or
+        two layers gains nothing. Models without a network are not
         affected. Default: False.
     devices : list of jax.Device or None, optional
         Devices for data-parallel training. Data is sharded across devices

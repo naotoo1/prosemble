@@ -155,6 +155,10 @@ def test_image_model_with_mixed_precision(dtype):
 
 
 def test_checkpointing_lowers_memory_of_a_deep_network():
+    # Measured with JAX 0.12.1. With JAX 0.10.2 XLA keeps the recomputed
+    # values as well, and the memory of the segments is higher on a CPU.
+    if tuple(int(v) for v in jax.__version__.split('.')[:2]) < (0, 12):
+        pytest.skip('checkpointed segments save memory from JAX 0.12')
     rng = np.random.default_rng(0)
     X = jnp.asarray(rng.normal(size=(4000, 50)), jnp.float32)
     y = jnp.asarray(np.arange(4000) % 2)

@@ -18,23 +18,16 @@ References
 
 import jax
 import jax.numpy as jnp
-from jax import jit
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
-from prosemble.core.competitions import wtac
-from prosemble.core.kernel import kernel_distance_squared_per_proto
+from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
+from prosemble.core.kernel import (
+    kernel_distance_squared_per_proto, gaussian_kernel_exponent_per_proto,
+)
 
 
-@jit
-def _predict_dkglvq_jit(X, prototypes, sigmas, proto_labels, sigma_min):
-    """JIT-compiled DKGLVQ prediction with per-prototype kernel distance."""
-    sigmas = jnp.maximum(sigmas, sigma_min)
-    distances = kernel_distance_squared_per_proto(X, prototypes, sigmas)
-    return wtac(distances, proto_labels)
-
-
-class DKGLVQ(SupervisedPrototypeModel):
+class DKGLVQ(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
     """Differentiating Kernel GLVQ.
 
     GLVQ with Gaussian kernel distance in feature space. Each prototype
@@ -227,19 +220,12 @@ class DKGLVQ(SupervisedPrototypeModel):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.sigmas_
 
-    def _compute_distances_for_rejection(self, X):
-        """Kernel distances for reject option."""
+    def _kernel_exponent(self, X):
+        """Kernel exponents :math:`\\|x - w_k\\|^2 / 2\\sigma_k^2`; the
+        winner of ``predict`` is taken on them and the kernel distances
+        of the reject option follow from them."""
         sigmas = jnp.maximum(self.sigmas_, self.sigma_min)
-        return kernel_distance_squared_per_proto(X, self.prototypes_, sigmas)
-
-    def predict(self, X):
-        """Predict using learned kernel distance."""
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        return _predict_dkglvq_jit(
-            X, self.prototypes_, self.sigmas_,
-            self.prototype_labels_, self.sigma_min,
-        )
+        return gaussian_kernel_exponent_per_proto(X, self.prototypes_, sigmas)
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

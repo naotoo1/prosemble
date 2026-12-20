@@ -28,7 +28,7 @@ References
 
 import jax.numpy as jnp
 
-from prosemble.core.kernel import kernel_distance_squared_matrix
+from prosemble.core.kernel import gaussian_kernel_exponent_matrix
 from prosemble.models.dk_rslvq import DKRSLVQ
 from prosemble.models.soft_mixin import SoftMetricMixin
 
@@ -126,9 +126,9 @@ class DKMRSLVQ(SoftMetricMixin, DKRSLVQ):
         )
         self._setup_metric(latent_dim, matrix_lr_ratio)
 
-    def _kernel_distances(self, params, X):
+    def _params_kernel_exponent(self, params, X):
         bandwidths = jnp.maximum(params['sigmas'], self.sigma_min)
-        return kernel_distance_squared_matrix(
+        return gaussian_kernel_exponent_matrix(
             X, params['prototypes'], bandwidths, params[self._metric_key])
 
 

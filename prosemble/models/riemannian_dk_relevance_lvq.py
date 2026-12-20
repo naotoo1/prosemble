@@ -28,12 +28,12 @@ from prosemble.models.riemannian_srng import RiemannianSRNG
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.manifolds import HyperbolicPoincare, SPD
 from prosemble.core.activations import sigmoid_beta
-from prosemble.core.competitions import wtac
+from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
 from prosemble.models.riemannian_srng import _check_log_map, _check_tangent_norm, _tangent
 from prosemble.core.losses import glvq_mu
 
 
-class RiemannianDKGRLVQ(RiemannianSRNG):
+class RiemannianDKGRLVQ(GaussianKernelWinnerMixin, RiemannianSRNG):
     """Riemannian Differentiating Kernel GRLVQ.
 
     Extends RiemannianSRNG with relevance-weighted Gaussian kernel
@@ -368,10 +368,12 @@ class RiemannianDKGRLVQ(RiemannianSRNG):
             raise ValueError("Model not fitted. Call fit() first.")
         return jax.nn.softmax(self.relevances_)
 
-    def _compute_distances_for_rejection(self, X):
-        """Distances between ``X`` and the prototypes under the trained
-        model. ``predict``, ``predict_proba``, the win ratios, the
-        confidence and the exported function all use them."""
+    def _kernel_exponent(self, X):
+        """Exponents :math:`s_k` of the Gaussian kernel of the trained
+        model, :math:`d_\\kappa^2 = 2(1 - e^{-s_k})`. ``predict`` and the
+        win ratios take the nearest prototype on them; ``predict_proba``,
+        the confidence and the exported function use the distances that
+        follow from them."""
         n = X.shape[0]
         p = self.prototypes_.shape[0]
         X_m = self._reshape_to_manifold(X, n)
@@ -384,26 +386,7 @@ class RiemannianDKGRLVQ(RiemannianSRNG):
         )
 
         sigmas = jnp.maximum(self.sigmas_, self.sigma_min)
-        K = jnp.exp(-weighted_sq / (2.0 * sigmas[None, :] ** 2))
-        distances = 2.0 * (1.0 - K)
-
-        return distances
-
-    def predict(self, X):
-        """Predict using relevance-weighted kernel distance in tangent space.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features_flat)
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-        """
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        distances = self._compute_distances_for_rejection(X)
-        return wtac(distances, self.prototype_labels_)
+        return weighted_sq / (2.0 * sigmas[None, :] ** 2)
 
     def _get_quantizable_attrs(self):
         attrs = {'prototypes_': self.prototypes_}

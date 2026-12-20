@@ -55,10 +55,17 @@ def prototype_diversity_loss(prototypes, proto_labels, sigma_div=1.0):
     -----
     Only active when n_prototypes_per_class > 1. For single-prototype
     classes, the contribution is zero (log(det(1x1 identity)) = 0).
+
+    The penalty is computed on the whole kernel matrix with the entries
+    between prototypes of different classes set to zero. That matrix is
+    block-diagonal up to a permutation, with one block :math:`K_c +
+    \\epsilon I` per class, so its log-determinant is the sum of those of
+    the classes. The diagonal entry of a class with a single prototype is
+    set to 1, which leaves it out of the sum. No step depends on the values
+    of the labels, so the function can be used under ``jit`` and in the
+    compiled training loop with labels that are traced.
     """
     n_protos = prototypes.shape[0]
-    classes = jnp.unique(proto_labels, size=int(jnp.max(proto_labels)) + 1)
-    n_classes = classes.shape[0]
 
     # Compute pairwise squared distances between all prototypes
     diff = prototypes[:, None, :] - prototypes[None, :, :]  # (P, P, D)
@@ -68,29 +75,19 @@ def prototype_diversity_loss(prototypes, proto_labels, sigma_div=1.0):
     K = jnp.exp(-sq_dists / (2.0 * sigma_div ** 2))
 
     # Add small diagonal for numerical stability
-    K = K + 1e-6 * jnp.eye(n_protos)
+    eye = jnp.eye(n_protos, dtype=K.dtype)
+    K = K + 1e-6 * eye
 
-    # Sum log-determinants per class
-    total_loss = 0.0
-    for c_idx in range(n_classes):
-        c = classes[c_idx]
-        mask = (proto_labels == c)
-        n_c = jnp.sum(mask).astype(jnp.int32)
+    # Keep the blocks of same-class prototypes only; a class with one
+    # prototype becomes a 1 on the diagonal (log-determinant 0)
+    same_class = proto_labels[:, None] == proto_labels[None, :]
+    single = jnp.sum(same_class, axis=1) == 1
+    K_blocks = jnp.where(same_class, K, 0.0)
+    K_blocks = jnp.where(single[:, None] & single[None, :], eye, K_blocks)
 
-        # Kernel of this class, filled up to a fixed size with an identity
-        # block. The determinant of the block matrix is that of the class
-        # kernel alone, so the padding adds nothing to the penalty.
-        indices = jnp.where(mask, size=n_protos, fill_value=0)[0]
-        K_c = K[indices[:, None], indices[None, :]]
-        valid = jnp.arange(n_protos) < n_c
-        K_c = jnp.where(valid[:, None] & valid[None, :], K_c,
-                        jnp.eye(n_protos, dtype=K.dtype))
-
-        sign, logdet = jnp.linalg.slogdet(K_c)
-        # Negative because we want to maximize det (minimize -logdet)
-        total_loss = total_loss + jnp.where(n_c > 1, -logdet, 0.0)
-
-    return total_loss
+    _, logdet = jnp.linalg.slogdet(K_blocks)
+    # Negative because we want to maximize det (minimize -logdet)
+    return -logdet
 
 
 def prototype_diversity_loss_vectorized(prototypes, proto_labels, sigma_div=1.0,

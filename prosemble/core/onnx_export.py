@@ -711,13 +711,16 @@ def _kernel_per_proto_onnx(builder, X_name, proto_name, sigmas_name):
     Parameters
     ----------
     sigmas_name : str
-        Name of the (n_proto,) per-prototype bandwidth initializer.
-        Should be pre-clamped to sigma_min at export time.
+        Name of the (n_proto,) initializer :math:`2\sigma_k^2`, with the
+        bandwidths clamped to sigma_min at export time.
 
     Returns
     -------
-    nodes, initializers, output_name
-        Output shape: (batch, n_proto), values in [0, 2].
+    nodes, initializers, output_name, exponent_name
+        Distances of shape (batch, n_proto), values in [0, 2], and the
+        exponents :math:`s_k = \|x - w_k\|^2 / 2\sigma_k^2`, on which
+        the nearest prototype is taken (the distance rounds to 2 far from
+        all prototypes, the exponent does not).
     """
     import onnx.helper as oh
     from onnx import TensorProto
@@ -745,13 +748,14 @@ def _kernel_per_proto_onnx(builder, X_name, proto_name, sigmas_name):
         ['_kpp_sq_norms'], keepdims=0,
     ))
 
-    # scaled = sq_norms * neg_inv_2sigma_sq
-    # neg_inv_2sigma_sq is (n_proto,), broadcasts with (batch, n_proto)
+    # exponent = sq_norms / (2 sigma^2), as in the model
+    # two_sigma_sq is (n_proto,), broadcasts with (batch, n_proto)
     nodes.append(oh.make_node(
-        'Mul', ['_kpp_sq_norms', sigmas_name], ['_kpp_scaled'],
+        'Div', ['_kpp_sq_norms', sigmas_name], ['_kpp_exponent'],
     ))
+    nodes.append(oh.make_node('Neg', ['_kpp_exponent'], ['_kpp_scaled']))
 
-    # K = exp(scaled)
+    # K = exp(-exponent)
     nodes.append(oh.make_node('Exp', ['_kpp_scaled'], ['_kpp_K']))
 
     # 1 - K
@@ -769,7 +773,7 @@ def _kernel_per_proto_onnx(builder, X_name, proto_name, sigmas_name):
         oh.make_tensor('_kpp_one', TensorProto.FLOAT, [], [1.0]),
         oh.make_tensor('_kpp_two', TensorProto.FLOAT, [], [2.0]),
     ]
-    return nodes, extra_initializers, 'distances_kpp'
+    return nodes, extra_initializers, 'distances_kpp', '_kpp_exponent'
 
 
 def _kernel_relevance_onnx(builder, X_name, proto_name, sigmas_name,
@@ -787,15 +791,16 @@ def _kernel_relevance_onnx(builder, X_name, proto_name, sigmas_name,
     Parameters
     ----------
     sigmas_name : str
-        Name of the (n_proto,) per-prototype bandwidth initializer.
+        Name of the (n_proto,) initializer :math:`2\sigma_k^2`.
     relevances_name : str
         Name of the (n_features,) raw relevance logits initializer.
         Softmax is applied inside this function.
 
     Returns
     -------
-    nodes, initializers, output_name
-        Output shape: (batch, n_proto), values in [0, 2].
+    nodes, initializers, output_name, exponent_name
+        Distances of shape (batch, n_proto), values in [0, 2], and the
+        exponents :math:`s_k`, on which the nearest prototype is taken.
     """
     import onnx.helper as oh
     from onnx import TensorProto
@@ -833,12 +838,13 @@ def _kernel_relevance_onnx(builder, X_name, proto_name, sigmas_name,
         ['_kr_weighted_norms'], keepdims=0,
     ))
 
-    # scaled = weighted_norms * neg_inv_2sigma_sq
+    # exponent = weighted_norms / (2 sigma^2), as in the model
     nodes.append(oh.make_node(
-        'Mul', ['_kr_weighted_norms', sigmas_name], ['_kr_scaled'],
+        'Div', ['_kr_weighted_norms', sigmas_name], ['_kr_exponent'],
     ))
+    nodes.append(oh.make_node('Neg', ['_kr_exponent'], ['_kr_scaled']))
 
-    # K = exp(scaled)
+    # K = exp(-exponent)
     nodes.append(oh.make_node('Exp', ['_kr_scaled'], ['_kr_K']))
 
     # 1 - K
@@ -856,7 +862,7 @@ def _kernel_relevance_onnx(builder, X_name, proto_name, sigmas_name,
         oh.make_tensor('_kr_one', TensorProto.FLOAT, [], [1.0]),
         oh.make_tensor('_kr_two', TensorProto.FLOAT, [], [2.0]),
     ]
-    return nodes, extra_initializers, 'distances_kr'
+    return nodes, extra_initializers, 'distances_kr', '_kr_exponent'
 
 
 def _kernel_exponential_onnx(builder, X_name, proto_name, omega_hat_name):
@@ -1626,15 +1632,20 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path):
 # Competition / decision builders
 # ---------------------------------------------------------------------------
 
-def _wtac_onnx_nodes(dist_name, proto_labels_name):
-    """WTAC: predictions = proto_labels[argmin(distances, axis=1)]."""
+def _wtac_onnx_nodes(dist_name, proto_labels_name, winner_name=None):
+    """WTAC: predictions = proto_labels[argmin(distances, axis=1)].
+
+    ``winner_name`` names a tensor that orders the prototypes as the
+    distances do and on which the winner is taken instead (the exponent
+    of a Gaussian kernel distance, which does not saturate).
+    """
     import onnx.helper as oh
     from onnx import TensorProto
 
     nodes = []
     # ArgMin over prototypes axis
     nodes.append(oh.make_node(
-        'ArgMin', [dist_name], ['_winners'],
+        'ArgMin', [winner_name or dist_name], ['_winners'],
         axis=1, keepdims=0,
     ))
     # Flatten winners for Gather
@@ -1647,7 +1658,8 @@ def _wtac_onnx_nodes(dist_name, proto_labels_name):
     return nodes, []
 
 
-def _wtac_with_rejection_onnx_nodes(dist_name, proto_labels_name, threshold):
+def _wtac_with_rejection_onnx_nodes(dist_name, proto_labels_name, threshold,
+                                    winner_name=None):
     """WTAC with reject option: confidence-based rejection.
 
     Computes:
@@ -1658,6 +1670,8 @@ def _wtac_with_rejection_onnx_nodes(dist_name, proto_labels_name, threshold):
         predictions = where(confidence >= threshold, winner_label, -1)
 
     Outputs two tensors: 'predictions' (INT64) and 'confidence' (FLOAT).
+    The winner is taken on ``winner_name`` if given, see
+    :func:`_wtac_onnx_nodes`.
     """
     import onnx.helper as oh
     from onnx import TensorProto
@@ -1675,7 +1689,7 @@ def _wtac_with_rejection_onnx_nodes(dist_name, proto_labels_name, threshold):
 
     # Step 1: winner_idx = argmin(distances, axis=1) → (batch,)
     nodes.append(oh.make_node(
-        'ArgMin', [dist_name], ['_rej_winner_idx'],
+        'ArgMin', [winner_name or dist_name], ['_rej_winner_idx'],
         axis=1, keepdims=0,
     ))
     nodes.append(oh.make_node(
@@ -1779,8 +1793,11 @@ def _argmin_onnx_nodes(dist_name):
     return nodes, []
 
 
-def _oc_hard_nearest_onnx(dist_name, model):
+def _oc_hard_nearest_onnx(dist_name, model, winner_name=None):
     """One-class hard nearest decision.
+
+    The nearest prototype is taken on ``winner_name`` if given, see
+    :func:`_wtac_onnx_nodes`.
 
     decision_function:
         nearest_idx = argmin(distances)
@@ -1817,7 +1834,7 @@ def _oc_hard_nearest_onnx(dist_name, model):
 
     # nearest_idx = ArgMin(distances, axis=1)  -> (n,)
     nodes.append(oh.make_node(
-        'ArgMin', [dist_name], ['_oc_nearest_idx'],
+        'ArgMin', [winner_name or dist_name], ['_oc_nearest_idx'],
         axis=1, keepdims=0,
     ))
 
@@ -2393,6 +2410,124 @@ def _cbc_onnx(dist_name, model):
     return nodes, inits
 
 
+def _fuzzy_membership_argmax_onnx(prefix, powered_name):
+    """Normalise ``powered`` over the clusters and take the cluster of
+    largest membership, as ``predict`` of the possibilistic fuzzy models
+    does: u = powered / sum(powered, axis=1); predictions = argmax(u)."""
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    nodes = [
+        oh.make_node('ReduceSum', [powered_name, f'{prefix}_axis1'],
+                     [f'{prefix}_row_sum'], keepdims=1),
+        oh.make_node('Div', [powered_name, f'{prefix}_row_sum'],
+                     [f'{prefix}_U']),
+        oh.make_node('ArgMax', [f'{prefix}_U'], [f'{prefix}_preds_raw'],
+                     axis=1, keepdims=0),
+        oh.make_node('Cast', [f'{prefix}_preds_raw'], ['predictions'],
+                     to=TensorProto.INT64),
+    ]
+    inits = [oh.make_tensor(f'{prefix}_axis1', TensorProto.INT64, [1], [1])]
+    return nodes, inits
+
+
+def _ipcm_onnx(dist_name, model):
+    """IPCM decision: the cluster of largest membership, from the
+    typicalities of the fitted centroids, as in ``IPCM.predict``.
+
+    decision:
+        D = max(distances, 1e-10)
+        T = 1 / (1 + (D / gamma)^(1 / (m_p - 1)))
+        U ~ (1 / max(D * T^(m_p - 1), 1e-10))^(1 / (m_f - 1)), rows sum to 1
+        predictions = argmax(U, axis=1)
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    gamma = np.asarray(model.gamma_, dtype=np.float32)
+    m_p = float(model.tipifier)
+    m_f = float(model.fuzzifier)
+
+    inits = [
+        oh.make_tensor('_ipcm_gamma', TensorProto.FLOAT, list(gamma.shape),
+                       gamma.flatten().tolist()),
+        oh.make_tensor('_ipcm_eps', TensorProto.FLOAT, [], [1e-10]),
+        oh.make_tensor('_ipcm_one', TensorProto.FLOAT, [], [1.0]),
+        oh.make_tensor('_ipcm_t_power', TensorProto.FLOAT, [],
+                       [1.0 / (m_p - 1.0)]),
+        oh.make_tensor('_ipcm_tp_minus_1', TensorProto.FLOAT, [],
+                       [m_p - 1.0]),
+        oh.make_tensor('_ipcm_u_power', TensorProto.FLOAT, [],
+                       [1.0 / (m_f - 1.0)]),
+    ]
+    nodes = [
+        # D = max(D, 1e-10)
+        oh.make_node('Max', [dist_name, '_ipcm_eps'], ['_ipcm_D']),
+        # T = 1 / (1 + (D / gamma)^(1/(m_p-1)))
+        oh.make_node('Div', ['_ipcm_D', '_ipcm_gamma'], ['_ipcm_ratio']),
+        oh.make_node('Pow', ['_ipcm_ratio', '_ipcm_t_power'],
+                     ['_ipcm_ratio_pow']),
+        oh.make_node('Add', ['_ipcm_one', '_ipcm_ratio_pow'],
+                     ['_ipcm_t_den']),
+        oh.make_node('Div', ['_ipcm_one', '_ipcm_t_den'], ['_ipcm_T']),
+        # base = 1 / max(D * T^(m_p-1), 1e-10)
+        oh.make_node('Pow', ['_ipcm_T', '_ipcm_tp_minus_1'], ['_ipcm_T_pow']),
+        oh.make_node('Mul', ['_ipcm_D', '_ipcm_T_pow'], ['_ipcm_cost_raw']),
+        oh.make_node('Max', ['_ipcm_cost_raw', '_ipcm_eps'], ['_ipcm_cost']),
+        oh.make_node('Div', ['_ipcm_one', '_ipcm_cost'], ['_ipcm_base']),
+        # powered = base^(1/(m_f-1))
+        oh.make_node('Pow', ['_ipcm_base', '_ipcm_u_power'],
+                     ['_ipcm_powered']),
+    ]
+    arg_nodes, arg_inits = _fuzzy_membership_argmax_onnx(
+        '_ipcm', '_ipcm_powered')
+    return nodes + arg_nodes, inits + arg_inits
+
+
+def _ipcm2_onnx(dist_name, model):
+    """IPCM2 decision: the cluster of largest membership, as in
+    ``IPCM2.predict``.
+
+    decision:
+        D = max(distances, 1e-10)
+        c = max(gamma * (1 - exp(-D / gamma)), 1e-10)
+        U ~ (1 / c)^(2 / (m_f - 1)), rows sum to 1
+        predictions = argmax(U, axis=1)
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    gamma = np.asarray(model.gamma_, dtype=np.float32)
+    m_f = float(model.fuzzifier)
+
+    inits = [
+        oh.make_tensor('_ipcm2_gamma', TensorProto.FLOAT, list(gamma.shape),
+                       gamma.flatten().tolist()),
+        oh.make_tensor('_ipcm2_eps', TensorProto.FLOAT, [], [1e-10]),
+        oh.make_tensor('_ipcm2_one', TensorProto.FLOAT, [], [1.0]),
+        oh.make_tensor('_ipcm2_u_power', TensorProto.FLOAT, [],
+                       [2.0 / (m_f - 1.0)]),
+    ]
+    nodes = [
+        oh.make_node('Max', [dist_name, '_ipcm2_eps'], ['_ipcm2_D']),
+        # modified distance gamma * (1 - exp(-D / gamma))
+        oh.make_node('Div', ['_ipcm2_D', '_ipcm2_gamma'], ['_ipcm2_ratio']),
+        oh.make_node('Neg', ['_ipcm2_ratio'], ['_ipcm2_neg_ratio']),
+        oh.make_node('Exp', ['_ipcm2_neg_ratio'], ['_ipcm2_exp']),
+        oh.make_node('Sub', ['_ipcm2_one', '_ipcm2_exp'], ['_ipcm2_one_m']),
+        oh.make_node('Mul', ['_ipcm2_gamma', '_ipcm2_one_m'],
+                     ['_ipcm2_mod_raw']),
+        oh.make_node('Max', ['_ipcm2_mod_raw', '_ipcm2_eps'],
+                     ['_ipcm2_mod']),
+        oh.make_node('Div', ['_ipcm2_one', '_ipcm2_mod'], ['_ipcm2_base']),
+        oh.make_node('Pow', ['_ipcm2_base', '_ipcm2_u_power'],
+                     ['_ipcm2_powered']),
+    ]
+    arg_nodes, arg_inits = _fuzzy_membership_argmax_onnx(
+        '_ipcm2', '_ipcm2_powered')
+    return nodes + arg_nodes, inits + arg_inits
+
+
 def _plvq_onnx(dist_name, model):
     """PLVQ Gaussian mixture soft assignment decision.
 
@@ -2473,13 +2608,21 @@ def _identify_model_type(model):
     -------
     model_type : str
         One of 'supervised', 'unsupervised', 'oc_hard_nearest',
-        'oc_gaussian_soft', 'oc_gaussian_ng', 'svqocc', 'cbc', 'plvq'.
+        'oc_gaussian_soft', 'oc_gaussian_ng', 'svqocc', 'cbc', 'plvq',
+        'ipcm', 'ipcm2'.
     dist_type : str
         One of 'squared_euclidean', 'euclidean', 'manhattan', 'omega',
         'relevance', 'local_omega', 'tangent', 'kernel_per_proto',
         'kernel_relevance', 'kernel_exponential'.
     """
     # --- Determine model type ---
+
+    # IPCM / IPCM2: the cluster of largest typicality-weighted membership
+    from prosemble.models.ipcm import IPCM
+    from prosemble.models.ipcm2 import IPCM2
+    if isinstance(model, (IPCM, IPCM2)):
+        model_type = 'ipcm' if isinstance(model, IPCM) else 'ipcm2'
+        return model_type, _identify_distance_fn(model, model_type)
 
     has_encoder = (
         hasattr(model, 'backbone_params_')
@@ -2888,6 +3031,10 @@ def export_onnx(
         )
 
     # --- Distance nodes ---
+    # The winner is taken on winner_out: the distances themselves, or for
+    # the Gaussian kernels their exponent, which orders the prototypes in
+    # the same way but does not round to 2 far from all of them.
+    winner_out = None
     if dist_type == 'squared_euclidean':
         nodes, extra_inits, dist_out = _squared_euclidean_onnx(
             None, X_for_distance, 'prototypes',
@@ -2948,28 +3095,28 @@ def export_onnx(
     elif dist_type == 'kernel_per_proto':
         sigmas = np.asarray(model.sigmas_).astype(np.float32)
         sigma_min = getattr(model, 'sigma_min', 1e-3)
-        sigmas = np.maximum(sigmas, sigma_min)
-        neg_inv_2sigma_sq = (-1.0 / (2.0 * sigmas ** 2)).astype(np.float32)
+        sigmas = np.maximum(sigmas, np.float32(sigma_min))
+        two_sigma_sq = (np.float32(2.0) * sigmas ** 2).astype(np.float32)
         initializers.append(
             oh.make_tensor(
-                'neg_inv_2sigma_sq', TensorProto.FLOAT,
-                list(neg_inv_2sigma_sq.shape),
-                neg_inv_2sigma_sq.flatten().tolist(),
+                'two_sigma_sq', TensorProto.FLOAT,
+                list(two_sigma_sq.shape),
+                two_sigma_sq.flatten().tolist(),
             ),
         )
-        nodes, extra_inits, dist_out = _kernel_per_proto_onnx(
-            None, X_for_distance, 'prototypes', 'neg_inv_2sigma_sq',
+        nodes, extra_inits, dist_out, winner_out = _kernel_per_proto_onnx(
+            None, X_for_distance, 'prototypes', 'two_sigma_sq',
         )
     elif dist_type == 'kernel_relevance':
         sigmas = np.asarray(model.sigmas_).astype(np.float32)
         sigma_min = getattr(model, 'sigma_min', 1e-3)
-        sigmas = np.maximum(sigmas, sigma_min)
-        neg_inv_2sigma_sq = (-1.0 / (2.0 * sigmas ** 2)).astype(np.float32)
+        sigmas = np.maximum(sigmas, np.float32(sigma_min))
+        two_sigma_sq = (np.float32(2.0) * sigmas ** 2).astype(np.float32)
         initializers.append(
             oh.make_tensor(
-                'neg_inv_2sigma_sq', TensorProto.FLOAT,
-                list(neg_inv_2sigma_sq.shape),
-                neg_inv_2sigma_sq.flatten().tolist(),
+                'two_sigma_sq', TensorProto.FLOAT,
+                list(two_sigma_sq.shape),
+                two_sigma_sq.flatten().tolist(),
             ),
         )
         relevances = np.asarray(model.relevances_).astype(np.float32)
@@ -2979,8 +3126,8 @@ def export_onnx(
                 list(relevances.shape), relevances.flatten().tolist(),
             ),
         )
-        nodes, extra_inits, dist_out = _kernel_relevance_onnx(
-            None, X_for_distance, 'prototypes', 'neg_inv_2sigma_sq',
+        nodes, extra_inits, dist_out, winner_out = _kernel_relevance_onnx(
+            None, X_for_distance, 'prototypes', 'two_sigma_sq',
             'relevances',
         )
     elif dist_type == 'kernel_exponential':
@@ -3011,13 +3158,20 @@ def export_onnx(
             )
         comp_nodes, comp_inits = _wtac_with_rejection_onnx_nodes(
             dist_out, 'proto_labels', reject_threshold,
+            winner_name=winner_out,
         )
     elif model_type == 'supervised':
-        comp_nodes, comp_inits = _wtac_onnx_nodes(dist_out, 'proto_labels')
+        comp_nodes, comp_inits = _wtac_onnx_nodes(
+            dist_out, 'proto_labels', winner_name=winner_out)
     elif model_type == 'unsupervised':
         comp_nodes, comp_inits = _argmin_onnx_nodes(dist_out)
+    elif model_type == 'ipcm':
+        comp_nodes, comp_inits = _ipcm_onnx(dist_out, model)
+    elif model_type == 'ipcm2':
+        comp_nodes, comp_inits = _ipcm2_onnx(dist_out, model)
     elif model_type == 'oc_hard_nearest':
-        comp_nodes, comp_inits = _oc_hard_nearest_onnx(dist_out, model)
+        comp_nodes, comp_inits = _oc_hard_nearest_onnx(
+            dist_out, model, winner_name=winner_out)
     elif model_type == 'oc_gaussian_soft':
         comp_nodes, comp_inits = _oc_gaussian_soft_onnx(dist_out, model)
     elif model_type == 'oc_gaussian_ng':

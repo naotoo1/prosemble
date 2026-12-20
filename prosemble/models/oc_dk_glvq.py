@@ -33,7 +33,10 @@ import numpy as np
 
 from prosemble.models.oc_glvq import OCGLVQ, _voronoi_mean_distances, _init_radii
 from prosemble.core.activations import sigmoid_beta
-from prosemble.core.kernel import kernel_distance_squared_per_proto
+from prosemble.core.kernel import (
+    kernel_distance_squared_per_proto, gaussian_kernel_exponent_per_proto,
+    kernel_distance_from_exponent,
+)
 from prosemble.core.losses import glvq_mu
 
 
@@ -231,18 +234,34 @@ class OCDKGLVQ(OCGLVQ):
         )
         return state, params, proto_labels
 
-    def _compute_loss(self, params, X, y, proto_labels):
-        prototypes = params['prototypes']
-        thetas = self._recover_thetas(params)
+    def _params_kernel_exponent(self, params, X):
+        """Exponents :math:`s_k = \\|x - w_k\\|^2 / 2\\sigma_k^2` of the
+        kernel, :math:`d_\\kappa^2 = 2(1 - e^{-s_k})`, shape (n, K).
+
+        The nearest prototype is taken on them: the kernel distance rounds
+        to 2 for every prototype once :math:`s_k` exceeds about 17 in
+        float32, the exponent orders the prototypes as the distance does
+        in exact arithmetic and does not round to a constant."""
         sigmas = jnp.maximum(params['sigmas'], self.sigma_min)
+        return gaussian_kernel_exponent_per_proto(
+            X, params['prototypes'], sigmas)
 
-        # Kernel distances: (n, K), bounded in [0, 2]
-        distances = kernel_distance_squared_per_proto(X, prototypes, sigmas)
+    def _nearest_kernel_distance(self, params, X):
+        """Index of the nearest prototype and its kernel distance."""
+        exponent = self._params_kernel_exponent(params, X)
+        nearest_idx = jnp.argmin(exponent, axis=1)
+        s_nearest = exponent[jnp.arange(X.shape[0]), nearest_idx]
+        return nearest_idx, kernel_distance_from_exponent(s_nearest)
 
-        # OC-GLVQ mu with kernel distance
-        n = X.shape[0]
-        nearest_idx = jnp.argmin(distances, axis=1)
-        d_nearest = distances[jnp.arange(n), nearest_idx]
+    def _fitted_kernel_params(self):
+        return {'prototypes': self.prototypes_, 'sigmas': self.sigmas_}
+
+    def _compute_loss(self, params, X, y, proto_labels):
+        thetas = self._recover_thetas(params)
+
+        # OC-GLVQ mu with the kernel distance (bounded in [0, 2]) of the
+        # nearest prototype
+        nearest_idx, d_nearest = self._nearest_kernel_distance(params, X)
         theta_nearest = thetas[nearest_idx]
 
         s = jnp.where(y == self._target_label, 1.0, -1.0)
@@ -280,13 +299,8 @@ class OCDKGLVQ(OCGLVQ):
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
 
-        sigmas = jnp.maximum(self.sigmas_, self.sigma_min)
-        distances = kernel_distance_squared_per_proto(
-            X, self.prototypes_, sigmas
-        )
-        n = X.shape[0]
-        nearest_idx = jnp.argmin(distances, axis=1)
-        d_nearest = distances[jnp.arange(n), nearest_idx]
+        nearest_idx, d_nearest = self._nearest_kernel_distance(
+            self._fitted_kernel_params(), X)
         theta_nearest = self.thetas_[nearest_idx]
 
         mu = glvq_mu(d_nearest, theta_nearest)

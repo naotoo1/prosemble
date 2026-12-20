@@ -24,11 +24,11 @@ import numpy as np
 from prosemble.models.riemannian_slng import RiemannianSLNG
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.activations import sigmoid_beta
-from prosemble.core.competitions import wtac
+from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
 from prosemble.core.losses import glvq_mu
 
 
-class RiemannianDKSLNG(RiemannianSLNG):
+class RiemannianDKSLNG(GaussianKernelWinnerMixin, RiemannianSLNG):
     """Riemannian Differentiating Kernel SLNG.
 
     Extends RiemannianSLNG with a Gaussian kernel wrapping the
@@ -320,10 +320,12 @@ class RiemannianDKSLNG(RiemannianSLNG):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.sigmas_
 
-    def _compute_distances_for_rejection(self, X):
-        """Distances between ``X`` and the prototypes under the trained
-        model. ``predict``, ``predict_proba``, the win ratios, the
-        confidence and the exported function all use them."""
+    def _kernel_exponent(self, X):
+        """Exponents :math:`s_k` of the Gaussian kernel of the trained
+        model, :math:`d_\\kappa^2 = 2(1 - e^{-s_k})`. ``predict`` and the
+        win ratios take the nearest prototype on them; ``predict_proba``,
+        the confidence and the exported function use the distances that
+        follow from them."""
         n = X.shape[0]
         p = self.prototypes_.shape[0]
         X_m = self._reshape_to_manifold(X, n)
@@ -334,26 +336,7 @@ class RiemannianDKSLNG(RiemannianSLNG):
         raw_distances = jnp.sum(projected ** 2, axis=2)
 
         sigmas = jnp.maximum(self.sigmas_, self.sigma_min)
-        K = jnp.exp(-raw_distances / (2.0 * sigmas[None, :] ** 2))
-        distances = 2.0 * (1.0 - K)
-
-        return distances
-
-    def predict(self, X):
-        """Predict using kernel-wrapped local-omega tangent distance.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features_flat)
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-        """
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        distances = self._compute_distances_for_rejection(X)
-        return wtac(distances, self.prototype_labels_)
+        return raw_distances / (2.0 * sigmas[None, :] ** 2)
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

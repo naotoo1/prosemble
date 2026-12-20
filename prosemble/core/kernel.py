@@ -131,10 +131,8 @@ def kernel_distance_squared_per_proto(
     .. [1] Villmann, T., Haase, S., & Kaden, M. (2015). Kernelized vector
            quantization in gradient-descent learning. Neurocomputing.
     """
-    diff = X[:, None, :] - W[None, :, :]          # (n, p, d)
-    sq_norms = jnp.sum(diff ** 2, axis=2)          # (n, p)
-    K = jnp.exp(-sq_norms / (2.0 * sigmas[None, :] ** 2))  # (n, p)
-    return 2.0 * (1.0 - K)
+    return kernel_distance_from_exponent(
+        gaussian_kernel_exponent_per_proto(X, W, sigmas))
 
 
 @jit
@@ -163,10 +161,8 @@ def kernel_distance_squared_relevance(
     .. [1] Villmann, T., Haase, S., & Kaden, M. (2015). Kernelized vector
            quantization in gradient-descent learning. Neurocomputing.
     """
-    diff = X[:, None, :] - W[None, :, :]                              # (n, p, d)
-    weighted_sq = jnp.sum(relevances[None, None, :] * diff ** 2, axis=2)  # (n, p)
-    K = jnp.exp(-weighted_sq / (2.0 * sigmas[None, :] ** 2))          # (n, p)
-    return 2.0 * (1.0 - K)
+    return kernel_distance_from_exponent(
+        gaussian_kernel_exponent_relevance(X, W, sigmas, relevances))
 
 
 @jit
@@ -254,11 +250,106 @@ def kernel_distance_squared_matrix(
     Returns:
         Squared distances in feature space, shape (n_samples, n_prototypes).
     """
+    return kernel_distance_from_exponent(
+        gaussian_kernel_exponent_matrix(X, W, sigmas, omega))
+
+
+# ---------------------------------------------------------------------------
+# Exponents of the Gaussian kernel distances
+# ---------------------------------------------------------------------------
+#
+# The Gaussian kernel distances below all have the form
+# d_k = 2 (1 - exp(-s_k)) with an exponent s_k >= 0. In float32,
+# exp(-s_k) is below half a unit in the last place of 1 once s_k exceeds
+# about 17, and d_k rounds to exactly 2.0: a sample far from every
+# prototype is then at the same distance from all of them. Since
+# 2 (1 - exp(-s)) is strictly increasing in s and the same function for
+# every prototype, argmin_k d_k = argmin_k s_k in exact arithmetic, so
+# winner decisions are taken on the exponent, which does not saturate.
+
+
+def kernel_distance_from_exponent(exponent: chex.Array) -> chex.Array:
+    """Gaussian kernel distance :math:`d = 2(1 - e^{-s})` from its exponent.
+
+    Args:
+        exponent: Exponent :math:`s \\geq 0` of the Gaussian kernel.
+
+    Returns:
+        Squared distances in feature space, same shape, values in [0, 2].
+    """
+    return 2.0 * (1.0 - jnp.exp(-exponent))
+
+
+@jit
+def gaussian_kernel_exponent_per_proto(
+    X: chex.Array, W: chex.Array, sigmas: chex.Array
+) -> chex.Array:
+    """Exponent :math:`s_k = \\|x - w_k\\|^2 / 2\\sigma_k^2` of the
+    Gaussian kernel with per-prototype bandwidth.
+
+    :func:`kernel_distance_squared_per_proto` is
+    :math:`2(1 - e^{-s_k})`. The nearest prototype in the kernel distance
+    is the one with the smallest exponent; unlike the distance, the
+    exponent does not round to a constant far from the prototypes.
+
+    Args:
+        X: Data matrix, shape (n_samples, n_features).
+        W: Prototype matrix, shape (n_prototypes, n_features).
+        sigmas: Per-prototype bandwidths, shape (n_prototypes,).
+
+    Returns:
+        Exponents, shape (n_samples, n_prototypes).
+    """
+    diff = X[:, None, :] - W[None, :, :]          # (n, p, d)
+    sq_norms = jnp.sum(diff ** 2, axis=2)          # (n, p)
+    return sq_norms / (2.0 * sigmas[None, :] ** 2)
+
+
+@jit
+def gaussian_kernel_exponent_relevance(
+    X: chex.Array, W: chex.Array, sigmas: chex.Array,
+    relevances: chex.Array
+) -> chex.Array:
+    """Exponent :math:`s_k = \\sum_j \\lambda_j (x_j - w_{kj})^2 /
+    2\\sigma_k^2` of the relevance-weighted Gaussian kernel, see
+    :func:`gaussian_kernel_exponent_per_proto`.
+
+    Args:
+        X: Data matrix, shape (n_samples, n_features).
+        W: Prototype matrix, shape (n_prototypes, n_features).
+        sigmas: Per-prototype bandwidths, shape (n_prototypes,).
+        relevances: Normalized relevance weights, shape (n_features,).
+
+    Returns:
+        Exponents, shape (n_samples, n_prototypes).
+    """
+    diff = X[:, None, :] - W[None, :, :]                              # (n, p, d)
+    weighted_sq = jnp.sum(relevances[None, None, :] * diff ** 2, axis=2)  # (n, p)
+    return weighted_sq / (2.0 * sigmas[None, :] ** 2)
+
+
+@jit
+def gaussian_kernel_exponent_matrix(
+    X: chex.Array, W: chex.Array, sigmas: chex.Array, omega: chex.Array
+) -> chex.Array:
+    """Exponent :math:`s_k = \\|\\Omega^T (x - w_k)\\|^2 / 2\\sigma_k^2`
+    of the Gaussian kernel after a linear map, see
+    :func:`gaussian_kernel_exponent_per_proto`.
+
+    Args:
+        X: Data matrix, shape (n_samples, n_features).
+        W: Prototype matrix, shape (n_prototypes, n_features).
+        sigmas: Per-prototype bandwidths, shape (n_prototypes,).
+        omega: Linear map, shape (n_features, latent_dim), or
+            (n_prototypes, n_features, latent_dim) with one per prototype.
+
+    Returns:
+        Exponents, shape (n_samples, n_prototypes).
+    """
     diff = X[:, None, :] - W[None, :, :]                              # (n, p, d)
     if omega.ndim == 3:
         projected = jnp.einsum('npd,pdl->npl', diff, omega)
     else:
         projected = jnp.einsum('npd,dl->npl', diff, omega)
     sq = jnp.sum(projected ** 2, axis=2)                              # (n, p)
-    K = jnp.exp(-sq / (2.0 * sigmas[None, :] ** 2))
-    return 2.0 * (1.0 - K)
+    return sq / (2.0 * sigmas[None, :] ** 2)

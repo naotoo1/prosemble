@@ -222,6 +222,16 @@ class NGCooperationMixin:
         """
         raise NotImplementedError
 
+    def _ranking_scores(self, params, X, distances):
+        """Scores that rank the prototypes, in the order of ``distances``.
+
+        The distances themselves by default. Kernel models whose distance
+        rounds to a constant far from the prototypes return the exponent
+        of their kernel, which orders the prototypes in the same way in
+        exact arithmetic.
+        """
+        return distances
+
     def _compute_loss(self, params, X, y, proto_labels):
         thetas = self._recover_thetas(params)
         gamma = params['gamma']
@@ -229,7 +239,8 @@ class NGCooperationMixin:
         distances = self._compute_distances(params, X)
 
         # NG ranking: double argsort
-        order = jnp.argsort(distances, axis=1)
+        order = jnp.argsort(
+            self._ranking_scores(params, X, distances), axis=1)
         ranks = jnp.argsort(order, axis=1).astype(jnp.float32)
 
         # Neighborhood function

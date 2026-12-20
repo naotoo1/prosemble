@@ -166,6 +166,23 @@ Unreleased
 * ``KNN``, ``NPC``, ``SOM``, ``BGPC`` and ``OCAlignmentDensity`` accepted
   NaN in ``X``; they now refuse it like the other models.
 * ``RiemannianNeuralGas`` has ``export_predict``.
+* The Gaussian kernel distance :math:`2(1 - e^{-s})` rounds to 2 in
+  float32 for every prototype once :math:`s` exceeds about 17 (about six
+  bandwidths), so a sample far from all prototypes went to the first
+  one. ``predict``, the nearest prototype of the one-class kernel models,
+  ``prototype_win_ratios``, the best-matching unit of DKKohonenSOM and
+  the ONNX graphs now take the winner on :math:`s`, which orders the
+  prototypes in the same way and does not round to a constant.
+* DKHeskesSOM moved its prototypes to the plain neighbourhood mean, the
+  update of HeskesSOM, so the kernel entered only the choice of the
+  winner. It now moves them to the kernel-weighted mean at which the
+  batch gradient of the kernel Heskes energy vanishes (Villmann, Haase
+  and Kaden, 2015, eq. 2.1 and 2.2).
+* The ONNX graphs of ``IPCM`` and ``IPCM2`` assigned each sample to the
+  nearest centroid; they now reproduce ``predict``.
+* ``prototype_diversity_loss`` failed in the compiled training loop,
+  because it read the number of classes from traced labels. It is now
+  one block-diagonal log-determinant and works under ``jit``.
 * ``patience`` waited for one epoch, whatever its value: training ended
   at the first epoch that did not improve on the epoch before, so
   ``patience=5`` and ``patience=50`` stopped at the same epoch as the

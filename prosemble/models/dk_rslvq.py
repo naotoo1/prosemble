@@ -25,7 +25,9 @@ References
 
 import jax.numpy as jnp
 
-from prosemble.core.kernel import kernel_distance_squared_per_proto
+from prosemble.core.kernel import (
+    gaussian_kernel_exponent_per_proto, kernel_distance_from_exponent,
+)
 from prosemble.models.dk_glvq import DKGLVQ
 from prosemble.models.soft_mixin import SoftAssignmentMixin
 
@@ -181,9 +183,21 @@ class DKRSLVQ(SoftAssignmentMixin, DKGLVQ):
         )
         self._setup_soft(sigma, adapt_sigma, rejection_confidence)
 
-    def _kernel_distances(self, params, X):
+    def _params_kernel_exponent(self, params, X):
+        """Exponents of the Gaussian kernel, :math:`\\|x - w_k\\|^2 /
+        2\\gamma_k^2`."""
         bandwidths = jnp.maximum(params['sigmas'], self.sigma_min)
-        return kernel_distance_squared_per_proto(X, params['prototypes'], bandwidths)
+        return gaussian_kernel_exponent_per_proto(
+            X, params['prototypes'], bandwidths)
+
+    def _kernel_distances(self, params, X):
+        return kernel_distance_from_exponent(
+            self._params_kernel_exponent(params, X))
+
+    def _kernel_exponent(self, X):
+        """Kernel exponents of the fitted model; the nearest prototype of
+        ``prototype_win_ratios`` is taken on them."""
+        return self._params_kernel_exponent(self._fitted_params(), X)
 
     def _init_state(self, X, y, key):
         state, params, proto_labels = super()._init_state(X, y, key)

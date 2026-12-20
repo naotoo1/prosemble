@@ -19,25 +19,16 @@ References
 
 import jax
 import jax.numpy as jnp
-from jax import jit
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
-from prosemble.core.competitions import wtac
-from prosemble.core.kernel import kernel_distance_squared_relevance
+from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
+from prosemble.core.kernel import (
+    kernel_distance_squared_relevance, gaussian_kernel_exponent_relevance,
+)
 
 
-@jit
-def _predict_dkgrlvq_jit(X, prototypes, sigmas, relevances, proto_labels,
-                          sigma_min):
-    """JIT-compiled DKGRLVQ prediction."""
-    sigmas = jnp.maximum(sigmas, sigma_min)
-    lam = jax.nn.softmax(relevances)
-    distances = kernel_distance_squared_relevance(X, prototypes, sigmas, lam)
-    return wtac(distances, proto_labels)
-
-
-class DKGRLVQ(SupervisedPrototypeModel):
+class DKGRLVQ(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
     """Differentiating Kernel GRLVQ.
 
     Combines GRLVQ per-feature relevance weighting with Gaussian kernel
@@ -238,20 +229,14 @@ class DKGRLVQ(SupervisedPrototypeModel):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.sigmas_
 
-    def _compute_distances_for_rejection(self, X):
-        """Relevance kernel distances for reject option."""
+    def _kernel_exponent(self, X):
+        """Kernel exponents :math:`\\sum_j \\lambda_j (x_j - w_{kj})^2 /
+        2\\sigma_k^2`; the winner of ``predict`` is taken on them and the
+        kernel distances of the reject option follow from them."""
         sigmas = jnp.maximum(self.sigmas_, self.sigma_min)
         lam = jax.nn.softmax(self.relevances_)
-        return kernel_distance_squared_relevance(X, self.prototypes_, sigmas, lam)
-
-    def predict(self, X):
-        """Predict using learned kernel distance with relevance weighting."""
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        return _predict_dkgrlvq_jit(
-            X, self.prototypes_, self.sigmas_, self.relevances_,
-            self.prototype_labels_, self.sigma_min,
-        )
+        return gaussian_kernel_exponent_relevance(
+            X, self.prototypes_, sigmas, lam)
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

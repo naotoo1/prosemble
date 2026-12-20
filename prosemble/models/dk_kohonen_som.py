@@ -24,7 +24,9 @@ import jax.numpy as jnp
 from jax import jit
 
 from prosemble.models.kohonen_som import KohonenSOM, SOMState
-from prosemble.core.kernel import kernel_distance_squared_per_proto
+from prosemble.core.kernel import (
+    gaussian_kernel_exponent_per_proto, kernel_distance_from_exponent,
+)
 
 
 class DKKohonenSOM(KohonenSOM):
@@ -104,10 +106,22 @@ class DKKohonenSOM(KohonenSOM):
         )
         self.kernel_sigma = kernel_sigma
 
+    def _kernel_exponents(self, X, prototypes):
+        """Kernel exponents :math:`\\|x - w_k\\|^2 / 2\\sigma^2`."""
+        sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma,
+                          dtype=prototypes.dtype)
+        return gaussian_kernel_exponent_per_proto(X, prototypes, sigmas)
+
     def _kernel_distances(self, X, prototypes):
         """Compute kernel distances with broadcast sigma."""
-        sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma)
-        return kernel_distance_squared_per_proto(X, prototypes, sigmas)
+        return kernel_distance_from_exponent(
+            self._kernel_exponents(X, prototypes))
+
+    def _bmu(self, X, prototypes):
+        """Best-matching unit in the kernel distance, taken on the exponent:
+        the distance rounds to 2 for every unit far from the sample, the
+        exponent orders the units in the same way and does not."""
+        return jnp.argmin(self._kernel_exponents(X, prototypes), axis=1)
 
     @partial(jit, static_argnums=(0,))
     def _som_step(self, state, X, grid_dist_sq, sigma_init):
@@ -124,7 +138,7 @@ class DKKohonenSOM(KohonenSOM):
 
         # BMU via kernel distance
         distances = self._kernel_distances(X, prototypes)
-        bmu_indices = jnp.argmin(distances, axis=1)
+        bmu_indices = self._bmu(X, prototypes)
 
         # Gaussian neighborhood in grid space
         bmu_grid_dist_sq = grid_dist_sq[bmu_indices]
@@ -174,7 +188,7 @@ class DKKohonenSOM(KohonenSOM):
             lr_t = self.lr_init * (self.lr_final / self.lr_init) ** frac
 
             distances = self._kernel_distances(X, prototypes)
-            bmu_indices = jnp.argmin(distances, axis=1)
+            bmu_indices = self._bmu(X, prototypes)
 
             bmu_grid_dist_sq = grid_dist_sq[bmu_indices]
             h = jnp.exp(-bmu_grid_dist_sq / (2.0 * sigma_t ** 2))
@@ -228,8 +242,7 @@ class DKKohonenSOM(KohonenSOM):
         """
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
-        distances = self._kernel_distances(X, self.prototypes_)
-        bmu_indices = jnp.argmin(distances, axis=1)
+        bmu_indices = self._bmu(X, self.prototypes_)
         return self._grid_positions[bmu_indices]
 
     def _get_hyperparams(self):

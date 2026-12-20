@@ -890,13 +890,8 @@ For the diversity penalty:
                params['prototypes'], proto_labels, sigma_div=1.0)
            return loss + 0.01 * penalty
 
-   model = DiverseGLVQ(n_prototypes_per_class=3, max_iter=100,
-                       use_scan=False)
+   model = DiverseGLVQ(n_prototypes_per_class=3, max_iter=100)
    model.fit(X_train, y_train)
-
-``use_scan=False`` is needed at present: in the compiled loop
-``prototype_diversity_loss`` fails, because it reads the number of
-classes from the labels while they are traced.
 
 Prototype Diversity (DPP)
 ~~~~~~~~~~~~~~~~~~~~~~~~~

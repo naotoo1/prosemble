@@ -23,12 +23,9 @@ References
        spaces. IEEE Transactions on Neural Networks.
 """
 
-import jax
-import jax.numpy as jnp
-
 from prosemble.models.oc_glvq_ng_mixin import NGCooperationMixin
 from prosemble.models.oc_dk_relevance_lvq import OCDKGRLVQ
-from prosemble.core.kernel import kernel_distance_squared_relevance
+from prosemble.core.kernel import kernel_distance_from_exponent
 
 
 class OCDKGRLVQ_NG(NGCooperationMixin, OCDKGRLVQ):
@@ -143,8 +140,10 @@ class OCDKGRLVQ_NG(NGCooperationMixin, OCDKGRLVQ):
     """
 
     def _compute_distances(self, params, X):
-        sigmas = jnp.maximum(params['sigmas'], self.sigma_min)
-        lam = jax.nn.softmax(params['relevances'])
-        return kernel_distance_squared_relevance(
-            X, params['prototypes'], sigmas, lam
-        )
+        return kernel_distance_from_exponent(
+            self._params_kernel_exponent(params, X))
+
+    def _ranking_scores(self, params, X, distances):
+        """Rank the prototypes on the kernel exponent, which does not
+        round to a constant far from the prototypes."""
+        return self._params_kernel_exponent(params, X)

@@ -9,9 +9,12 @@ Heskes SOM with Gaussian kernel distance:
         -\\frac{\\|x - w_k\\|^2}{2\\sigma^2}
     \\right)\\right)
 
-The kernel bandwidth :math:`\\sigma` is a fixed hyperparameter.
-The Heskes BMU criterion and batch update remain unchanged.
-Prototypes live in the original data space.
+The cost is the Heskes energy with this distance [1]_, eq. (2.1),
+:math:`E_{SOM} = \\sum_x \\sum_k h(k, c^*(x))\\, d_\\kappa^2(x, w_k)`,
+and the prototypes follow its gradient [1]_, eq. (2.2). Setting the
+batch gradient to zero gives a kernel-weighted mean (see
+:class:`DKHeskesSOM`). The kernel bandwidth :math:`\\sigma` is a fixed
+hyperparameter. Prototypes live in the original data space.
 
 References
 ----------
@@ -25,22 +28,54 @@ import jax.numpy as jnp
 from jax import jit
 
 from prosemble.models.heskes_som import HeskesSOM, HeskesSOMState
-from prosemble.core.kernel import kernel_distance_squared_per_proto
+from prosemble.core.kernel import (
+    gaussian_kernel_exponent_per_proto, kernel_distance_from_exponent,
+)
 
 
 class DKHeskesSOM(HeskesSOM):
     """Differentiating Kernel Heskes SOM.
 
-    Heskes SOM with Gaussian kernel distance. The kernel bandwidth
-    :math:`\\sigma` is a fixed hyperparameter (not learned). The Heskes
-    BMU criterion and batch update operate in the original data space —
-    only the data-space distance metric changes.
+    Heskes SOM whose distance is the Gaussian kernel distance
+    :math:`d_\\kappa^2(x, w) = 2(1 - \\kappa(x, w))`,
+    :math:`\\kappa(x, w) = \\exp(-\\|x - w\\|^2 / 2\\sigma^2)`. The kernel
+    bandwidth :math:`\\sigma` is a fixed hyperparameter (not learned), and
+    the prototypes live in the original data space.
 
-    The Heskes BMU criterion uses kernel distance:
+    The cost is the Heskes energy with the kernel distance [1]_,
+    eq. (2.1),
 
     .. math::
 
-        c^*(x) = \\arg\\min_c \\sum_k h(k, c) \\cdot d_\\kappa^2(x, w_k)
+        E_{SOM} = \\sum_x \\sum_k h(k, c^*(x)) \\, d_\\kappa^2(x, w_k),
+
+    with the Heskes winner
+
+    .. math::
+
+        c^*(x) = \\arg\\min_c \\sum_k h(k, c) \\cdot d_\\kappa^2(x, w_k).
+
+    The prototypes descend along the gradient of the kernel distance
+    [1]_, eq. (2.2), :math:`\\Delta w_k = -\\varepsilon\\, h(k, c^*(x))\\,
+    \\partial d_\\kappa^2(x, w_k) / \\partial w_k`, with
+    :math:`\\partial d_\\kappa^2(x, w) / \\partial w =
+    -(2/\\sigma^2)\\, \\kappa(x, w)\\, (x - w)`. Each epoch takes the batch
+    form of this step: the batch gradient of :math:`E_{SOM}` vanishes where
+    :math:`\\sum_x h(k, c^*(x))\\, \\kappa(x, w_k)\\, (x - w_k) = 0`, and
+    the update is the fixed point of that equation with :math:`\\kappa`
+    taken at the current prototypes,
+
+    .. math::
+
+        w_k \\leftarrow \\frac{\\sum_x h(k, c^*(x))\\, \\kappa(x, w_k)\\, x}
+                           {\\sum_x h(k, c^*(x))\\, \\kappa(x, w_k)}.
+
+    It is the batch update of :class:`HeskesSOM` with every sample
+    weighted in addition by its kernel value, so samples far from a
+    prototype (in units of :math:`\\sigma`), such as outliers, pull it
+    less, and the model becomes :class:`HeskesSOM` as
+    :math:`\\sigma \\to \\infty`. A prototype whose weights all vanish
+    stays where it is.
 
     Parameters
     ----------
@@ -105,10 +140,32 @@ class DKHeskesSOM(HeskesSOM):
         )
         self.kernel_sigma = kernel_sigma
 
+    def _kernel_exponents(self, X, prototypes):
+        """Kernel exponents :math:`\\|x - w_k\\|^2 / 2\\sigma^2`."""
+        sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma,
+                          dtype=prototypes.dtype)
+        return gaussian_kernel_exponent_per_proto(X, prototypes, sigmas)
+
     def _kernel_distances(self, X, prototypes):
         """Compute kernel distances with broadcast sigma."""
-        sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma)
-        return kernel_distance_squared_per_proto(X, prototypes, sigmas)
+        return kernel_distance_from_exponent(
+            self._kernel_exponents(X, prototypes))
+
+    def _batch_update(self, X, prototypes, h_weights):
+        """Fixed point of the batch gradient of the kernel Heskes energy:
+        :math:`w_k = \\sum_x h(k, c^*(x)) \\kappa(x, w_k) x /
+        \\sum_x h(k, c^*(x)) \\kappa(x, w_k)`, with :math:`\\kappa` at the
+        current prototypes. A prototype with no weight is kept."""
+        kappa = jnp.exp(-self._kernel_exponents(X, prototypes))  # (n, k)
+        weights = h_weights * kappa
+        numerator = jnp.dot(weights.T, X)  # (n_protos, n_features)
+        denominator = jnp.sum(weights, axis=0)[:, None]
+        has_weight = denominator > jnp.finfo(denominator.dtype).tiny
+        return jnp.where(
+            has_weight,
+            numerator / jnp.where(has_weight, denominator, 1.0),
+            prototypes,
+        )
 
     @partial(jit, static_argnums=(0,))
     def _heskes_step(self, state, X, grid_dist_sq, sigma_init):
@@ -134,10 +191,8 @@ class DKHeskesSOM(HeskesSOM):
         # Neighborhood weights for each sample: h(k, c*(x))
         h_weights = h_matrix[:, bmu_indices].T  # (n_samples, n_protos)
 
-        # Batch update: w_k = Σ_x h(k,c*(x)) * x / Σ_x h(k,c*(x))
-        numerator = jnp.dot(h_weights.T, X)  # (n_protos, n_features)
-        denominator = jnp.sum(h_weights, axis=0)[:, None]
-        new_prototypes = numerator / (denominator + 1e-10)
+        # Batch update: w_k = Σ_x h(k,c*(x)) κ(x,w_k) x / Σ_x h(k,c*(x)) κ(x,w_k)
+        new_prototypes = self._batch_update(X, prototypes, h_weights)
 
         # Heskes energy: E = Σ_x Σ_k h(k,c*(x)) * d_κ(x,k)
         energy = jnp.sum(h_weights * distances)
@@ -185,13 +240,11 @@ class DKHeskesSOM(HeskesSOM):
             # Neighborhood weights
             h_weights = h_matrix[:, bmu_indices].T
 
-            # Batch update
-            numerator = jnp.dot(h_weights.T, X)
-            denominator = jnp.sum(h_weights, axis=0)[:, None]
-            prototypes = numerator / (denominator + 1e-10)
-
-            # Energy
+            # Energy, at the prototypes the winners were found for
             energy = float(jnp.sum(h_weights * distances))
+
+            # Batch update (kernel-weighted)
+            prototypes = self._batch_update(X, prototypes, h_weights)
             loss_history.append(energy)
 
             # the loss of an epoch is that of the prototypes it started from

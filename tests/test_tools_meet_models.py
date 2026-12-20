@@ -39,6 +39,9 @@ def two_groups():
     ('GMLVQ', {}),
     ('CBC', {'n_components': 4, 'n_classes': 2}),
     ('PLVQ', {}),
+    ('WGRLVQ', {}),
+    ('WGMLVQ', {}),
+    ('WRSLVQ', {}),
 ])
 def test_onnx_returns_the_labels_of_predict(name, settings, two_groups):
     pytest.importorskip('onnx')
@@ -58,12 +61,6 @@ def test_onnx_returns_the_labels_of_predict(name, settings, two_groups):
 def test_onnx_refuses_what_it_cannot_reproduce(two_groups):
     pytest.importorskip('onnx')
     from prosemble.core.onnx_export import export_onnx
-
-    X, y = two_groups
-    for name in ('WGMLVQ', 'WGRLVQ'):                    # distance has a variance term
-        model = getattr(models, name)(max_iter=5).fit(X, y)
-        with pytest.raises(NotImplementedError, match='variance'):
-            export_onnx(model, batch_size=-1)
 
     import jax
     keys = jax.random.split(jax.random.PRNGKey(0), 20)

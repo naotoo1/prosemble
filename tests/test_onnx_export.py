@@ -1992,3 +1992,68 @@ class TestRejectOptionExport:
         model.fit(X)
         with pytest.raises(ValueError, match="reject_threshold is only supported"):
             export_onnx(model, batch_size=30, reject_threshold=0.1)
+
+
+# ---------------------------------------------------------------------------
+# Wasserstein models: the variance term of each prototype
+# ---------------------------------------------------------------------------
+
+class TestWassersteinExport:
+    """The exported graph adds the variance term of each prototype to the
+    metric distance and reproduces predict, the reject option and, for
+    the soft models, the learned width and the calibration."""
+
+    @pytest.fixture(scope='class')
+    def iris(self):
+        from sklearn.datasets import load_iris
+        X, y = load_iris(return_X_y=True)
+        X = (X - X.mean(0)) / X.std(0)
+        return X.astype(np.float32), y
+
+    @staticmethod
+    def _run(model, X, **kwargs):
+        from prosemble.core.onnx_export import export_onnx
+        exported = export_onnx(model, batch_size=-1, **kwargs)
+        return ort.InferenceSession(exported.SerializeToString()).run(None, {'X': X})
+
+    @pytest.mark.parametrize('name', ['WGLVQ', 'WGRLVQ', 'WGMLVQ'])
+    def test_hard_models(self, iris, name):
+        import prosemble.models as models
+        X, y = iris
+        model = getattr(models, name)(n_prototypes_per_class=3, max_iter=20).fit(X, y)
+        npt.assert_array_equal(self._run(model, X)[0], np.asarray(model.predict(X)))
+        labels, _ = self._run(model, X, reject_threshold=0.2)
+        npt.assert_array_equal(
+            labels, np.asarray(model.predict_with_rejection(X, threshold=0.2)))
+
+    @pytest.mark.parametrize('rule', ['nearest', 'posterior'])
+    @pytest.mark.parametrize('name', ['WRSLVQ', 'WMRSLVQ', 'WLMRSLVQ'])
+    def test_soft_models(self, iris, name, rule):
+        import prosemble.models as models
+        X, y = iris
+        model = getattr(models, name)(n_prototypes_per_class=3, max_iter=20,
+                                      decision_rule=rule).fit(X, y)
+        npt.assert_array_equal(self._run(model, X)[0], np.asarray(model.predict(X)))
+        model.calibrate(X, y)
+        labels, confidence = self._run(model, X, reject_threshold=0.7)
+        npt.assert_array_equal(
+            labels, np.asarray(model.predict_with_rejection(X, confidence=0.7)))
+        # the confidence is the calibrated posterior of the predicted label
+        proba = np.asarray(model.predict_proba(X))
+        index = np.searchsorted(np.asarray(model.classes_), np.asarray(model.predict(X)))
+        npt.assert_allclose(confidence, proba[np.arange(len(X)), index], atol=1e-5)
+
+    @pytest.mark.parametrize('with_outliers', [False, True])
+    def test_one_class(self, iris, with_outliers):
+        from prosemble.models import OCWRSLVQ
+        X, y = iris
+        model = OCWRSLVQ(n_prototypes=3, max_iter=20, target_label=0)
+        if with_outliers:
+            model.fit(X, np.where(y == 0, 0, 1))
+        else:
+            model.fit(X[y == 0])
+        out = self._run(model, X)[0]
+        assert out.dtype == np.int32
+        npt.assert_array_equal(out, np.asarray(model.predict(X)))
+        with pytest.raises(ValueError, match='reject_threshold'):
+            self._run(model, X, reject_threshold=0.7)

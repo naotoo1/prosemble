@@ -2617,7 +2617,14 @@ def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None):
     from onnx import TensorProto
     from prosemble.models.decision_rule import check_decision_rule
 
+    from prosemble.models.soft_mixin import SoftAssignmentMixin
     rule = check_decision_rule(model.decision_rule)
+    # The newer soft models learn their width and can be calibrated: the
+    # label uses the trained posterior, the confidence the calibrated one,
+    # as in predict and predict_with_rejection.
+    soft = isinstance(model, SoftAssignmentMixin)
+    sigma = float(model.sigma_) if soft else float(model.sigma)
+    temperature = getattr(model, 'temperature_', None) if soft else None
     proto_labels = np.asarray(model.prototype_labels_, dtype=np.int64)
     n_classes = int(model.n_classes_)
     class_mask = np.zeros((len(proto_labels), n_classes), dtype=np.float32)
@@ -2626,7 +2633,7 @@ def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None):
 
     inits = [
         oh.make_tensor('_gm_scale', TensorProto.FLOAT, [],
-                       [-1.0 / (2.0 * float(model.sigma) ** 2)]),
+                       [-1.0 / (2.0 * sigma ** 2)]),
         oh.make_tensor('_gm_mask', TensorProto.FLOAT, list(class_mask.shape),
                        class_mask.flatten().tolist()),
         oh.make_tensor('_gm_classes', TensorProto.INT64, [n_classes],
@@ -2661,13 +2668,131 @@ def _gaussian_mixture_decision_onnx(dist_name, model, reject_threshold=None):
                        [float(reject_threshold)]),
         oh.make_tensor('_gm_rejected', TensorProto.INT64, [], [-1]),
     ]
+    conf_probs = '_gm_class_probs'
+    if temperature is not None:
+        inits.append(oh.make_tensor('_gm_temperature', TensorProto.FLOAT, [],
+                                    [float(temperature)]))
+        nodes += [
+            oh.make_node('Div', ['_gm_logits', '_gm_temperature'], ['_gm_cal_logits']),
+            oh.make_node('Softmax', ['_gm_cal_logits'], ['_gm_cal_probs'], axis=1),
+            oh.make_node('MatMul', ['_gm_cal_probs', '_gm_mask'], ['_gm_cal_class_probs']),
+        ]
+        conf_probs = '_gm_cal_class_probs'
     nodes += [
         oh.make_node('Reshape', ['_gm_class', '_gm_column'], ['_gm_class_col']),
-        oh.make_node('GatherElements', ['_gm_class_probs', '_gm_class_col'],
+        oh.make_node('GatherElements', [conf_probs, '_gm_class_col'],
                      ['_gm_conf_col'], axis=1),
         oh.make_node('Reshape', ['_gm_conf_col', '_gm_flat'], ['confidence']),
         oh.make_node('Less', ['confidence', '_gm_threshold'], ['_gm_below']),
         oh.make_node('Where', ['_gm_below', '_gm_rejected', '_gm_label'],
+                     ['predictions']),
+    ]
+    return nodes, inits
+
+
+def _wasserstein_offsets(model):
+    """Variance term of the squared 2-Wasserstein distance, one value per
+    prototype, or None for a model without prototype variances.
+
+    The distance of a sample to a diagonal Gaussian prototype is a
+    quadratic form in :math:`x - \\mu_k`, which the metric graphs compute,
+    plus a term that does not depend on the sample:
+    :math:`\\sum_j s_{kj}^2` for WGLVQ, WGRLVQ, WGMLVQ and WRSLVQ, and
+    :math:`\\sum_j s_{kj}^2 \\Lambda_{jj}` for the pushforward distance of
+    WMRSLVQ (one :math:`\\Lambda` for all prototypes) and WLMRSLVQ (one per
+    prototype). The variances are those the model's ``predict`` uses.
+    """
+    if getattr(model, 'prototype_variances_', None) is None:
+        return None
+    from prosemble.models.soft_mixin import SoftAssignmentMixin, SoftMetricMixin
+    if isinstance(model, SoftAssignmentMixin):
+        variances = np.exp(np.asarray(
+            model._fitted_params()['log_variances'], dtype=np.float64))
+    else:
+        variances = np.maximum(
+            np.asarray(model.prototype_variances_, dtype=np.float64), 1e-6)
+    if isinstance(model, SoftMetricMixin):
+        omega = np.asarray(getattr(model, model._metric_attr), dtype=np.float64)
+        variances = variances * np.sum(omega ** 2, axis=-1)
+    return np.sum(variances, axis=1).astype(np.float32)
+
+
+def _oc_soft_nce_onnx(dist_name, model):
+    """Decision of the one-class soft models, as ``predict`` makes it.
+
+    Computes::
+
+        f_k     = -d_k / 2 sigma^2 + b_k
+        target  = logsumexp_{k in target} f_k
+        outlier = logsumexp_{k not in target} f_k      (absent: -inf)
+        score   = sigmoid(target - logaddexp(outlier, threshold_))
+        predictions = target_label if score >= 0.5 else non_target_label
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+    from prosemble.models.oc_soft_mixin import TARGET
+
+    labels = np.asarray(model.prototype_labels_)
+    target_idx = np.flatnonzero(labels == TARGET).astype(np.int64)
+    outlier_idx = np.flatnonzero(labels != TARGET).astype(np.int64)
+    sigma = float(model.sigma_)
+    inits = [
+        oh.make_tensor('_oc_scale', TensorProto.FLOAT, [], [-1.0 / (2.0 * sigma ** 2)]),
+        oh.make_tensor('_oc_bias', TensorProto.FLOAT, [len(labels)],
+                       np.asarray(model.bias_, dtype=np.float32).tolist()),
+        oh.make_tensor('_oc_threshold', TensorProto.FLOAT, [],
+                       [float(model.threshold_)]),
+        oh.make_tensor('_oc_half', TensorProto.FLOAT, [], [0.5]),
+        oh.make_tensor('_oc_target_label', TensorProto.INT32, [],
+                       [int(model.target_label_)]),
+        oh.make_tensor('_oc_other_label', TensorProto.INT32, [],
+                       [int(model.non_target_label_)]),
+        oh.make_tensor('_oc_target_idx', TensorProto.INT64, [len(target_idx)],
+                       target_idx.tolist()),
+    ]
+    nodes = [
+        oh.make_node('Mul', [dist_name, '_oc_scale'], ['_oc_scaled']),
+        oh.make_node('Add', ['_oc_scaled', '_oc_bias'], ['_oc_scores']),
+    ]
+
+    def logsumexp(idx_name, out):
+        # stable: max + log(sum(exp(x - max)))
+        return [
+            oh.make_node('Gather', ['_oc_scores', idx_name], [out + '_x'], axis=1),
+            oh.make_node('ReduceMax', [out + '_x'], [out + '_m'], axes=[1], keepdims=1),
+            oh.make_node('Sub', [out + '_x', out + '_m'], [out + '_s']),
+            oh.make_node('Exp', [out + '_s'], [out + '_e']),
+            oh.make_node('ReduceSum', [out + '_e', '_oc_axis1'], [out + '_sum'], keepdims=1),
+            oh.make_node('Log', [out + '_sum'], [out + '_l']),
+            oh.make_node('Add', [out + '_l', out + '_m'], [out + '_k']),
+            oh.make_node('Squeeze', [out + '_k', '_oc_axis1'], [out]),
+        ]
+
+    inits.append(oh.make_tensor('_oc_axis1', TensorProto.INT64, [1], [1]))
+    nodes += logsumexp('_oc_target_idx', '_oc_target')
+    if len(outlier_idx):
+        inits.append(oh.make_tensor('_oc_outlier_idx', TensorProto.INT64,
+                                    [len(outlier_idx)], outlier_idx.tolist()))
+        nodes += logsumexp('_oc_outlier_idx', '_oc_outlier')
+        # logaddexp(outlier, threshold)
+        nodes += [
+            oh.make_node('Max', ['_oc_outlier', '_oc_threshold'], ['_oc_hi']),
+            oh.make_node('Sub', ['_oc_outlier', '_oc_hi'], ['_oc_a']),
+            oh.make_node('Sub', ['_oc_threshold', '_oc_hi'], ['_oc_b']),
+            oh.make_node('Exp', ['_oc_a'], ['_oc_ea']),
+            oh.make_node('Exp', ['_oc_b'], ['_oc_eb']),
+            oh.make_node('Add', ['_oc_ea', '_oc_eb'], ['_oc_eab']),
+            oh.make_node('Log', ['_oc_eab'], ['_oc_lab']),
+            oh.make_node('Add', ['_oc_lab', '_oc_hi'], ['_oc_rest']),
+        ]
+        rest = '_oc_rest'
+    else:
+        rest = '_oc_threshold'
+    nodes += [
+        oh.make_node('Sub', ['_oc_target', rest], ['_oc_margin']),
+        oh.make_node('Sigmoid', ['_oc_margin'], ['_oc_score']),
+        oh.make_node('GreaterOrEqual', ['_oc_score', '_oc_half'], ['_oc_is_target']),
+        oh.make_node('Where', ['_oc_is_target', '_oc_target_label', '_oc_other_label'],
                      ['predictions']),
     ]
     return nodes, inits
@@ -2699,6 +2824,11 @@ def _identify_model_type(model):
     if isinstance(model, (IPCM, IPCM2)):
         model_type = 'ipcm' if isinstance(model, IPCM) else 'ipcm2'
         return model_type, _identify_distance_fn(model, model_type)
+
+    # One-class soft models: target density against a calibrated level
+    from prosemble.models.oc_soft_mixin import OneClassSoftMixin
+    if isinstance(model, OneClassSoftMixin):
+        return 'oc_soft_nce', _identify_distance_fn(model, 'oc_soft_nce')
 
     has_encoder = (
         hasattr(model, 'backbone_params_')
@@ -2865,19 +2995,12 @@ def _check_model_exportable(model):
     """
     # Soft models classify by the class posterior, summed over the
     # prototypes of a class; the exported graphs use the closest prototype.
+    # The Wasserstein soft models are exported (see _wasserstein_offsets).
     from prosemble.models.soft_mixin import SoftAssignmentMixin
-    if isinstance(model, SoftAssignmentMixin):
+    if (isinstance(model, SoftAssignmentMixin)
+            and getattr(model, 'prototype_variances_', None) is None):
         raise NotImplementedError(
             f"ONNX export is not yet supported for {type(model).__name__}."
-        )
-
-    # Wasserstein models: every prototype adds its summed variances to the
-    # distance. The exported graphs have no such term, and without it the
-    # nearest prototype can be another one.
-    if getattr(model, 'prototype_variances_', None) is not None:
-        raise NotImplementedError(
-            f"ONNX export is not yet supported for {type(model).__name__}: "
-            "the variance term of its distance is not part of the exported graph."
         )
 
     # Riemannian models: check manifold-specific exportability
@@ -3228,10 +3351,25 @@ def export_onnx(
     all_nodes.extend(nodes)
     initializers.extend(extra_inits)
 
+    # Wasserstein models: the variance term of each prototype
+    offsets = _wasserstein_offsets(model)
+    if offsets is not None:
+        initializers.append(oh.make_tensor(
+            '_w2_offsets', TensorProto.FLOAT, [len(offsets)], offsets.tolist()))
+        all_nodes.append(oh.make_node('Add', [dist_out, '_w2_offsets'], ['_w2_dist']))
+        dist_out = '_w2_dist'
+
     # --- Decision / competition nodes ---
     use_rejection = reject_threshold is not None
 
-    if isinstance(model, DecisionRuleMixin):
+    if model_type == 'oc_soft_nce':
+        if use_rejection:
+            raise ValueError(
+                "reject_threshold is only supported for supervised models "
+                f"(WTAC decision), got model_type='{model_type}'."
+            )
+        comp_nodes, comp_inits = _oc_soft_nce_onnx(dist_out, model)
+    elif isinstance(model, DecisionRuleMixin):
         # the soft models with a fixed width: their own label rule, and a
         # reject option on the posterior of that label
         comp_nodes, comp_inits = _gaussian_mixture_decision_onnx(
@@ -3279,7 +3417,7 @@ def export_onnx(
     # --- Output dtype ---
     # OC and SVQ-OCC models output int32 (matching JAX astype(jnp.int32))
     if model_type in ('oc_hard_nearest', 'oc_gaussian_soft',
-                       'oc_gaussian_ng', 'svqocc'):
+                       'oc_gaussian_ng', 'svqocc', 'oc_soft_nce'):
         output_dtype = TensorProto.INT32
     else:
         output_dtype = TensorProto.INT64

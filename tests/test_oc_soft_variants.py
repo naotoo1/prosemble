@@ -367,7 +367,7 @@ class TestEuclideanOneClassModels:
         np.testing.assert_array_equal(model.reference_loc_, reference[0])
         np.testing.assert_array_equal(model.reference_scale_, reference[1])
 
-    @pytest.mark.parametrize('cls', EUCLIDEAN)
+    @pytest.mark.parametrize('cls', [OCDKRSLVQ])      # OCWRSLVQ is exported
     def test_onnx_export_is_refused(self, blobs, cls):
         pytest.importorskip('onnx')
         model = cls(max_iter=5)

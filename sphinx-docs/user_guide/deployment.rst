@@ -251,7 +251,7 @@ Prosemble can export fitted models to `ONNX <https://onnx.ai/>`_ format for
 cross-platform deployment. The exported model runs anywhere ONNX Runtime
 is available, without JAX or prosemble.
 
-Of the 133 model classes, 91 can be exported, and for all of them the
+Of the 133 model classes, 98 can be exported, and for all of them the
 ONNX model reproduces ``predict()``. For ``IPCM`` and ``IPCM2`` the graph
 computes the typicalities and memberships of the fitted centroids and
 takes the cluster of the largest membership, as ``predict`` does.
@@ -406,8 +406,8 @@ Supported Models
      - 3
      - DKNeuralGas, DKKohonenSOM, DKHeskesSOM
    * - Fuzzy clustering
-     - 6
-     - FCM, PCM, FPCM, PFCM, AFCM, HCM
+     - 8
+     - FCM, PCM, FPCM, PFCM, AFCM, HCM, IPCM, IPCM2
    * - One-class GLVQ
      - 10
      - OCGLVQ, OCGLVQ_NG, OCGRLVQ, OCGRLVQ_NG, OCGMLVQ, OCGMLVQ_NG, OCLGMLVQ, OCLGMLVQ_NG, OCGTLVQ, OCGTLVQ_NG
@@ -438,8 +438,11 @@ Supported Models
    * - Riemannian Grassmannian (tangent-space metric)
      - (same 3)
      - RiemannianSMNG, RiemannianSLNG, RiemannianSTNG (alternate manifold config)
+   * - Wasserstein
+     - 7
+     - WGLVQ, WGRLVQ, WGMLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ
 
-The counts add up to 89.
+The counts add up to 98.
 
 Encoder Models
 ~~~~~~~~~~~~~~
@@ -503,6 +506,12 @@ Distance Functions in ONNX
    * - Grassmannian Tangent
      - Projection log map + metric adaptation
      - RiemannianSMNG/SLNG/STNG (Gr), default ``log_map='first_order'``
+   * - Squared 2-Wasserstein
+     - The squared Euclidean, relevance or omega graph, plus one constant
+       per prototype: :math:`\sum_j s_{kj}^2`, or
+       :math:`\sum_j s_{kj}^2 \Lambda_{jj}` for the pushforward distance of
+       WMRSLVQ and WLMRSLVQ
+     - WGLVQ, WGRLVQ, WGMLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ
 
 Not Supported
 ~~~~~~~~~~~~~
@@ -514,18 +523,11 @@ Not Supported
    * - Models
      - Count
      - Reason
-   * - IPCM, IPCM2
-     - 2
-     - Exported, but the graph does not reproduce ``predict`` (see above)
    * - Soft models (DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ, RiemannianRSLVQ,
        RiemannianMRSLVQ, OCRiemannianRSLVQ, SoftDTWRSLVQ, SoftDTWMRSLVQ)
      - 9
-     - They classify by the class posterior, summed over the prototypes of a
-       class; the exported graphs use the nearest prototype
-   * - Wasserstein models (WGLVQ, WGMLVQ, WGRLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ,
-       OCWRSLVQ)
-     - 7
-     - The variance term of their distance is not part of the exported graph
+     - Their kernel, manifold and soft-DTW distances are not yet built as
+       ONNX graphs
    * - Riemannian kernel models (the twelve ``RiemannianDK*`` classes)
      - 12
      - Not implemented
@@ -580,11 +582,14 @@ class is predicted, and :math:`d^-(x)` the distance to the nearest
 prototype of any other class. It is 0 on the decision boundary and 1 at a
 prototype, so a threshold of 0 or below rejects nothing.
 
-For :class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ` and
-their neural gas forms the confidence is instead the posterior
+For :class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ`,
+their neural gas forms and :class:`WRSLVQ`, :class:`WMRSLVQ` and
+:class:`WLMRSLVQ` the confidence is instead the posterior
 :math:`P(c \mid x)` of the returned label, and the label follows the
 model's ``decision_rule``, so the exported model rejects exactly as
-``predict_with_rejection`` does.
+``predict_with_rejection`` does. After ``calibrate`` the confidence is the
+calibrated posterior and the label stays that of the trained model, as in
+``predict_with_rejection``.
 
 Samples with confidence below the threshold are rejected (prediction = -1).
 

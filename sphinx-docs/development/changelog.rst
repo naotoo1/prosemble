@@ -11,6 +11,12 @@ Unreleased
 
 **New models and features**
 
+* ONNX export of the seven Wasserstein models (WGLVQ, WGRLVQ, WGMLVQ,
+  WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ), which export refused before. The
+  graph adds the variance term of each prototype to its metric distance;
+  for the soft models it uses the learned width, and after ``calibrate``
+  the confidence of the reject option is the calibrated posterior. The
+  exported labels equal ``predict`` and ``predict_with_rejection``.
 * The method ``export_onnx`` of the supervised models takes
   ``reject_threshold``, as the function
   ``prosemble.core.onnx_export.export_onnx`` already did.

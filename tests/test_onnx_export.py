@@ -1167,6 +1167,31 @@ def _make_so_data(dim, n=30, n_classes=3, seed=42):
     return X, y
 
 
+def _manifold_clusters(manifold, n_classes=3, seed=0):
+    """Clusters around random points of a manifold: training points and
+    wider test points, both flattened."""
+    import jax
+    from prosemble.core.manifolds import HyperbolicPoincare
+    keys = jax.random.split(jax.random.PRNGKey(seed), n_classes)
+    centres = [manifold.random_point(k) for k in keys]
+    if isinstance(manifold, HyperbolicPoincare):
+        centres = [jnp.array(c) for c in
+                   ([0.3, 0.1, -0.2], [-0.5, -0.4, 0.3], [0.1, 0.6, 0.2])][:n_classes]
+
+    def around(centre, scale, n, key):
+        u = scale * jax.random.normal(key, (n, *manifold.point_shape))
+        points = jax.vmap(lambda v: manifold.exp_map(
+            centre, manifold.frame_to_tangent(centre, v)))(u)
+        return np.asarray(points.reshape(n, -1), dtype=np.float32)
+
+    X = np.concatenate([around(c, 0.25, 30, jax.random.PRNGKey(seed + 10 + i))
+                        for i, c in enumerate(centres)])
+    T = np.concatenate([around(c, 0.6, 30, jax.random.PRNGKey(seed + 50 + i))
+                        for i, c in enumerate(centres)])
+    y = np.repeat(np.arange(n_classes), 30)
+    return X, y, T
+
+
 class TestRiemannianLogMapExport:
     """The exported tangent vectors follow the model's ``log_map`` option."""
 
@@ -1186,19 +1211,21 @@ class TestRiemannianLogMapExport:
         npt.assert_array_equal(np.asarray(model.predict(X)),
                                _onnx_predict(model, X))
 
-    def test_manifold_norm_on_rotations_is_not_exported(self):
-        """The exported graph holds the tangent vector as stored; a model
-        trained with the other length must not be exported as if it were."""
-        from prosemble.models import RiemannianSMNG
+    @pytest.mark.parametrize('name', ['RiemannianSMNG', 'RiemannianSLNG',
+                                      'RiemannianSTNG'])
+    def test_manifold_norm_on_rotations(self, name):
+        """With tangent_norm='manifold' the graph uses the coordinates of
+        the tangent vector in the orthonormal frame, as the model does."""
+        import prosemble.models as models
         from prosemble.core.manifolds import SO
-        X, y = _make_so_data(3)
-        model = RiemannianSMNG(
-            manifold=SO(3), n_prototypes_per_class=1, max_iter=3,
+        X, y, T = _manifold_clusters(SO(3))
+        model = getattr(models, name)(
+            manifold=SO(3), n_prototypes_per_class=2, max_iter=10,
             random_seed=42, tangent_norm='manifold',
         )
         model.fit(X, y)
-        with pytest.raises(NotImplementedError, match='tangent_norm'):
-            _onnx_predict(model, X)
+        npt.assert_array_equal(np.asarray(model.predict(T)),
+                               _onnx_predict(model, T))
 
     def test_first_order_so4_still_exports(self):
         from prosemble.models import RiemannianSMNG
@@ -1484,6 +1511,137 @@ class TestRiemannianONNXRejections:
         with pytest.raises(NotImplementedError, match="RiemannianNeuralGas"):
             model.export_onnx()
 
+
+    @pytest.mark.parametrize('name', ['RiemannianRSLVQ', 'OCRiemannianRSLVQ'])
+    @pytest.mark.parametrize('manifold', ['Gr42', 'SPD3'])
+    def test_soft_distance_models_on_grassmannian_and_spd_raise(
+            self, name, manifold):
+        import prosemble.models as models
+        from prosemble.core.manifolds import Grassmannian, SPD
+        m = Grassmannian(4, 2) if manifold == 'Gr42' else SPD(3)
+        X, y, _ = _manifold_clusters(m, n_classes=2)
+        model = getattr(models, name)(manifold=m, max_iter=3)
+        model.fit(X[y == 0]) if name.startswith('OC') else model.fit(X, y)
+        with pytest.raises(NotImplementedError, match=type(m).__name__):
+            model.export_onnx()
+
+    @pytest.mark.parametrize('name', ['RiemannianDKSMNG', 'RiemannianDKGMLVQ'])
+    def test_kernel_subclasses_raise(self, name):
+        """Subclasses of the exported models with another distance are not
+        exported with the distance of their parent."""
+        import prosemble.models as models
+        from prosemble.core.manifolds import SO
+        X, y, _ = _manifold_clusters(SO(3))
+        model = getattr(models, name)(manifold=SO(3), max_iter=3)
+        model.fit(X, y)
+        with pytest.raises(NotImplementedError, match=name):
+            model.export_onnx()
+
+
+def _riemannian_soft_case(case):
+    import prosemble.models as models
+    from prosemble.core.manifolds import SO, Grassmannian, HyperbolicPoincare
+    name, manifold, kwargs = {
+        'RSLVQ-SO3': ('RiemannianRSLVQ', SO(3), {}),
+        'RSLVQ-Poincare3': ('RiemannianRSLVQ', HyperbolicPoincare(3), {}),
+        'MRSLVQ-SO3-exact': ('RiemannianMRSLVQ', SO(3), {'log_map': 'exact'}),
+        'MRSLVQ-SO4-first-order': ('RiemannianMRSLVQ', SO(4),
+                                   {'log_map': 'first_order'}),
+        'MRSLVQ-Gr42': ('RiemannianMRSLVQ', Grassmannian(4, 2), {}),
+        'MRSLVQ-Poincare3-rank2': ('RiemannianMRSLVQ', HyperbolicPoincare(3),
+                                   {'latent_dim': 2}),
+    }[case]
+    return getattr(models, name), manifold, kwargs
+
+
+RIEMANNIAN_SOFT_CASES = ['RSLVQ-SO3', 'RSLVQ-Poincare3', 'MRSLVQ-SO3-exact',
+                         'MRSLVQ-SO4-first-order', 'MRSLVQ-Gr42',
+                         'MRSLVQ-Poincare3-rank2']
+
+
+class TestRiemannianSoftExport:
+    """RiemannianRSLVQ, RiemannianMRSLVQ and OCRiemannianRSLVQ: the distance
+    or tangent graph of the manifold followed by the soft decision."""
+
+    @staticmethod
+    def _fit(case, **settings):
+        cls, manifold, kwargs = _riemannian_soft_case(case)
+        X, y, T = _manifold_clusters(manifold)
+        model = cls(manifold=manifold, n_prototypes_per_class=2, max_iter=30,
+                    lr=0.03, **kwargs, **settings)
+        model.fit(X, y)
+        return model, X, y, T
+
+    @pytest.mark.parametrize('rule', ['posterior', 'nearest'])
+    @pytest.mark.parametrize('case', RIEMANNIAN_SOFT_CASES)
+    def test_labels_of_predict(self, case, rule):
+        model, _, _, T = self._fit(case, decision_rule=rule)
+        npt.assert_array_equal(_onnx_predict(model, T),
+                               np.asarray(model.predict(T)))
+
+    @pytest.mark.parametrize('case', RIEMANNIAN_SOFT_CASES)
+    def test_reject_option_with_calibrated_confidence(self, case):
+        from prosemble.core.onnx_export import export_onnx
+        model, X, y, T = self._fit(case)
+        session = lambda: ort.InferenceSession(export_onnx(
+            model, batch_size=-1, reject_threshold=0.8).SerializeToString())
+        rows = np.arange(len(T))
+
+        labels, confidence = session().run(None, {'X': T})
+        npt.assert_array_equal(
+            labels, np.asarray(model.predict_with_rejection(T, 0.8)))
+        own = np.asarray(model.predict_proba(T))[rows, np.asarray(model.predict(T))]
+        npt.assert_allclose(confidence, own, atol=1e-5)
+
+        model.calibrate(X[::2], y[::2])
+        labels, confidence = session().run(None, {'X': T})
+        npt.assert_array_equal(
+            labels, np.asarray(model.predict_with_rejection(T, 0.8)))
+        own = np.asarray(model.predict_proba(T))[rows, np.asarray(model.predict(T))]
+        npt.assert_allclose(confidence, own, atol=1e-4)
+
+    @pytest.mark.parametrize('labelled_outliers', [False, True])
+    @pytest.mark.parametrize('manifold', ['SO3', 'Poincare3'])
+    def test_one_class(self, manifold, labelled_outliers):
+        from prosemble.models import OCRiemannianRSLVQ
+        from prosemble.core.manifolds import SO, HyperbolicPoincare
+        from prosemble.core.onnx_export import export_onnx
+        m = SO(3) if manifold == 'SO3' else HyperbolicPoincare(3)
+        X, y, T = _manifold_clusters(m, n_classes=2)
+        model = OCRiemannianRSLVQ(
+            manifold=m, n_prototypes=2, n_outlier_prototypes=1, max_iter=30,
+            lr=0.03, noise_ratio=2, target_label=0 if labelled_outliers else None)
+        model.fit(X, y) if labelled_outliers else model.fit(X[y == 0])
+        out = _onnx_predict(model, T)
+        assert out.dtype == np.int32
+        npt.assert_array_equal(out, np.asarray(model.predict(T)))
+        with pytest.raises(ValueError, match='reject_threshold'):
+            export_onnx(model, reject_threshold=0.8)
+
+
+class TestRiemannianPoincareExport:
+    """The hard Riemannian models in the Poincare ball: geodesic distance
+    (RiemannianSRNG) and tangent vectors (RiemannianSMNG/SLNG/STNG, in
+    the norm of the manifold by default)."""
+
+    @pytest.mark.parametrize('name, tangent_norm', [
+        ('RiemannianSRNG', None),
+        ('RiemannianSMNG', None), ('RiemannianSMNG', 'ambient'),
+        ('RiemannianSLNG', None), ('RiemannianSLNG', 'ambient'),
+        ('RiemannianSTNG', None), ('RiemannianSTNG', 'ambient'),
+    ])
+    def test_labels_of_predict(self, name, tangent_norm):
+        import prosemble.models as models
+        from prosemble.core.manifolds import HyperbolicPoincare
+        ball = HyperbolicPoincare(3)
+        X, y, T = _manifold_clusters(ball)
+        kwargs = {} if tangent_norm is None else {'tangent_norm': tangent_norm}
+        model = getattr(models, name)(
+            manifold=ball, n_prototypes_per_class=2, max_iter=10,
+            random_seed=42, **kwargs)
+        model.fit(X, y)
+        npt.assert_array_equal(_onnx_predict(model, T),
+                               np.asarray(model.predict(T)))
 
 # ---------------------------------------------------------------------------
 # Differentiating Kernel models — supervised

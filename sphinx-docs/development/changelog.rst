@@ -232,6 +232,14 @@ Unreleased
 
 **Fixes**
 
+* ``sklearn.base.clone`` refused 104 models: the constructor stored
+  ``lr_scheduler_kwargs=None`` as ``{}``, and scikit-learn requires every
+  setting to be kept as given. It is now kept as given.
+* OCAlignmentDensity had no ``get_params`` and ``set_params``, so
+  :func:`~prosemble.core.model_selection.clone`,
+  ``cross_val_score`` and ``GridSearchCV`` of
+  :mod:`prosemble.core.model_selection` refused it. It now has both, as
+  every other model.
 * SVQOCC, SVQOCC_R, SVQOCC_M, SVQOCC_LM and SVQOCC_T with
   ``cost_function='cross_entropy'`` did not train. In float32 the
   acceptance of a sample well inside its threshold rounds to 1, so

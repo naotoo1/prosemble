@@ -533,7 +533,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self.optimizer = optimizer
         self._optimizer_spec = optimizer
         self.lr_scheduler = lr_scheduler
-        self.lr_scheduler_kwargs = lr_scheduler_kwargs or {}
+        self.lr_scheduler_kwargs = lr_scheduler_kwargs
         if lr_scheduler is not None:
             self._optimizer = self._apply_lr_scheduler(optimizer, lr_scheduler)
         else:
@@ -734,7 +734,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 steps = self._schedule_steps
                 if steps not in built:
                     built[steps] = self._build_schedule(
-                        scheduler, self.lr_scheduler_kwargs, steps)
+                        scheduler, self.lr_scheduler_kwargs or {}, steps)
                 return built[steps](count)
         else:
             schedule_fn = scheduler

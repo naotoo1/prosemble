@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 import pytest
+from sklearn.base import clone as sklearn_clone
 
 import prosemble.models
 from prosemble.core.callbacks import Callback
@@ -64,9 +65,20 @@ def test_every_setting_can_be_read_back_and_builds_the_model_again(cls):
         # a setting that is not kept under its name would be reported with its default
         assert [name for name in settings if not hasattr(model, name)] == []
         copy = clone(model)
+        # scikit-learn's clone requires every setting to be kept as given
+        sklearn_copy = sklearn_clone(model)
         model.set_params(**{name: settings[name] for name in list(settings)[:1]})
     assert type(copy) is cls
     assert sorted(copy.get_params()) == sorted(settings)
+    assert type(sklearn_copy) is cls
+
+
+def test_every_registered_model_reports_its_settings():
+    from prosemble.models import _MODEL_REGISTRY
+    covered = {cls.__name__ for cls in model_classes()}
+    registered = {name for name, cls in _MODEL_REGISTRY.items()
+                  if isinstance(cls, type) and not name.startswith('_')}
+    assert sorted(registered - covered) == []
 
 
 # ---------------------------------------------------------------------------

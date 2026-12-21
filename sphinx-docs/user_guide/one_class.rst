@@ -506,6 +506,12 @@ Two consequences set these models apart from the threshold models above:
                      max_iter=300, lr=0.02)
    model.fit(X_train, y_train)      # y: 0 for targets, anything else for outliers
 
+``predict`` accepts a sample when :math:`p_T(x) \ge p_O(x) + c`, and the
+level :math:`c` (``threshold_``) is chosen so that a fraction ``nu`` of the
+training targets fails this test. A target where the outlier density is
+the larger fails it at any level, so with labelled outliers the fraction
+of rejected training targets can be larger than ``nu``.
+
 The reference distribution is a Gaussian with independent features around
 the target samples for the kernel and Wasserstein models.  On manifolds
 it is the uniform distribution on SO(n) and the Grassmannian, and a

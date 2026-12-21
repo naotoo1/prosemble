@@ -144,7 +144,9 @@ class OneClassSoftMixin:
         samples. Default: 2.5.
     nu : float
         Fraction of the training targets that ``predict`` rejects; sets
-        the density level of the decision boundary. Default: 0.05.
+        the density level of the decision boundary. With labelled
+        outliers, targets where the outlier density is the larger are
+        rejected as well. Default: 0.05.
     outlier_weight : float or 'balanced'
         Weight of a labelled outlier in the cost relative to a target
         sample. ``'balanced'`` (default) gives the outliers together the
@@ -289,8 +291,27 @@ class OneClassSoftMixin:
         return self
 
     def _calibrated_threshold(self, X_target):
-        """The score below which a fraction ``nu`` of the targets falls."""
-        return jnp.quantile(self.score_samples(X_target), self.nu)
+        """The level :math:`c` at which ``predict`` rejects a fraction ``nu``
+        of the training targets.
+
+        ``predict`` accepts :math:`x` when :math:`p_T(x) \\ge p_O(x) + e^c`,
+        that is when :math:`c \\le \\log(p_T(x) - p_O(x))`; :math:`c` is the
+        ``nu``-quantile of that value over the targets. A target with
+        :math:`p_O(x) \\ge p_T(x)` is rejected at any level, so with labelled
+        outliers more than ``nu`` can be rejected. Without them
+        :math:`p_O = 0` and :math:`c` is the ``nu``-quantile of
+        :meth:`score_samples`.
+        """
+        target, outlier = self._class_scores(X_target)
+        margin = jnp.where(
+            outlier < target,
+            target + jnp.log1p(-jnp.exp(jnp.minimum(outlier - target, 0.0))),
+            -jnp.inf)
+        level = jnp.quantile(margin, self.nu)
+        # Interpolating next to -inf gives nan: then the lower of the two
+        # values, -inf when more than nu of the targets are rejected anyway.
+        return jnp.where(jnp.isnan(level),
+                         jnp.quantile(margin, self.nu, method='lower'), level)
 
     def _snapshot(self, params, proto_labels):
         """As in the base class, with the threshold these parameters give."""
@@ -361,12 +382,19 @@ class OneClassSoftMixin:
         finally:
             self.n_prototypes_per_class, self.prototypes_initializer = saved
 
-        # Start with the mean logit of the labelled samples at zero.
+        # Start each class at even odds against the reference: the mean
+        # over the samples of the class of log P(class | x) - log P(ref | x)
+        # is zero. Targets lie inside the reference and labelled outliers
+        # often far outside it, where log q differs by tens of nats, so one
+        # offset shared by all classes would start the targets as reference.
         scores = self._logits(params, X_data)
         same_class = y_data[:, None] == proto_labels[None, :]
         own = logsumexp(jnp.where(same_class, scores, -jnp.inf), axis=1)
-        params['bias'] = jnp.full(
-            proto_labels.shape[0], jnp.mean(self._offset(X_data) - own))
+        gap = self._offset(X_data) - own
+        start = jnp.zeros(proto_labels.shape[0])
+        for c in np.unique(np.asarray(proto_labels)):
+            start = jnp.where(proto_labels == c, jnp.mean(gap[y_data == c]), start)
+        params['bias'] = start
         state = state._replace(opt_state=self._optimizer.init(params))
         return state, params, proto_labels
 
@@ -432,8 +460,8 @@ class OneClassSoftMixin:
 
         The score is :math:`p_T(x) / (p_T(x) + p_O(x) + c)`, where
         :math:`p_O` is the density of the labelled outliers (zero without
-        them) and :math:`c` the density level that the fraction ``nu`` of
-        the training targets falls below. Without labelled outliers the
+        them) and :math:`c` the level at which a fraction ``nu`` of the
+        training targets scores below 0.5. Without labelled outliers the
         accepted region is a level set of the target density; near
         labelled outliers the score is a likelihood ratio.
 

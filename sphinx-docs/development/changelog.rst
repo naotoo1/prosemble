@@ -167,6 +167,23 @@ Unreleased
 
 **Fixes**
 
+* OCWRSLVQ, OCDKRSLVQ and OCRiemannianRSLVQ trained with labelled
+  outliers could accept no target at all. All offsets started from one
+  value averaged over targets and outliers; outliers far outside the
+  reference pulled it down by about 30 nats, so the targets started as
+  reference samples and training did not recover (iris and digits, one
+  class against the rest: 0 % of the test targets accepted). Each class
+  now starts at even odds against the reference. The decision level
+  ``threshold_`` is now the ``nu``-quantile of the quantity ``predict``
+  compares, :math:`\log(p_T - p_O)`, instead of the target density
+  alone, so ``nu`` is again the fraction of training targets rejected
+  for low density; when more than ``nu`` of the targets lie where the
+  outlier density is the larger, the level is :math:`-\infty` (before, the
+  quantile could interpolate to nan, and every score was nan). One class
+  against the rest, means over three splits: 86 to 94 % of the test
+  targets are accepted on iris and digits (0 % before), 84 to 92 % on
+  wine and breast cancer, at an AUROC of 0.992 to 1.000. Models fitted
+  without labelled outliers do not change.
 * ``optimizer='lbfgs'`` failed in every training loop, because its line
   search needs the loss and a way to evaluate it, which the update was
   not given. It now trains, also with ``freeze_params``, where the frozen

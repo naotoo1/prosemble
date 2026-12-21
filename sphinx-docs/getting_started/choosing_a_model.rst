@@ -42,8 +42,8 @@ Classification
      - :class:`RiemannianSRNG`
      - :class:`RiemannianRSLVQ`
    * - Time series
-     - :class:`SoftDTWRSLVQ` with ``gamma=1``
-     - Two prototypes per class
+     - :class:`SoftDTWRSLVQ`
+     - A few values of ``gamma``; two prototypes per class
    * - Multivariate time series, and which channels matter
      - :class:`SoftDTWMRSLVQ`
      - :class:`SoftDTWRSLVQ` (all channels weighted alike)

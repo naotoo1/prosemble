@@ -96,6 +96,29 @@ that start, and its diagonal then reflects the order of the features, not
 their importance. Check that the matrix has moved before you read it, for
 instance by training longer or by changing the order of the features.
 
+The overall scale of :math:`\Omega` is free during training: it can grow
+or shrink. With ``normalize_metric=True``, :math:`\Omega` is rescaled after
+every update so that :math:`\operatorname{tr}(\Lambda) = \sum_{ij}
+\Omega_{ij}^2` stays at its value for the identity start,
+``min(n_features, latent_dim)``; only the shape of the distance is then
+learned. Schneider, Biehl and Hammer (2009) fix
+:math:`\operatorname{tr}(\Lambda) = 1` in the same way, after each step;
+the larger constant used here keeps the distances on the scale of the
+squared Euclidean distance the training starts from. For GMLVQ, whose cost
+does not change with the scale of :math:`\Omega`, the option only keeps
+the matrix in range. It matters more where distances are compared with a
+fixed bandwidth, as in the matrix RSLVQ models: a growing or shrinking
+matrix changes the effective bandwidth, and the option keeps ``sigma`` at
+the meaning it had at the start. The option is off by default and exists
+in GMLVQ, LGMLVQ, WGMLVQ, SMNG, SLNG, SCMNG, MRSLVQ, LMRSLVQ, MRSLVQ_NG,
+LMRSLVQ_NG, DKMRSLVQ, DKLMRSLVQ, WMRSLVQ, WLMRSLVQ, MCELVQ_NG, LCELVQ_NG,
+OCMRSLVQ, OCLMRSLVQ, OCMRSLVQ_NG, OCLMRSLVQ_NG, SVQOCC_M and SVQOCC_LM;
+with one matrix per prototype, each matrix is held on its own.
+
+.. code-block:: python
+
+   model = MRSLVQ(sigma=0.5, normalize_metric=True).fit(X, y)
+
 LGMLVQ — Local Metrics
 ----------------------
 

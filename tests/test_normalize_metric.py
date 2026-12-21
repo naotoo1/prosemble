@@ -55,9 +55,10 @@ def test_scale_is_held_only_with_the_option(name, three_classes):
 @pytest.mark.parametrize('settings', [
     {'use_scan': False},
     {'batch_size': 16},
+    {'batch_size': 16, 'use_scan': False},
     {'lookahead': {'sync_period': 4, 'slow_step_size': 0.5}},
     {'ema_decay': 0.9},
-], ids=['python-loop', 'mini-batch', 'lookahead', 'ema'])
+], ids=['python-loop', 'mini-batch', 'mini-batch-python', 'lookahead', 'ema'])
 def test_scale_is_held_in_every_training_loop(name, settings, three_classes):
     X, y = three_classes
     model = getattr(models, name)(max_iter=20, lr=0.05, normalize_metric=True,

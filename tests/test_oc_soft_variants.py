@@ -420,14 +420,6 @@ class TestEuclideanOneClassModels:
         np.testing.assert_array_equal(model.reference_loc_, reference[0])
         np.testing.assert_array_equal(model.reference_scale_, reference[1])
 
-    @pytest.mark.parametrize('cls', [OCDKRSLVQ])      # OCWRSLVQ is exported
-    def test_onnx_export_is_refused(self, blobs, cls):
-        pytest.importorskip('onnx')
-        model = cls(max_iter=5)
-        model.fit(blobs[0])
-        with pytest.raises(NotImplementedError, match=cls.__name__):
-            model.export_onnx()
-
 
 # ---------------------------------------------------------------------------
 # Riemannian models

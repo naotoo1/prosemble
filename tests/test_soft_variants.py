@@ -201,15 +201,6 @@ class TestSoftModels:
         model.fit(X, y, resume=True)
         assert float(model.loss_history_[-1]) <= first + 1e-4
 
-    @pytest.mark.parametrize('cls', [DKRSLVQ])        # WRSLVQ is exported
-    def test_onnx_export_is_refused(self, iris, cls):
-        pytest.importorskip('onnx')
-        X, y = iris
-        model = cls(max_iter=5)
-        model.fit(X, y)
-        with pytest.raises(NotImplementedError, match=cls.__name__):
-            model.export_onnx()
-
 
 # ---------------------------------------------------------------------------
 # Model-specific mathematics

@@ -2057,3 +2057,59 @@ class TestWassersteinExport:
         npt.assert_array_equal(out, np.asarray(model.predict(X)))
         with pytest.raises(ValueError, match='reject_threshold'):
             self._run(model, X, reject_threshold=0.7)
+
+
+# ---------------------------------------------------------------------------
+# Gaussian kernel soft models
+# ---------------------------------------------------------------------------
+
+class TestKernelSoftExport:
+    """DKRSLVQ, DKMRSLVQ, DKLMRSLVQ and OCDKRSLVQ: the kernel of the plain,
+    mapped or locally mapped difference, the nearest prototype on the
+    kernel exponent, the posterior on the kernel distance."""
+
+    @pytest.fixture(scope='class')
+    def iris(self):
+        from sklearn.datasets import load_iris
+        X, y = load_iris(return_X_y=True)
+        X = ((X - X.mean(0)) / X.std(0)).astype(np.float32)
+        # far from every prototype the kernel distance rounds to 2
+        far = (X[:20] + np.float32(25.0)).astype(np.float32)
+        return X, y, np.concatenate([X, far])
+
+    @staticmethod
+    def _run(model, X, **kwargs):
+        from prosemble.core.onnx_export import export_onnx
+        exported = export_onnx(model, batch_size=-1, **kwargs)
+        return ort.InferenceSession(exported.SerializeToString()).run(None, {'X': X})
+
+    @pytest.mark.parametrize('rule', ['nearest', 'posterior'])
+    @pytest.mark.parametrize('name', ['DKRSLVQ', 'DKMRSLVQ', 'DKLMRSLVQ'])
+    def test_supervised(self, iris, name, rule):
+        import prosemble.models as models
+        X, y, X_all = iris
+        model = getattr(models, name)(n_prototypes_per_class=3, max_iter=20,
+                                      decision_rule=rule).fit(X, y)
+        npt.assert_array_equal(self._run(model, X_all)[0],
+                               np.asarray(model.predict(X_all)))
+        model.calibrate(X, y)
+        labels, confidence = self._run(model, X_all, reject_threshold=0.7)
+        npt.assert_array_equal(
+            labels, np.asarray(model.predict_with_rejection(X_all, confidence=0.7)))
+        proba = np.asarray(model.predict_proba(X_all))
+        index = np.searchsorted(np.asarray(model.classes_),
+                                np.asarray(model.predict(X_all)))
+        npt.assert_allclose(confidence, proba[np.arange(len(X_all)), index], atol=1e-5)
+
+    @pytest.mark.parametrize('with_outliers', [False, True])
+    def test_one_class(self, iris, with_outliers):
+        from prosemble.models import OCDKRSLVQ
+        X, y, X_all = iris
+        model = OCDKRSLVQ(n_prototypes=3, max_iter=20, target_label=0)
+        if with_outliers:
+            model.fit(X, np.where(y == 0, 0, 1))
+        else:
+            model.fit(X[y == 0])
+        out = self._run(model, X_all)[0]
+        assert out.dtype == np.int32
+        npt.assert_array_equal(out, np.asarray(model.predict(X_all)))

@@ -11,6 +11,13 @@ Unreleased
 
 **New models and features**
 
+* ONNX export of the Gaussian kernel soft models DKRSLVQ, DKMRSLVQ,
+  DKLMRSLVQ and OCDKRSLVQ. The graph computes the kernel of the plain
+  difference or of its image under the learned map (one map, or one per
+  prototype), takes the nearest prototype on the kernel exponent as
+  ``predict`` does, and the posterior on the kernel distance. The exported
+  labels equal ``predict`` and ``predict_with_rejection``, also far from
+  every prototype, where the kernel distance rounds to 2.
 * ONNX export of the seven Wasserstein models (WGLVQ, WGRLVQ, WGMLVQ,
   WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ), which export refused before. The
   graph adds the variance term of each prototype to its metric distance;

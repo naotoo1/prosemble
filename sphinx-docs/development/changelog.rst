@@ -11,6 +11,14 @@ Unreleased
 
 **New models and features**
 
+* ONNX export of SoftDTWRSLVQ and SoftDTWMRSLVQ, which export refused
+  before. The soft-DTW recursion runs as an ONNX ``Scan`` over the
+  anti-diagonals of the cost matrix, so the file size does not grow with
+  the length of the series, and the exported model, as ``predict``,
+  takes series of any length. The labels equal ``predict``, and with
+  ``reject_threshold`` the exported model rejects as
+  ``predict_with_rejection`` does, with the calibrated confidence after
+  ``calibrate``.
 * ONNX export of RiemannianSRNG, RiemannianRSLVQ and OCRiemannianRSLVQ on
   SPD(2) and SPD(3), which export refused before. The graph computes
   :math:`W^{-1/2}` of each prototype at export and the eigenvalues of

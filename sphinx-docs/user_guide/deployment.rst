@@ -251,7 +251,7 @@ Prosemble can export fitted models to `ONNX <https://onnx.ai/>`_ format for
 cross-platform deployment. The exported model runs anywhere ONNX Runtime
 is available, without JAX or prosemble.
 
-Of the 133 model classes, 105 can be exported, and for all of them the
+Of the 133 model classes, 107 can be exported, and for all of them the
 ONNX model reproduces ``predict()``. For ``IPCM`` and ``IPCM2`` the graph
 computes the typicalities and memberships of the fitted centroids and
 takes the cluster of the largest membership, as ``predict`` does.
@@ -446,8 +446,11 @@ Supported Models
    * - Soft DK (Gaussian kernel, plain or mapped)
      - 4
      - DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ
+   * - Soft-DTW (time series)
+     - 2
+     - SoftDTWRSLVQ, SoftDTWMRSLVQ
 
-The counts add up to 105.
+The counts add up to 107.
 
 Encoder Models
 ~~~~~~~~~~~~~~
@@ -531,6 +534,11 @@ Distance Functions in ONNX
        :math:`\sum_j s_{kj}^2 \Lambda_{jj}` for the pushforward distance of
        WMRSLVQ and WLMRSLVQ
      - WGLVQ, WGRLVQ, WGMLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ
+   * - Soft-DTW divergence
+     - :math:`\operatorname{sdtw}_\gamma(x, w) - \tfrac12 \operatorname{sdtw}_\gamma(w, w)`,
+       the recursion as a ``Scan`` over the anti-diagonals; for
+       SoftDTWMRSLVQ the series are first mapped by :math:`\Omega`
+     - SoftDTWRSLVQ, SoftDTWMRSLVQ
 
 On SO(n) the tangent graph holds either the tangent vector
 :math:`\operatorname{Log}_W(X)` (``tangent_norm='ambient'``) or its
@@ -557,6 +565,20 @@ as closely as the model's own float32 distances do.
    closed-form expressions for eigenvalues of 3 x 3 matrices.
    arXiv:2511.00292v2, 2026.
 
+For the soft-DTW models the graph runs the recursion of soft-DTW in one
+ONNX ``Scan``, one step per anti-diagonal of the cost matrix, with the
+same soft minimum, band and starting values as the model. The indices of
+each diagonal are computed inside the step, so the file holds little
+more than the prototypes, whatever the length of the series, and, as
+``predict``, the exported model takes series of any length. The term
+:math:`\tfrac12 \operatorname{sdtw}_\gamma(w, w)` of each prototype is
+computed at export; the term of the sample is left out, as in the model,
+since it is the same for every prototype. On six UCR datasets with
+series of length 96 to 637 the exported labels equal those of
+``predict``, the exported soft-DTW values are within a relative 1.1e-6
+of a float64 computation (the model's own float32 values within
+3.8e-6), and the files are smaller than 9 KB.
+
 Not Supported
 ~~~~~~~~~~~~~
 
@@ -567,10 +589,6 @@ Not Supported
    * - Models
      - Count
      - Reason
-   * - Soft-DTW models (SoftDTWRSLVQ, SoftDTWMRSLVQ)
-     - 2
-     - Their soft-DTW distance is not yet built as an ONNX
-       graph
    * - Riemannian kernel models (the twelve ``RiemannianDK*`` classes)
      - 12
      - Not implemented
@@ -627,8 +645,9 @@ prototype, so a threshold of 0 or below rejects nothing.
 For :class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ`,
 their neural gas forms, :class:`WRSLVQ`, :class:`WMRSLVQ`,
 :class:`WLMRSLVQ`, :class:`DKRSLVQ`, :class:`DKMRSLVQ`,
-:class:`DKLMRSLVQ`, :class:`RiemannianRSLVQ` and
-:class:`RiemannianMRSLVQ` the confidence is instead the posterior
+:class:`DKLMRSLVQ`, :class:`RiemannianRSLVQ`,
+:class:`RiemannianMRSLVQ`, :class:`SoftDTWRSLVQ` and
+:class:`SoftDTWMRSLVQ` the confidence is instead the posterior
 :math:`P(c \mid x)` of the returned label, and the label follows the
 model's ``decision_rule``, so the exported model rejects exactly as
 ``predict_with_rejection`` does. After ``calibrate`` the confidence is the
@@ -671,5 +690,5 @@ omega-projected, local omega, tangent, and all differentiating kernel variants.
 ``reject_threshold`` raises a ``ValueError`` for the one-class,
 unsupervised and clustering models, and for ``CBC``, ``ImageCBC``,
 ``PLVQ`` and the four Riemannian models RiemannianSRNG, RiemannianSMNG,
-RiemannianSLNG and RiemannianSTNG. RiemannianRSLVQ and RiemannianMRSLVQ
-take it.
+RiemannianSLNG and RiemannianSTNG. RiemannianRSLVQ, RiemannianMRSLVQ
+and the soft-DTW models take it.

@@ -455,8 +455,9 @@ Without them the contrastive cost does not change at all, so the
 thresholds keep their start values, and the other costs let them grow.
 The variants with a learned metric then adapt it until outliers are
 accepted too: on 4-D Gaussian data with a far-away outlier group left out
-of training, SVQOCC_M and SVQOCC_LM came to accept all of the group, and
-SVQOCC_R and SVQOCC_T up to 80 % and 93 % of it after 3000 steps.
+of training, SVQOCC_R and SVQOCC_T came to accept up to 80 % and 93 % of
+the group after 3000 steps, and SVQOCC_M and SVQOCC_LM 5 % to 38 % with
+the fixed scale of their matrices (below) and all of it without.
 ``fit`` warns when ``y`` holds no outliers.
 
 SVQ-OCC Metric Variants
@@ -501,6 +502,20 @@ Like the OC-GLVQ family, SVQ-OCC has metric-adapted variants:
                      max_iter=100, lr=0.01)
    model.fit(X, y)
    print(model.omega_matrix.shape)
+
+SVQOCC_M and SVQOCC_LM hold the scale of their matrices fixed
+(``normalize_metric=True`` by default; see
+:doc:`classification/metric_learning`). The cost of SVQ-OCC does not fix
+that scale, and without the rescaling the matrices shrink as training goes
+on. At zero every distance is zero and every sample is accepted, and the
+gradient vanishes there, so training does not leave it: on 4-D Gaussian
+data with labelled outliers, SVQOCC_LM with the Brier cost (3000 steps,
+``lr=0.05``) reached a zero matrix and accepted all outliers. With the
+fixed scale it accepted 5 %. On iris, wine, breast cancer and digits (each
+of three classes as the normal class, 5-fold cross-validation, 100, 1000
+and 3000 steps) the fixed scale raised the mean balanced accuracy with the
+contrastive cost, by 0.02 to 0.06, and left it unchanged with the Brier
+cost. ``normalize_metric=False`` gives the free scale.
 
 Contrastive Soft Models — One-Class Density by Contrast
 -------------------------------------------------------

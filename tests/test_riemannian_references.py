@@ -458,12 +458,14 @@ def test_ambient_norm_in_the_ball_shrinks_with_the_radius_of_the_prototype(radiu
 
 def test_default_tangent_norm_follows_the_model_and_the_manifold():
     """The defaults are the forms that classified better: the manifold norm
-    in the ball for every matrix model, on SPD for the two kernel models."""
+    in the ball for every matrix model, and on SPD for RiemannianDKGMLVQ,
+    RiemannianDKGRLVQ, RiemannianDKMSMNG and RiemannianDKMSLNG."""
     manifolds = {'so': SO(3), 'spd': SPD(3), 'gr': Grassmannian(4, 2),
                  'ball': HyperbolicPoincare(2)}
     expected = {
         'RiemannianSMNG': {'ball'}, 'RiemannianSLNG': {'ball'}, 'RiemannianSTNG': {'ball'},
-        'RiemannianDKSMNG': {'ball'}, 'RiemannianDKMSLNG': {'ball'}, 'RiemannianDKRSTNG': {'ball'},
+        'RiemannianDKSMNG': {'ball'}, 'RiemannianDKRSTNG': {'ball'},
+        'RiemannianDKMSMNG': {'ball', 'spd'}, 'RiemannianDKMSLNG': {'ball', 'spd'},
         'RiemannianDKGMLVQ': {'ball', 'spd'}, 'RiemannianDKGRLVQ': {'ball', 'spd'},
     }
     for name, with_manifold_norm in expected.items():

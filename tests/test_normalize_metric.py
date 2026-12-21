@@ -1,9 +1,13 @@
-"""``normalize_metric``: the opt-in fixed scale of the learned matrices.
+"""``normalize_metric``: the fixed scale of the learned matrices.
 
 With the option, every matrix keeps the sum of its squared entries at
 min(rows, columns), its value for the identity start, through every way of
 training; without it, training is unchanged. Only the matrices are rescaled.
+The option is off by default, except in SVQOCC_M and SVQOCC_LM, whose
+matrices otherwise shrink to zero.
 """
+
+import json
 
 import numpy as np
 import pytest
@@ -46,7 +50,7 @@ def test_scale_is_held_only_with_the_option(name, three_classes):
     traces, target = _traces(held)
     np.testing.assert_allclose(traces, target, rtol=1e-5)
 
-    free = cls(max_iter=30, lr=0.05).fit(X, y)
+    free = cls(max_iter=30, lr=0.05, normalize_metric=False).fit(X, y)
     traces, target = _traces(free)
     assert np.max(np.abs(traces - target)) > 1e-3 * target
 
@@ -103,3 +107,50 @@ def test_setting_survives_save_load_and_clone(three_classes, tmp_path):
     loaded = models.MRSLVQ.load(path)
     assert loaded.normalize_metric is True
     assert clone(model).normalize_metric is True
+
+
+@pytest.fixture(scope='module')
+def normal_and_outliers():
+    rng = np.random.default_rng(0)
+    normal = rng.normal(size=(120, 4)).astype(np.float32)
+    outliers = (rng.normal(size=(40, 4)) + 4).astype(np.float32)
+    X = np.vstack([normal, outliers])
+    y = np.r_[np.zeros(120, int), np.ones(40, int)]
+    return X, y, normal, outliers
+
+
+@pytest.mark.parametrize('name', ['SVQOCC_M', 'SVQOCC_LM'])
+def test_svqocc_matrix_models_keep_rejecting_outliers_in_long_training(
+        name, normal_and_outliers):
+    # Without the fixed scale the matrices of SVQOCC_LM reach zero in 3000
+    # steps of the Brier cost; every distance is then zero and every
+    # outlier is accepted.
+    X, y, normal, outliers = normal_and_outliers
+    model = getattr(models, name)(n_prototypes=2, target_label=0, max_iter=3000,
+                                  lr=0.05, cost_function='brier',
+                                  random_seed=0).fit(X, y)
+    traces, target = _traces(model)
+    np.testing.assert_allclose(traces, target, rtol=1e-5)
+    assert np.mean(np.asarray(model.predict(normal)) == 0) > 0.9
+    assert np.mean(np.asarray(model.predict(outliers)) == 0) < 0.2
+
+
+@pytest.mark.parametrize('name', ['SVQOCC_M', 'SVQOCC_LM'])
+def test_svqocc_files_without_the_setting_load_with_the_old_default(
+        name, normal_and_outliers, tmp_path):
+    X, y, _, _ = normal_and_outliers
+    cls = getattr(models, name)
+    path = str(tmp_path / 'model.npz')
+
+    cls(n_prototypes=2, target_label=0, max_iter=3).fit(X, y).save(path)
+    assert cls.load(path).normalize_metric is True
+
+    cls(n_prototypes=2, target_label=0, max_iter=3,
+        normalize_metric=False).fit(X, y).save(path)
+    data = dict(np.load(path, allow_pickle=False))
+    metadata = json.loads(str(data['__metadata__']))
+    del metadata['training_settings']           # as written by version 2.5.0
+    data['__metadata__'] = np.array(json.dumps(metadata))
+    old = str(tmp_path / 'old.npz')
+    np.savez_compressed(old, **data)
+    assert cls.load(old).normalize_metric is False

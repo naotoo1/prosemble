@@ -432,6 +432,18 @@ def k_fold_split_jax(n_samples: int, n_folds: int = 5, random_seed: int = 42):
         yield train_indices, test_indices
 
 
+def scale_gradient(x, factor):
+    """``x`` in the forward pass, with its gradient multiplied by ``factor``.
+
+    Gives a parameter a different learning rate along one path of the
+    computation only, for instance the closest wrong prototype of
+    supervised neural gas, whose learning rate is a fraction of that of
+    the correct prototypes.
+    """
+    x_fixed = jax.lax.stop_gradient(x)
+    return x_fixed + factor * (x - x_fixed)
+
+
 def orthogonalize(matrix):
     """Orthogonalize a matrix via polar decomposition (SVD).
 

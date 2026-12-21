@@ -20,8 +20,9 @@ Unreleased
   :math:`\operatorname{tr}(\Lambda)` stays at its value for the identity
   start, and only the shape of the distance is learned. In the 22 models
   with a full matrix, from GMLVQ to SVQOCC_LM (list in
-  :doc:`/user_guide/classification/metric_learning`). Off by default;
-  results without it are unchanged. The setting is saved with the model.
+  :doc:`/user_guide/classification/metric_learning`). Off by default,
+  except in SVQOCC_M and SVQOCC_LM (under "Changed behaviour"); results
+  without it are unchanged. The setting is saved with the model.
 * IRMA runs with another model: ``IRMA(estimator=...)``. With an
   OCGMLVQ it finds the directions in which labelled outliers differ from
   a normal class, and the fitted model is an OCGMLVQ with the combined
@@ -170,16 +171,53 @@ Unreleased
   to the whole subspace of a prototype, so a sample far away along it is
   at distance zero; with a bound :math:`c` the distance is to the part of
   the subspace with coefficients in :math:`[-c, c]`. In the Poincaré ball
-  the unbounded subspaces of a hierarchy point to the centre and run
+  an unbounded subspace of a hierarchy can turn towards the centre and run
   through the other classes; there the Riemannian models now use a bound
-  of 1.0 by default, which raised the test accuracy on the tree data from
-  0.54 to 0.98 (STNG), 0.44 to 0.97 (DKSTNG), 0.51 to 0.87 (DKMSTNG) and
-  0.29 to 0.90 (DKRSTNG). On the other manifolds and for the Euclidean
-  models the default is no bound, as before. Models with a bound export
+  of 1.0 by default. On the other manifolds and for the Euclidean models
+  the default is no bound, as before. Models with a bound export
   to ONNX.
 
 **Changed behaviour**
 
+* In the supervised neural gas models whose distance has parameters (SRNG,
+  SMNG, SCMNG, SLNG, STNG, the kernel versions DKGLVQ_NG, DKGMLVQ_NG,
+  DKGRLVQ_NG and the Riemannian ones), ``lr_ratio`` scaled every gradient
+  that passes through the closest wrong-class prototype's distance,
+  including that of the matrices, relevances and kernel widths. Hammer,
+  Strickert and Villmann (2003) give the ratio to the prototype update
+  only (their eq. 2) and update the parameters of the distance with the
+  full gradient (eq. 3). The scaled metric update was not the gradient of
+  the cost: with the default ``lr_ratio=0.5`` it pulled the matrix of SMNG
+  and SLNG towards zero at every step (on diabetes, SMNG's sum of squared
+  matrix entries fell from 8 to 0.0002 in 300 steps). The ratio now scales
+  the wrong prototype's update alone, as in the paper. Results with
+  ``lr_ratio=1.0`` and the prototype updates are unchanged. Over 12
+  datasets (5-fold, 300 steps) the mean accuracy changed by +0.8 points
+  for SMNG, +0.4 for SLNG, +1.6 for SRNG and -1.2 for STNG, none of them
+  significant.
+* ``lr_ratio`` is no longer listed among the parameters of RSLVQ_NG,
+  MRSLVQ_NG and LMRSLVQ_NG, which do not take it.
+* RiemannianDKGLVQ, RiemannianDKGMLVQ and RiemannianDKGRLVQ took
+  ``lr_ratio`` (documented default 0.5) but did not use it, so they always
+  trained with equal rates. They now use it, in the same way, and its
+  default is 1.0, the rate they trained with: results with the default
+  are unchanged.
+* On SPD(n), RiemannianDKMSMNG and RiemannianDKMSLNG measure the tangent
+  vector in the orthonormal frame by default (``tangent_norm='manifold'``,
+  before ``'ambient'``): with the ``lr_ratio`` fix above, it classified
+  better on every training set of the covariance data of the tutorials.
+  ``tangent_norm='ambient'`` gives the old setting, and saved models keep
+  the setting they were trained with.
+* SVQOCC_M and SVQOCC_LM use ``normalize_metric=True`` by default. Their
+  cost does not fix the scale of the matrices, which shrank during
+  training; at zero every sample is accepted and training cannot leave
+  it. SVQOCC_LM with the Brier cost reached a zero matrix in 3000 steps
+  and accepted every outlier. On iris, wine, breast cancer and digits
+  (three normal classes each, 5-fold, 100 to 3000 steps) the fixed scale
+  raised the mean balanced accuracy with the contrastive cost by 0.02 to
+  0.06 and left it unchanged with the Brier cost. ``normalize_metric=False``
+  gives the old training. Files saved by 2.5.0 load with False, the value
+  they were trained with.
 * The threshold one-class models (OCGLVQ and the 21 models built on it)
   warn when ``y`` holds no outliers. Only outliers keep their
   thresholds from growing; fitted to normal samples alone they came to
@@ -803,8 +841,8 @@ Unreleased
   them: mixed precision computes in float32 and gradient checkpointing
   saves no memory at present; learning-rate schedules count optimizer
   updates, not epochs; ``LVQ1``, ``LVQ21`` and ``MedianLVQ`` ignore most
-  training options; ``lr_ratio`` exists only on six supervised neural gas
-  models; the ONNX tables list 91 exportable classes, of which ``IPCM`` and
+  training options; ``lr_ratio`` is not a setting of the cross-entropy and
+  RSLVQ neural gas models; the ONNX tables list 91 exportable classes, of which ``IPCM`` and
   ``IPCM2`` do not reproduce ``predict``; the reject confidence lies in
   [0, 1]; ``DKKohonenSOM`` gives the map of ``KohonenSOM``; the list of
   settings a saved file does not hold is complete. The API pages now list

@@ -374,6 +374,12 @@ class SerializationMixin:
                        'gradient_accumulation_steps', 'gradient_checkpointing',
                        'use_scan', 'normalize_metric')
 
+    #: Settings whose default has changed, with the value they had before.
+    #: A file that does not hold such a setting was written before it was
+    #: saved, so the model was trained with the old value, and ``load``
+    #: builds it with that value rather than with the new default.
+    _former_defaults = {}
+
     #: Private attributes that belong to the state of a fitted model: how
     #: far the neighbourhood range has decayed and by which factor it goes
     #: on (training continues from there), and parameters a model computes
@@ -612,10 +618,14 @@ class SerializationMixin:
 
         # Training settings (files written by 2.5.0 and earlier have none)
         accepted = getattr(model_cls, '_constructor_parameters', dict)()
-        for name, value in metadata.get('training_settings', {}).items():
+        saved_settings = metadata.get('training_settings', {})
+        for name, value in saved_settings.items():
             if name in model_cls._saved_settings and name in accepted \
                     and name not in hyperparams:
                 hyperparams[name] = _decode_setting(value)
+        for name, value in model_cls._former_defaults.items():
+            if name not in saved_settings and name not in hyperparams:
+                hyperparams[name] = value
 
         model = model_cls(**hyperparams)
 

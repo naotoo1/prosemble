@@ -109,11 +109,12 @@ does not change with the scale of :math:`\Omega`, the option only keeps
 the matrix in range. It matters more where distances are compared with a
 fixed bandwidth, as in the matrix RSLVQ models: a growing or shrinking
 matrix changes the effective bandwidth, and the option keeps ``sigma`` at
-the meaning it had at the start. The option is off by default and exists
-in GMLVQ, LGMLVQ, WGMLVQ, SMNG, SLNG, SCMNG, MRSLVQ, LMRSLVQ, MRSLVQ_NG,
+the meaning it had at the start. The option exists in GMLVQ, LGMLVQ, WGMLVQ, SMNG, SLNG, SCMNG, MRSLVQ, LMRSLVQ, MRSLVQ_NG,
 LMRSLVQ_NG, DKMRSLVQ, DKLMRSLVQ, WMRSLVQ, WLMRSLVQ, MCELVQ_NG, LCELVQ_NG,
 OCMRSLVQ, OCLMRSLVQ, OCMRSLVQ_NG, OCLMRSLVQ_NG, SVQOCC_M and SVQOCC_LM;
-with one matrix per prototype, each matrix is held on its own.
+with one matrix per prototype, each matrix is held on its own. It is off by
+default, except in SVQOCC_M and SVQOCC_LM, whose matrices otherwise shrink
+towards zero (see :doc:`/user_guide/one_class`).
 
 .. code-block:: python
 

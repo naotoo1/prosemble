@@ -164,7 +164,11 @@ class SVQOCC_M(SVQOCC):
         of its squared entries, the trace of the matrix of the distance,
         stays at min(rows, columns), its value for the identity matrix the
         training starts from. The training then changes only the shape of
-        the distance, not its overall scale. Default: False.
+        the distance, not its overall scale. Default: True: the cost of
+        SVQ-OCC does not fix the scale, and without the rescaling the
+        matrix can shrink towards zero, where every distance is zero and
+        every sample is accepted. Files saved without this setting (by
+        version 2.5.0) load with False, the value they were trained with.
 
     Attributes
     ----------
@@ -175,6 +179,8 @@ class SVQOCC_M(SVQOCC):
     --------
     SVQOCC : Base SVQ-OCC model.
     """
+
+    _former_defaults = {'normalize_metric': False}
 
     def __init__(self, latent_dim=None, n_prototypes=3, target_label=None,
                  alpha=0.5, cost_function='contrastive',
@@ -189,7 +195,7 @@ class SVQOCC_M(SVQOCC):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
                  gradient_checkpointing=False, devices=None,
-                 normalize_metric=False):
+                 normalize_metric=True):
         super().__init__(
             n_prototypes=n_prototypes, target_label=target_label,
             alpha=alpha, cost_function=cost_function,

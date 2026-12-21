@@ -11,6 +11,10 @@ Unreleased
 
 **New models and features**
 
+* Python 3.14 and 3.15 are supported and tested in continuous
+  integration. On 3.15 the ``onnx`` extra does not install yet, as
+  ``onnxruntime`` has no wheels for it; exporting needs only ``onnx``
+  (see :doc:`/getting_started/installation`).
 * IRMA runs with another model: ``IRMA(estimator=...)``. With an
   OCGMLVQ it finds the directions in which labelled outliers differ from
   a normal class, and the fitted model is an OCGMLVQ with the combined

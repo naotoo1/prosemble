@@ -42,7 +42,8 @@ Running the tests
 (pytest-xdist, installed with the ``all`` and ``dev`` extras); drop it to
 run them in one process. The tests of the ONNX export need the ``onnx``
 extra (``pip install -e ".[onnx]"``); without it they are skipped. Continuous integration runs the full suite on
-Python 3.11, 3.12 and 3.13 for every pull request. The suite trains many
+Python 3.11 to 3.15 for every pull request; on 3.15 the ONNX tests are
+skipped, as ``onnxruntime`` has no wheels for it yet. The suite trains many
 models and takes a while;
 while working on one area, run its test file, for example
 ``pytest tests/test_evaluation.py``.

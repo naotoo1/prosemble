@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.riemannian_smng import RiemannianSMNG
+from prosemble.core.utils import scale_gradient
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.losses import glvq_mu
@@ -46,8 +47,10 @@ class RiemannianSLNG(RiemannianSMNG):
     gamma_decay : float, optional
         Per-step decay factor for gamma.
     lr_ratio : float
-        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺).
-        Default: 0.5.
+        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺)
+        of the prototypes: it scales the update of the closest
+        wrong-class prototype only, while the parameters of the distance take
+        the full gradient. Default: 0.5.
     tau : float
         Safety factor in (0, 1]. With ``update_rule='riemannian'`` the
         geodesic length of a prototype step is limited to ``tau`` times
@@ -209,14 +212,19 @@ class RiemannianSLNG(RiemannianSMNG):
         gamma = params['gamma']
 
         n = X.shape[0]
-        p = prototypes.shape[0]
         X_m = self._reshape_to_manifold(X, n)
-        W_m = self._reshape_to_manifold(prototypes, p)
 
-        # 1. Per-prototype omega distance in tangent space
-        tangent_flat = self._compute_tangent_vectors(X_m, W_m)  # (n, p, d_flat)
-        projected = jnp.einsum('npd,pdl->npl', tangent_flat, omegas)  # (n, p, l)
-        distances = jnp.sum(projected ** 2, axis=2)  # (n, p)
+        def distance_matrix(prototypes):
+            p = prototypes.shape[0]
+            W_m = self._reshape_to_manifold(prototypes, p)
+
+            # 1. Per-prototype omega distance in tangent space
+            tangent_flat = self._compute_tangent_vectors(X_m, W_m)  # (n, p, d_flat)
+            projected = jnp.einsum('npd,pdl->npl', tangent_flat, omegas)  # (n, p, l)
+            distances = jnp.sum(projected ** 2, axis=2)  # (n, p)
+            return distances
+
+        distances = distance_matrix(prototypes)
 
         # 2-8: NG+GLVQ (identical pattern)
         same_class = (y[:, None] == proto_labels[None, :])
@@ -235,10 +243,12 @@ class RiemannianSLNG(RiemannianSMNG):
         d_diff = jnp.where(~same_class, distances, INF)
         dm = jnp.min(d_diff, axis=1)
 
-        # Separate learning rates (Hammer et al. 2003: epsilon^- = lr_ratio * epsilon^+)
-        # Scale gradient through dm by lr_ratio; forward pass unchanged.
-        dm = jax.lax.stop_gradient(dm) + self.lr_ratio * (
-            dm - jax.lax.stop_gradient(dm))
+        # The ratio of the learning rates (epsilon^- / epsilon^+, Hammer et al.
+        # 2003, eq. 2) scales the update of the closest wrong prototype only;
+        # the parameters of the distance take the full gradient (eq. 3).
+        if self.lr_ratio != 1.0:
+            wrong = distance_matrix(scale_gradient(prototypes, self.lr_ratio))
+            dm = jnp.min(jnp.where(~same_class, wrong, INF), axis=1)
 
         mu = glvq_mu(distances, dm[:, None])
 

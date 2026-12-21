@@ -22,6 +22,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.riemannian_smng import RiemannianSMNG
+from prosemble.core.utils import scale_gradient
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.initializers import identity_omega_init
 from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
@@ -65,8 +66,10 @@ class RiemannianDKSMNG(GaussianKernelWinnerMixin, RiemannianSMNG):
     gamma_decay : float, optional
         Per-step decay factor.
     lr_ratio : float
-        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺).
-        Default: 0.5.
+        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺)
+        of the prototypes: it scales the update of the closest
+        wrong-class prototype only, while the parameters of the distance take
+        the full gradient. Default: 0.5.
     tau : float
         Safety factor in (0, 1]. With ``update_rule='riemannian'`` the
         geodesic length of a prototype step is limited to ``tau`` times
@@ -260,18 +263,23 @@ class RiemannianDKSMNG(GaussianKernelWinnerMixin, RiemannianSMNG):
         sigmas = jnp.maximum(params['sigmas'], self.sigma_min)
 
         n = X.shape[0]
-        p = prototypes.shape[0]
         X_m = self._reshape_to_manifold(X, n)
-        W_m = self._reshape_to_manifold(prototypes, p)
 
-        # 1. Omega-projected tangent distance
-        tangent_flat = self._compute_tangent_vectors(X_m, W_m)
-        projected = jnp.einsum('npd,dl->npl', tangent_flat, omega)
-        raw_distances = jnp.sum(projected ** 2, axis=2)  # (n, p)
+        def distance_matrix(prototypes):
+            p = prototypes.shape[0]
+            W_m = self._reshape_to_manifold(prototypes, p)
 
-        # 2. Apply Gaussian kernel
-        K = jnp.exp(-raw_distances / (2.0 * sigmas[None, :] ** 2))
-        distances = 2.0 * (1.0 - K)
+            # 1. Omega-projected tangent distance
+            tangent_flat = self._compute_tangent_vectors(X_m, W_m)
+            projected = jnp.einsum('npd,dl->npl', tangent_flat, omega)
+            raw_distances = jnp.sum(projected ** 2, axis=2)  # (n, p)
+
+            # 2. Apply Gaussian kernel
+            K = jnp.exp(-raw_distances / (2.0 * sigmas[None, :] ** 2))
+            distances = 2.0 * (1.0 - K)
+            return distances
+
+        distances = distance_matrix(prototypes)
 
         # 3. NG ranking + GLVQ loss
         same_class = (y[:, None] == proto_labels[None, :])
@@ -290,10 +298,12 @@ class RiemannianDKSMNG(GaussianKernelWinnerMixin, RiemannianSMNG):
         d_diff = jnp.where(~same_class, distances, INF)
         dm = jnp.min(d_diff, axis=1)
 
-        # Separate learning rates (Hammer et al. 2003: epsilon^- = lr_ratio * epsilon^+)
-        # Scale gradient through dm by lr_ratio; forward pass unchanged.
-        dm = jax.lax.stop_gradient(dm) + self.lr_ratio * (
-            dm - jax.lax.stop_gradient(dm))
+        # The ratio of the learning rates (epsilon^- / epsilon^+, Hammer et al.
+        # 2003, eq. 2) scales the update of the closest wrong prototype only;
+        # the parameters of the distance take the full gradient (eq. 3).
+        if self.lr_ratio != 1.0:
+            wrong = distance_matrix(scale_gradient(prototypes, self.lr_ratio))
+            dm = jnp.min(jnp.where(~same_class, wrong, INF), axis=1)
 
         mu = glvq_mu(distances, dm[:, None])
 

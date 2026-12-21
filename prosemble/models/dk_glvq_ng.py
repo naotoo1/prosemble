@@ -25,6 +25,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
+from prosemble.core.utils import scale_gradient
 from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
 from prosemble.core.kernel import (
     kernel_distance_squared_per_proto, gaussian_kernel_exponent_per_proto,
@@ -67,8 +68,10 @@ class DKGLVQ_NG(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
         Per-step multiplicative decay for gamma.
         Default: computed from max_iter so gamma reaches gamma_final.
     lr_ratio : float
-        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺).
-        Default: 0.5.
+        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺)
+        of the prototypes: it scales the update of the closest
+        wrong-class prototype only, while the parameters of the distance take
+        the full gradient. Default: 0.5.
     n_prototypes_per_class : int
         Number of prototypes per class.
     max_iter : int
@@ -268,8 +271,12 @@ class DKGLVQ_NG(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
         sigmas = jnp.maximum(params['sigmas'], self.sigma_min)
         gamma = params['gamma']
 
-        # Kernel distances: (n, p)
-        distances = kernel_distance_squared_per_proto(X, prototypes, sigmas)
+        def distance_matrix(prototypes):
+            # Kernel distances: (n, p)
+            distances = kernel_distance_squared_per_proto(X, prototypes, sigmas)
+            return distances
+
+        distances = distance_matrix(prototypes)
 
         # Class-aware ranking (only same-class prototypes)
         same_class = (y[:, None] == proto_labels[None, :])
@@ -292,10 +299,12 @@ class DKGLVQ_NG(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
         d_diff = jnp.where(~same_class, distances, INF)
         dm = jnp.min(d_diff, axis=1)
 
-        # Separate learning rates (Hammer et al. 2003: ε⁻ = lr_ratio × ε⁺)
-        # Scale gradient through dm by lr_ratio; forward pass unchanged.
-        dm = jax.lax.stop_gradient(dm) + self.lr_ratio * (
-            dm - jax.lax.stop_gradient(dm))
+        # The ratio of the learning rates (epsilon^- / epsilon^+, Hammer et al.
+        # 2003, eq. 2) scales the update of the closest wrong prototype only;
+        # the parameters of the distance take the full gradient (eq. 3).
+        if self.lr_ratio != 1.0:
+            wrong = distance_matrix(scale_gradient(prototypes, self.lr_ratio))
+            dm = jnp.min(jnp.where(~same_class, wrong, INF), axis=1)
 
         # GLVQ mu for each (sample, prototype) pair
         mu = glvq_mu(distances, dm[:, None])

@@ -30,6 +30,7 @@ from prosemble.core.initializers import identity_omega_init
 from prosemble.core.competitions import wtac
 from prosemble.models.riemannian_srng import _check_log_map, _check_tangent_norm, _tangent
 from prosemble.core.losses import glvq_mu
+from prosemble.core.utils import scale_gradient
 
 
 class RiemannianDKGMLVQ(RiemannianSRNG):
@@ -70,8 +71,10 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
     gamma_decay : float, optional
         Per-step multiplicative decay factor for gamma.
     lr_ratio : float
-        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺).
-        Default: 0.5.
+        Ratio of wrong-class to correct-class learning rate (ε⁻/ε⁺)
+        of the prototypes: it scales the update of the closest
+        wrong-class prototype only, while the parameters of the distance take
+        the full gradient. Default: 1.0 (equal rates).
     tau : float
         Safety factor in (0, 1]. With ``update_rule='riemannian'`` the
         geodesic length of a prototype step is limited to ``tau`` times
@@ -179,7 +182,7 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
     def __init__(self, manifold, latent_dim=None, omega_hat_scale=0.1,
                  beta=10.0, gamma_init=None, gamma_final=0.01,
                  gamma_decay=None, tau=0.95, update_rule='riemannian',
-                 log_map=None, lr_ratio=0.5,
+                 log_map=None, lr_ratio=1.0,
                  n_prototypes_per_class=1,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  optimizer='adam', transfer_fn=None, margin=0.0,
@@ -275,19 +278,24 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         lambda_hat = jnp.dot(omega_hat, omega_hat.T)  # (d_flat, d_flat)
 
         n = X.shape[0]
-        p = prototypes.shape[0]
         X_m = self._reshape_to_manifold(X, n)
-        W_m = self._reshape_to_manifold(prototypes, p)
 
-        # 1. Tangent vectors via log map
-        tangent_flat = self._compute_tangent_vectors(X_m, W_m)  # (n, p, d_flat)
+        def distance_matrix(prototypes):
+            p = prototypes.shape[0]
+            W_m = self._reshape_to_manifold(prototypes, p)
 
-        # 2. Exponential kernel in tangent space
-        # v^T Lambda_hat v for each (sample, proto) pair
-        Lv = jnp.einsum('npd,de->npe', tangent_flat, lambda_hat)  # (n, p, d_flat)
-        vLv = jnp.sum(tangent_flat * Lv, axis=2)  # (n, p)
-        vLv = jnp.clip(vLv, None, 20.0)  # prevent exp overflow
-        distances = jnp.maximum(jnp.exp(vLv) - 1.0, 0.0)
+            # 1. Tangent vectors via log map
+            tangent_flat = self._compute_tangent_vectors(X_m, W_m)  # (n, p, d_flat)
+
+            # 2. Exponential kernel in tangent space
+            # v^T Lambda_hat v for each (sample, proto) pair
+            Lv = jnp.einsum('npd,de->npe', tangent_flat, lambda_hat)  # (n, p, d_flat)
+            vLv = jnp.sum(tangent_flat * Lv, axis=2)  # (n, p)
+            vLv = jnp.clip(vLv, None, 20.0)  # prevent exp overflow
+            distances = jnp.maximum(jnp.exp(vLv) - 1.0, 0.0)
+            return distances
+
+        distances = distance_matrix(prototypes)
 
         # 3. Compute ranks within same-class prototypes
         same_class = (y[:, None] == proto_labels[None, :])
@@ -308,6 +316,14 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         # 6. Closest different-class prototype distance
         d_diff = jnp.where(~same_class, distances, INF)
         dm = jnp.min(d_diff, axis=1)
+
+        # The ratio of the learning rates (epsilon^- / epsilon^+, Hammer et al.
+        # 2003, eq. 2) scales the update of the closest wrong prototype only;
+        # the parameters of the distance take the full gradient (eq. 3).
+        if self.lr_ratio != 1.0:
+            wrong = distance_matrix(scale_gradient(prototypes, self.lr_ratio))
+            dm = jnp.min(jnp.where(~same_class, wrong, INF), axis=1)
+
 
         # 7. GLVQ mu
         mu = glvq_mu(distances, dm[:, None])

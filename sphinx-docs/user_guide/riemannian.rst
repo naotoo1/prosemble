@@ -389,57 +389,33 @@ matrix acts on it:
   :math:`(1 - \|w\|^2)/2`, which goes to zero for a prototype near the
   boundary.
 
-The default is chosen per model and manifold from a comparison of the two
-forms (test accuracy, mean over five training sets, one prototype per
-class; the covariance and tree data of the tutorials):
+The default is chosen per model and manifold:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 28 18 18 18 18
+* In the Poincaré ball every matrix model uses ``'manifold'``. With
+  ``'ambient'`` the length of a tangent vector carries the factor
+  :math:`(1 - \|w\|^2)/2` of its prototype, so prototypes near the
+  boundary, where the deeper levels of a hierarchy lie, see every sample
+  as near.
+* On SPD(n), RiemannianDKGMLVQ, RiemannianDKGRLVQ, RiemannianDKMSMNG and
+  RiemannianDKMSLNG use ``'manifold'``; RiemannianSMNG, RiemannianSLNG,
+  RiemannianSTNG and their other kernel variants use ``'ambient'``.
+* ``'ambient'`` on the other manifolds.
 
-   * - Model
-     - Ball, ``'ambient'``
-     - Ball, ``'manifold'``
-     - SPD(6), ``'ambient'``
-     - SPD(6), ``'manifold'``
-   * - RiemannianSMNG
-     - 0.40
-     - **0.81**
-     - **0.84**
-     - 0.79
-   * - RiemannianSLNG
-     - 0.16
-     - **0.87**
-     - **0.80**
-     - 0.65
-   * - RiemannianSTNG
-     - 0.15
-     - **0.54**
-     - **0.84**
-     - 0.76
-   * - RiemannianDKGMLVQ
-     - 0.91
-     - **0.97**
-     - 0.59
-     - **0.95**
-   * - RiemannianDKGRLVQ
-     - 0.91
-     - **0.94**
-     - 0.90
-     - **0.96**
+Each default is the form that classified better on the covariance and
+tree data of the tutorials. On SPD(n) neither form is better in general,
+so on your data it can be worth trying both. The other form is always
+available: pass ``tangent_norm='manifold'`` or ``tangent_norm='ambient'``
+to the model, and it is used on every manifold.
 
-The default of each model is in bold: ``'manifold'`` in the Poincaré ball
-for every matrix model, and on SPD(n) for RiemannianDKGMLVQ and
-RiemannianDKGRLVQ; ``'ambient'`` otherwise. The nine kernel variants of
-RiemannianSMNG, RiemannianSLNG and RiemannianSTNG follow the same pattern
-and have the defaults of those models: in the ball ``'manifold'`` was
-better for eight of them and equal for one (for example 0.23 against 0.86
-for RiemannianDKMSLNG), on SPD(6) ``'ambient'`` was better for eight (for
-example 0.82 against 0.64 for RiemannianDKSLNG). The numbers of the
-tangent variants in this table are for the unrestricted tangent distance;
-in the ball these models need the bound described under RiemannianSTNG
-below, with which they reach 0.87 to 0.98. RiemannianMRSLVQ always works
-in the orthonormal frame.
+.. code-block:: python
+
+   from prosemble.core.manifolds import SPD
+   from prosemble.models import RiemannianSLNG
+
+   # SPD(n): 'ambient' by default; the orthonormal frame instead
+   model = RiemannianSLNG(manifold=SPD(6), tangent_norm='manifold')
+
+RiemannianMRSLVQ always works in the orthonormal frame.
 
 ``log_map='exact'`` is the Riemannian log map, and the default on SO(n).
 Its length is the geodesic distance, and on the Grassmannian it depends
@@ -602,58 +578,22 @@ restricted tangent distance of Saralajew and Villmann (2016):
    = \|\text{Log}_{w_k}(x) - \Omega_k\, \text{clip}(\Omega_k^T
    \text{Log}_{w_k}(x), -c, c)\|^2
 
-In the Poincaré ball the bound is needed. Seen from a prototype, all
+In the Poincaré ball the bound is a safeguard. Seen from a prototype, all
 other classes lie in a narrow cone around the direction to the centre of
 the ball, and a class of a hierarchy varies along exactly that direction.
-The trained subspaces then point to the centre (within 10 degrees for
-most prototypes on the tree data of the tutorial) and run through the
-other classes. The
-default ``subspace_bound='auto'`` is therefore 1.0 in the ball and no
-bound elsewhere:
+A subspace that turns towards the centre would run through the other
+classes; the bound keeps it to the part near its prototype. The default
+``subspace_bound='auto'`` is therefore 1.0 in the ball and no bound
+elsewhere. ``subspace_bound=None`` gives the unrestricted tangent
+distance on every manifold, and a positive number sets another bound. With
+``tangent_norm='manifold'`` (the default in the ball) the bound is in
+units of geodesic length; with ``'ambient'`` it is in the units of the
+stored tangent vector.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 34 22 22 22
-
-   * - Test accuracy (five training sets)
-     - No bound
-     - Bound 1.0
-     - Default
-   * - RiemannianSTNG, tree in the ball
-     - 0.54
-     - 0.98
-     - bound 1.0
-   * - RiemannianDKSTNG, tree in the ball
-     - 0.44
-     - 0.97
-     - bound 1.0
-   * - RiemannianDKMSTNG, tree in the ball
-     - 0.51
-     - 0.87
-     - bound 1.0
-   * - RiemannianDKRSTNG, tree in the ball
-     - 0.29
-     - 0.90
-     - bound 1.0
-   * - RiemannianSTNG, covariance matrices on SPD(6)
-     - 0.84
-     - 0.80
-     - no bound
-   * - RiemannianDKSTNG, covariance matrices on SPD(6)
-     - 0.85
-     - 0.75
-     - no bound
-
-Bounds of 0.5 and 2.0 gave nearly the same accuracy in the ball as 1.0
-for three of the four models; RiemannianDKMSTNG was less stable with them
-(0.78 and 0.76). With ``tangent_norm='manifold'`` (the default in the
-ball) the bound is in units of geodesic length; with ``'ambient'`` it is
-in the units of the stored tangent vector. The Euclidean
-GTLVQ takes the same option, with no bound as its default: on the same
-tree samples read as points of the plane it rose from 0.82 to 0.98, while
-on the handwritten digits, where the directions of the subspace are real
-invariances, bounds of 1 and 3 lowered the accuracy from 0.94 to 0.86 and
-0.88.
+The Euclidean GTLVQ takes the same option, with no bound as its default.
+A bound helps where a subspace would run through other classes, and costs
+accuracy where the directions of the subspace are real invariances, as
+for handwritten digits.
 
 .. code-block:: python
 

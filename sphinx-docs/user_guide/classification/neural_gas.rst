@@ -82,9 +82,12 @@ in the loss weighted by rank.
 
 SNG, SRNG, SMNG, SCMNG, SLNG and STNG take a ``lr_ratio`` parameter
 that controls separate learning rates for correct-class and wrong-class
-prototypes (Hammer et al. 2003). Setting ``lr_ratio < 1.0`` reduces the
-gradient magnitude flowing through the closest wrong-class prototype. The
-CELVQ-NG and RSLVQ-NG families do not take it.
+prototypes (Hammer et al. 2003). Setting ``lr_ratio < 1.0`` makes the
+update of the closest wrong-class prototype smaller than that of the
+correct-class prototypes, as in eq. 2 of the paper. The parameters of the
+distance (matrices, relevances, kernel widths) take the full gradient of
+the cost, as in its eq. 3, whatever the ratio. The CELVQ-NG and RSLVQ-NG
+families do not take it.
 
 .. code-block:: python
 

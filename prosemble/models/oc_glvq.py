@@ -47,7 +47,6 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.input_checks import caller_stacklevel
 from prosemble.core.initializers import stratified_selection_init
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
 
 
@@ -337,7 +336,7 @@ class OCGLVQ(SupervisedPrototypeModel):
         mu = s * glvq_mu(d_nearest, theta_nearest)
 
         # Apply transfer function
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         return jnp.mean(transfer(mu + self.margin, self.beta))
 
     def _post_update(self, params):

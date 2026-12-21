@@ -9,7 +9,6 @@ to define the metric-specific distance.
 import jax.numpy as jnp
 import numpy as np
 
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
 
 
@@ -251,7 +250,7 @@ class NGCooperationMixin:
         s = jnp.where(y == self._target_label, 1.0, -1.0)
         mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
 
         return jnp.mean(jnp.sum(h_norm * cost, axis=1))

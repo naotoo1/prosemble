@@ -147,8 +147,8 @@ underscore (``prototypes_``, ``loss_history_``). Supervised models have
 Models work with :class:`~prosemble.core.pipeline.Pipeline`,
 :func:`~prosemble.core.model_selection.cross_val_score` and
 :class:`~prosemble.core.model_selection.GridSearchCV`. The exceptions are
-KNN, NPC, SOM, BGPC, KMeansPlusPlus and OCAlignmentDensity, which have
-no ``get_params`` and cannot be cloned.
+KNN, NPC, SOM, BGPC and KMeansPlusPlus, which have no ``get_params`` and
+cannot be cloned.
 
 Glossary
 --------

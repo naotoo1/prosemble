@@ -280,10 +280,7 @@ class SVQOCC_LM(SVQOCC):
         elif self.cost_function == 'brier':
             C = jnp.mean((y_binary - total_resp) ** 2)
         else:
-            C = -jnp.mean(
-                y_binary * jnp.log(total_resp) +
-                (1.0 - y_binary) * jnp.log(1.0 - total_resp)
-            )
+            C = self._cross_entropy_cost(y_binary, sq_distances, thetas_pos)
 
         return self.alpha * R + (1.0 - self.alpha) * C
 

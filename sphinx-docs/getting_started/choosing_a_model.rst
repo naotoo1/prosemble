@@ -42,19 +42,14 @@ Classification
      - :class:`RiemannianSRNG`
      - :class:`RiemannianRSLVQ`
    * - Time series
-     - :class:`SoftDTWRSLVQ` with ``gamma=1``
-     - Two prototypes per class
+     - :class:`SoftDTWRSLVQ`
+     - A few values of ``gamma``; two prototypes per class
    * - Multivariate time series, and which channels matter
      - :class:`SoftDTWMRSLVQ`
      - :class:`SoftDTWRSLVQ` (all channels weighted alike)
    * - Images
      - :class:`ImageGLVQ`
      - :class:`ImageGMLVQ`, :class:`ImageCBC`
-
-On 36 tabular datasets (:doc:`/benchmarks/index`), :class:`DKLMRSLVQ` at
-fixed settings was statistically level in accuracy with a random forest and
-gradient boosting, and shared the lowest calibration error with a tuned RBF
-SVM. The tuned SVM was more accurate.
 
 One-class classification and anomaly detection
 ----------------------------------------------

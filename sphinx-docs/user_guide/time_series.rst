@@ -116,16 +116,10 @@ learns more slowly than the prototypes (``matrix_lr_ratio=0.3``), and
 Standardise each channel, for example with training-set statistics, so
 that the channels start on an equal footing.
 
-On 17 equal-length datasets of the UEA multivariate archive
-(``benchmarks/time_series/run_multivariate.py``: one prototype per class,
-``gamma`` equal to the number of channels, the same settings on every
-dataset), the two soft-DTW models reach mean test accuracies of 0.710
-(:class:`SoftDTWRSLVQ`) and 0.709 (:class:`SoftDTWMRSLVQ`), against
-0.711 and 0.698 for the 1-nearest neighbour under independent and
-dependent DTW. None of the differences is significant (Friedman test,
-:math:`p = 0.50`). On these datasets the
-learned metric does not raise accuracy; what it adds is the channel
+The learned metric need not raise accuracy; what it adds is the channel
 relevances, which show the channels the classes differ in.
+``benchmarks/time_series/run_multivariate.py`` compares the two soft-DTW
+models with nearest-neighbour baselines on the UEA multivariate archive.
 
 One class of series
 -------------------
@@ -183,88 +177,11 @@ so that the fraction ``nu`` of the training series falls outside it. An
 EM step costs time proportional to the number of training series times
 the number of prototypes times :math:`T^2`.
 
-On the one-class benchmark (``benchmarks/time_series/run_one_class.py``),
-each class of a dataset in turn is the normal class, and the AUROC for
-telling its test series from the others is averaged over the classes. On
-the 14 UCR datasets not used for design choices:
+With few training series, results depend on the medoids that start EM.
+``benchmarks/time_series/run_one_class.py`` compares the model with
+nearest-neighbour detectors, a one-class SVM and an isolation forest on
+the UCR and UEA archives.
 
-.. list-table::
-   :header-rows: 1
-
-   * - Method
-     - Mean AUROC
-     - Better / worse than :class:`OCAlignmentDensity`
-   * - :class:`OCAlignmentDensity`
-     - 0.787
-     -
-   * - Nearest normal series, DTW
-     - 0.745
-     - 3 / 11
-   * - Nearest normal series, Euclidean
-     - 0.741
-     - 4 / 10
-   * - One-class SVM
-     - 0.718
-     - 2 / 12
-   * - Isolation forest
-     - 0.706
-     - 1 / 13
-
-The difference to the nearest-neighbour detector under DTW is significant
-(Holm-adjusted Wilcoxon test, :math:`p = 0.041`). On the 13 UEA
-multivariate datasets not used for design choices it is second, at 0.708
-against 0.716 for the nearest-neighbour detector under DTW (not
-significant), and ahead of the others. With few training series per
-class, results depend on the medoids that start EM.
-
-Benchmark
----------
-
-On 24 datasets of the UCR time series archive, with the archive's own
-train/test splits and nothing tuned:
-
-.. list-table::
-   :header-rows: 1
-
-   * - Method
-     - Mean accuracy
-     - Better / equal / worse than 1NN-DTW
-   * - 1-nearest neighbour, Euclidean
-     - 0.786
-     - 9 / 3 / 12
-   * - 1-nearest neighbour, DTW (1NN-DTW)
-     - 0.824
-     - —
-   * - 1-nearest neighbour, DTW with a 10 % band
-     - 0.831
-     - 8 / 13 / 3
-   * - RBF SVM
-     - 0.709
-     - 5 / 0 / 19
-   * - Random forest
-     - 0.827
-     - 12 / 2 / 10
-   * - ``WRSLVQ``
-     - 0.815
-     - 11 / 1 / 12
-   * - ``SoftDTWRSLVQ``, :math:`\gamma = 0.1` (default)
-     - 0.862
-     - 11 / 5 / 8
-   * - ``SoftDTWRSLVQ``, :math:`\gamma = 1`
-     - 0.880
-     - 16 / 3 / 5
-   * - ``SoftDTWRSLVQ``, :math:`\gamma = 0.1`, 2 prototypes per class
-     - 0.846
-     - 13 / 4 / 7
-
-With :math:`\gamma = 1`, ``SoftDTWRSLVQ`` is more accurate than each of
-the six baselines (Wilcoxon signed-rank tests, Holm-adjusted,
-:math:`p < 0.05`). With the default :math:`\gamma = 0.1` it has the best
-mean rank, but its advantage is significant only over the SVM. The
-nearest-neighbour baselines reproduce the error rates published with the
-archive. The protocol, the statistics and the accuracy on every dataset
-are in :doc:`/benchmarks/index` and ``benchmarks/time_series``.
-:doc:`/tutorials/time_series` works through an example.
 
 Functions
 ---------

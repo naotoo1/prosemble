@@ -1,5 +1,10 @@
 # One-class benchmark results
 
+> Recorded on 2026-11-17 with the code of commit 4cbb9cc, released in
+> version 2.5.0. A result holds for the datasets, settings and code it was
+> obtained with; changes made since (see the changelog) can alter it. Run
+> the benchmark again for the version you use.
+
 Each class of a dataset in turn is the normal class; a detector is fitted to the
 training series of that class only and scores every test series. AUROC for telling
 the normal test series from the others, averaged over the classes of a dataset.

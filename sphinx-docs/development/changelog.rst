@@ -809,6 +809,13 @@ Unreleased
   [0, 1]; ``DKKohonenSOM`` gives the map of ``KohonenSOM``; the list of
   settings a saved file does not hold is complete. The API pages now list
   every public function of ``prosemble.core``.
+* The documentation no longer shows benchmark results. A result holds
+  only for the datasets, settings and version it was obtained with, so
+  :doc:`/benchmarks/index` now describes the benchmarks in the repository,
+  how they compare methods and how to run them. The guides on time series
+  and metric learning no longer quote benchmark results; each result file
+  in ``benchmarks/`` now states the date and the commit it was recorded
+  with.
 
 2.5.0 (2026-11-18)
 ------------------

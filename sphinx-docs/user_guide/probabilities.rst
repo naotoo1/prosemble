@@ -10,15 +10,12 @@ be trusted:
 * The GLVQ-type models (GLVQ, metric learning, Neural Gas, ...) apply a
   softmax to the negative distance to the nearest prototype of each class.
   These scores rank samples sensibly but are not probabilities in a
-  statistical sense; on the classification benchmark their log-loss is far
-  above that of the probabilistic models.
+  statistical sense.
 * The probabilistic models (:doc:`classification/probabilistic`) return
   the class posterior whose log-likelihood they are trained to maximise;
   with one shared distance this is the posterior of a Gaussian mixture.
   The soft models with a kernel, Wasserstein, Riemannian or soft-DTW
-  distance can in addition be calibrated (below); after calibration they
-  are among the best-calibrated models on the benchmark
-  (:doc:`/benchmarks/index`).
+  distance can in addition be calibrated (below).
 
 When probabilities matter, use a probabilistic model and calibrate it.
 

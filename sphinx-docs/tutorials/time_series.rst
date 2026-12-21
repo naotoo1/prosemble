@@ -66,9 +66,9 @@ the drop in class 2.
 Settings and cost
 -----------------
 
-* ``gamma`` smooths the alignment. On the UCR benchmark, ``gamma=1``
-  was more accurate than the default ``gamma=0.1``; see
-  :doc:`/benchmarks/index`.
+* ``gamma`` smooths the alignment. Which value suits a dataset depends
+  on its series, so compare a few values, for example with
+  :class:`~prosemble.core.model_selection.GridSearchCV`.
 * Training compares every series with every prototype through an
   alignment whose cost grows with the product of the lengths. For long
   series or large training sets, set ``batch_size``, and use ``band`` to

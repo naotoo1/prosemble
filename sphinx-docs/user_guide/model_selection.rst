@@ -305,8 +305,8 @@ scores, one row per dataset and one column per method:
    cd = nemenyi_critical_difference(n_methods=table.shape[1],
                                     n_datasets=table.shape[0])
 
-The :doc:`benchmarks </benchmarks/index>` use exactly this protocol, and
-:doc:`probabilities` describes the module's measures of predicted
+The :doc:`benchmarks </benchmarks/index>` in the repository use exactly
+this protocol, and :doc:`probabilities` describes the module's measures of predicted
 probabilities.
 
 .. rubric:: References

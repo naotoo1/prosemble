@@ -169,6 +169,16 @@ Unreleased
 
 **Changed behaviour**
 
+* The threshold one-class models (OCGLVQ and the 21 models built on it)
+  warn when ``y`` holds no outliers. Only outliers keep their
+  thresholds from growing; fitted to normal samples alone they came to
+  accept every sample, with no sign of it (after 300 steps on 4-D
+  Gaussian data, 12 of the 22 accepted all of a far-away outlier group).
+  The warning names OCDKRSLVQ and OCWRSLVQ, which learn from normal
+  samples alone.
+* The warning that ``beta`` has no effect, and the new one above, point
+  at the user's call to ``fit``; the ``beta`` warning pointed at a
+  line inside prosemble.
 * :class:`MedianLVQ` is trained by the generalised EM scheme of its
   papers (Nebel and Villmann). It maximises a smooth count of correctly
   classified samples, and a prototype moves only when the move raises

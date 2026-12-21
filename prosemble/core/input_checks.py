@@ -10,6 +10,8 @@ is wrong and where.
 import contextvars
 import functools
 import inspect
+import os
+import sys
 
 import jax
 import jax.numpy as jnp
@@ -136,6 +138,22 @@ def check_subspace_dim(subspace_dim, space_dim, space='the data'):
             f"subspace_dim={subspace_dim} must be smaller than the dimension "
             f"of {space} ({space_dim}): a subspace of {subspace_dim} directions "
             f"spans all of it, so every tangent distance is 0.")
+
+
+_PACKAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
+
+
+def caller_stacklevel():
+    """``stacklevel`` for a warning raised here that names the user's line.
+
+    Counts the frames from the function that calls ``warnings.warn`` up to
+    the first one outside prosemble, so the warning points at the user's
+    call however many wrappers and ``super()`` calls lie in between.
+    """
+    frame, level = sys._getframe(1), 1
+    while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE):
+        frame, level = frame.f_back, level + 1
+    return level
 
 
 def _checks_X(method):

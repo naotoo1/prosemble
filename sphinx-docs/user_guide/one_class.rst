@@ -16,6 +16,15 @@ between target (normal) and non-target (outlier) samples.  The
 contrastive soft models at the end of this guide instead learn a density
 of the target class.
 
+The threshold models of the OC-GLVQ and OC-RSLVQ families, with their
+neural-gas versions and ``OCDKGLVQ``, ``OCDKGRLVQ`` and ``OCDKGMLVQ``,
+need labelled outliers in ``y``. For a normal sample the cost falls as
+its threshold grows, and only outliers pull a threshold back. Fitted to
+normal samples alone, the thresholds grow for as long as training runs,
+until the model accepts every sample; ``fit`` warns when ``y`` holds no
+outliers. To learn from normal samples alone, use the contrastive soft
+models.
+
 OC-GLVQ — Baseline
 ------------------
 

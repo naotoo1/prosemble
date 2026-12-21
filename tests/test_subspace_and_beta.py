@@ -63,10 +63,15 @@ def test_subspace_as_large_as_the_space_is_refused(name, kwargs, X, y, space):
     assert model.omegas_.shape[-1] == space - 1
 
 
-def test_beta_without_transfer_warns():
+@pytest.mark.parametrize('make', [
+    lambda: pm.GLVQ(beta=2.0, max_iter=2),
+    lambda: pm.IRMA(beta=2.0, max_iter=2, max_rounds=1, cv=2),
+], ids=['GLVQ', 'IRMA: fit calls the base fit'])
+def test_beta_without_transfer_warns_at_the_callers_line(make):
     X, y = _blobs()
-    with pytest.warns(UserWarning, match='beta=2.0 has no effect'):
-        pm.GLVQ(beta=2.0, max_iter=2).fit(X, y)
+    with pytest.warns(UserWarning, match='beta=2.0 has no effect') as record:
+        make().fit(X, y)
+    assert {w.filename for w in record if 'beta' in str(w.message)} == {__file__}
 
 
 @pytest.mark.parametrize('make', [

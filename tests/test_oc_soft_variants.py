@@ -240,7 +240,7 @@ class TestEuclideanOneClassModels:
         model.fit(X, y)
         assert model.prototype_labels_.tolist() == [TARGET, TARGET, OUTLIER, OUTLIER]
 
-    @pytest.fixture(scope='class')
+    @pytest.fixture
     def far_outliers(self):
         """A tight target cluster; labelled outliers far outside the
         reference, where its log density is tens of nats lower."""

@@ -67,6 +67,11 @@ Optional extras
 
 Install an extra with ``pip install "prosemble[onnx]"``.
 
+``onnxruntime`` has no wheels for Python 3.15 yet, so there the ``onnx``
+extra does not install. Exporting needs only ``onnx``: install it alone
+with ``pip install onnx``, and run the exported files with an ONNX runtime
+on another Python version or platform.
+
 Check the installation
 ----------------------
 

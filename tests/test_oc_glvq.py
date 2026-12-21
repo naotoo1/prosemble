@@ -278,9 +278,12 @@ class TestOCGLVQResume:
 # ============================================================
 
 def _threshold_models():
+    # The internal model of IRMA(estimator=OCGMLVQ(...)) is left out: IRMA
+    # refuses data without outliers with an error (tested in test_irma.py).
     from prosemble.models import _MODEL_REGISTRY
     return sorted(name for name, cls in _MODEL_REGISTRY.items()
-                  if isinstance(cls, type) and issubclass(cls, OCGLVQ))
+                  if isinstance(cls, type) and issubclass(cls, OCGLVQ)
+                  and not name.startswith('_'))
 
 
 def _normal_and_outliers():

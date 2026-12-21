@@ -1520,6 +1520,187 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
     return nodes, inits, 'tangent_pc'
 
 
+class _ExprGraph:
+    """Elementwise ONNX expressions with generated tensor names."""
+
+    def __init__(self, prefix):
+        import onnx.helper as oh
+        from onnx import TensorProto
+        self._oh, self._tp = oh, TensorProto
+        self.prefix, self.nodes, self.inits, self._n, self._consts = prefix, [], [], 0, {}
+
+    def _name(self):
+        self._n += 1
+        return f'{self.prefix}{self._n}'
+
+    def const(self, value):
+        value = float(np.float32(value))
+        if value not in self._consts:
+            name = self._name()
+            self.inits.append(self._oh.make_tensor(name, self._tp.FLOAT, [], [value]))
+            self._consts[value] = name
+        return self._consts[value]
+
+    def op(self, kind, *inputs, **attrs):
+        out = self._name()
+        self.nodes.append(self._oh.make_node(kind, list(inputs), [out], **attrs))
+        return out
+
+    def add(self, *xs):
+        out = xs[0]
+        for x in xs[1:]:
+            out = self.op('Add', out, x)
+        return out
+
+    def mul(self, *xs):
+        out = xs[0]
+        for x in xs[1:]:
+            out = self.op('Mul', out, x)
+        return out
+
+    def sub(self, a, b):
+        return self.op('Sub', a, b)
+
+    def neg(self, a):
+        return self.op('Neg', a)
+
+
+def _spd3_eigenvalues(g, m):
+    r"""Eigenvalues of symmetric 3 x 3 matrices from their entries.
+
+    ``m[i][j]`` names tensors of the same shape. The invariants follow
+    Habera and Zilian (2026), Algorithms 2, 5 and 8, which avoid the
+    cancellation of the classical trigonometric formula when eigenvalues
+    coincide (a sample close to a prototype). For a symmetric matrix the
+    two factors of their discriminant formula are equal, so
+    :math:`\Delta = \sum_i w_i r_i^2`. The term :math:`r_{10}` carries
+    :math:`+M_{02}M_{21}d_2`: the paper prints a minus there, with which
+    :math:`\Delta \ne 4J_2^3 - 27J_3^2`. The triple angle is taken in
+    :math:`[0, \pi]`, the range of the arccos of their Eq. (3), as
+    :math:`\arctan(\sqrt{27\Delta} / 27|J_3|)`, mirrored for
+    :math:`J_3 < 0`.
+    """
+    M01, M02, M12 = m[0][1], m[0][2], m[1][2]
+    M10, M20, M21 = M01, M02, M12
+    d0, d1, d2 = g.sub(m[0][0], m[1][1]), g.sub(m[0][0], m[2][2]), g.sub(m[1][1], m[2][2])
+    I1 = g.add(m[0][0], m[1][1], m[2][2])
+    # J2 (Algorithm 2)
+    sq_diff = g.add(g.mul(d0, d0), g.mul(d1, d1), g.mul(d2, d2))
+    J2 = g.add(g.op('Div', sq_diff, g.const(6.0)),
+               g.add(g.mul(M01, M10), g.mul(M02, M20), g.mul(M12, M21)))
+    # J3 (Algorithm 5)
+    t1, t2, t3 = g.add(d1, d2), g.sub(d0, d2), g.sub(g.neg(d0), d1)
+    off = g.add(g.mul(M01, M12, M20), g.mul(M02, M10, M21))
+    mixed = g.op('Div', g.add(g.mul(M01, M10, t1), g.mul(M02, M20, t2), g.mul(M12, M21, t3)),
+                 g.const(3.0))
+    J3 = g.sub(g.add(off, mixed), g.op('Div', g.mul(t1, t2, t3), g.const(27.0)))
+    # Discriminant (Algorithm 8, symmetric case)
+    sq = lambda x: g.mul(x, x)
+    r = [
+        g.sub(g.mul(M01, M12, M20), g.mul(M02, M10, M21)),
+        g.sub(g.add(g.neg(g.mul(M01, M02, d2)), g.mul(sq(M01), M12)), g.mul(sq(M02), M21)),
+        g.add(g.sub(g.mul(M01, M21, d1), g.mul(sq(M01), M20)), g.mul(M02, sq(M21))),
+        g.sub(g.add(g.mul(M02, M12, d0), g.mul(M01, sq(M12))), g.mul(sq(M02), M10)),
+        g.add(g.sub(g.mul(M01, M12, d1), g.mul(M01, M02, M10)), g.mul(M02, M12, M21)),
+        g.add(g.sub(g.mul(M02, M21, d0), g.mul(M01, M02, M20)), g.mul(M01, M12, M21)),
+        g.sub(g.add(g.neg(g.mul(M02, M10, d2)), g.mul(M01, M10, M12)), g.mul(M02, M12, M20)),
+        g.sub(g.add(g.sub(g.mul(M12, d0, d1), g.mul(M02, M10, d1)), g.mul(M01, M10, M12)),
+              g.mul(sq(M12), M21)),
+        g.sub(g.add(g.sub(g.mul(M12, d0, d1), g.mul(M02, M10, d0)), g.mul(M02, M12, M20)),
+              g.mul(sq(M12), M21)),
+        g.sub(g.add(g.mul(M01, d1, d2), g.mul(M02, M21, d2), g.mul(M01, M02, M20)),
+              g.mul(sq(M01), M10)),
+        g.sub(g.add(g.mul(M01, d1, d2), g.mul(M02, M21, d1), g.mul(M01, M12, M21)),
+              g.mul(sq(M01), M10)),
+        g.sub(g.add(g.neg(g.mul(M02, d0, d2)), g.mul(M01, M12, d0), g.mul(M02, M12, M21)),
+              g.mul(sq(M02), M20)),
+        g.add(g.sub(g.add(g.mul(M02, d0, d2), g.mul(M01, M12, d2)), g.mul(M01, M02, M10)),
+              g.mul(sq(M02), M20)),
+        g.sub(g.add(g.sub(g.mul(d0, d1, d2), g.mul(M01, M10, d0)), g.mul(M02, M20, d1)),
+              g.mul(M12, M21, d2)),
+    ]
+    weights = (9, 6, 6, 6, 8, 8, 8, 2, 2, 2, 2, 2, 2, 1)
+    delta = g.add(*[g.mul(g.const(w), sq(ri)) for w, ri in zip(weights, r)])
+    # Triple angle in [0, pi]
+    zero = g.const(0.0)
+    root = g.op('Sqrt', g.mul(g.const(27.0), g.op('Max', delta, zero)))
+    abs_j3 = g.mul(g.const(27.0), g.op('Abs', J3))
+    j3_zero = g.op('Equal', abs_j3, zero)
+    ratio = g.op('Div', root, g.op('Where', j3_zero, g.const(1.0), abs_j3))
+    half_pi = g.const(np.pi / 2)
+    angle = g.op('Where', j3_zero, half_pi, g.op('Atan', ratio))
+    angle = g.op('Where', g.op('Less', J3, zero), g.sub(g.const(np.pi), angle), angle)
+    scale = g.mul(g.const(2.0), g.op('Sqrt', g.mul(g.const(3.0), g.op('Max', J2, zero))))
+    lams = []
+    for k in range(3):
+        theta = g.op('Div', g.add(angle, g.const(2 * np.pi * k)), g.const(3.0))
+        lams.append(g.op('Div', g.add(I1, g.mul(scale, g.op('Cos', theta))), g.const(3.0)))
+    return lams
+
+
+def _spd2_eigenvalues(g, m):
+    """Eigenvalues of symmetric 2 x 2 matrices: the mean of the diagonal
+    plus or minus sqrt(((a - c) / 2)^2 + b^2)."""
+    half = g.const(0.5)
+    mean = g.mul(g.add(m[0][0], m[1][1]), half)
+    gap = g.mul(g.sub(m[0][0], m[1][1]), half)
+    radius = g.op('Sqrt', g.add(g.mul(gap, gap), g.mul(m[0][1], m[0][1])))
+    return [g.add(mean, radius), g.sub(mean, radius)]
+
+
+def _spd_distance_onnx(X_name, prototypes, n):
+    r"""Squared affine-invariant distance on SPD(2) and SPD(3), (batch, p).
+
+    :math:`d^2(X, W) = \sum_i \log^2 \lambda_i(W^{-1/2} X W^{-1/2})`. The
+    distance is symmetric in its arguments, so the inverse square roots
+    of the prototypes, computed once at export as the model computes
+    them, serve for every sample. The eigenvalues are bounded below by
+    1e-10, as in the model's matrix logarithm.
+    """
+    import jax.numpy as jnp
+    import onnx.helper as oh
+    from onnx import TensorProto
+    from prosemble.core.manifolds import inv_sqrt_spd
+
+    w = np.asarray(prototypes, dtype=np.float32).reshape(-1, n, n)
+    p = w.shape[0]
+    w_isqrt = np.stack([np.asarray(inv_sqrt_spd(jnp.asarray(wk))) for wk in w]).astype(np.float32)
+    nodes = [
+        oh.make_node('Reshape', [X_name, '_spd_x_shape'], ['_spd_X4']),
+        oh.make_node('MatMul', ['_spd_W_isqrt', '_spd_X4'], ['_spd_WX']),
+        oh.make_node('MatMul', ['_spd_WX', '_spd_W_isqrt'], ['_spd_M_raw']),
+        oh.make_node('Transpose', ['_spd_M_raw'], ['_spd_M_t'], perm=[0, 1, 3, 2]),
+        oh.make_node('Add', ['_spd_M_raw', '_spd_M_t'], ['_spd_M_2']),
+        oh.make_node('Mul', ['_spd_M_2', '_spd_half'], ['_spd_M']),
+        oh.make_node('Reshape', ['_spd_M', '_spd_flat_shape'], ['_spd_M_flat']),
+    ]
+    inits = [
+        oh.make_tensor('_spd_x_shape', TensorProto.INT64, [4], [-1, 1, n, n]),
+        oh.make_tensor('_spd_flat_shape', TensorProto.INT64, [3], [0, 0, n * n]),
+        oh.make_tensor('_spd_W_isqrt', TensorProto.FLOAT, [1, p, n, n],
+                       w_isqrt.flatten().tolist()),
+        oh.make_tensor('_spd_half', TensorProto.FLOAT, [], [0.5]),
+    ]
+    m = [[None] * n for _ in range(n)]
+    for i in range(n):
+        for j in range(i, n):
+            idx = f'_spd_idx_{i}{j}'
+            inits.append(oh.make_tensor(idx, TensorProto.INT64, [], [i * n + j]))
+            out = f'_spd_m{i}{j}'
+            nodes.append(oh.make_node('Gather', ['_spd_M_flat', idx], [out], axis=2))
+            m[i][j] = m[j][i] = out
+
+    g = _ExprGraph('_spd_e')
+    lams = _spd3_eigenvalues(g, m) if n == 3 else _spd2_eigenvalues(g, m)
+    floor = g.const(1e-10)
+    logs = [g.op('Log', g.op('Max', lam, floor)) for lam in lams]
+    total = g.add(*[g.mul(lg, lg) for lg in logs])
+    nodes.extend(g.nodes)
+    inits.extend(g.inits)
+    nodes.append(oh.make_node('Identity', [total], ['distances_spd']))
+    return nodes, inits, 'distances_spd'
+
+
 def _riemannian_global_omega_onnx(tangent_name, omega_name):
     r"""Global omega metric on pre-computed tangents: d^2 = ||tangent @ Omega||^2.
 
@@ -1673,7 +1854,8 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path,
     """Export a Riemannian supervised model to ONNX.
 
     Distance models (RiemannianSRNG, RiemannianRSLVQ, OCRiemannianRSLVQ):
-    chordal distance on SO(n), geodesic distance in the Poincare ball.
+    chordal distance on SO(n), geodesic distance in the Poincare ball and
+    on SPD(2) and SPD(3).
     Tangent-space models (RiemannianSMNG/SLNG/STNG, RiemannianMRSLVQ):
     the tangent vector, or its coordinates in the orthonormal frame, on
     SO(n), the Grassmannian or the Poincare ball, followed by the metric.
@@ -1684,7 +1866,7 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path,
     import onnx.helper as oh
     from onnx import TensorProto
 
-    from prosemble.core.manifolds import SO, Grassmannian
+    from prosemble.core.manifolds import SO, SPD, Grassmannian
     from prosemble.models.oc_soft_mixin import OneClassSoftMixin
     from prosemble.models.riemannian_matrix_rslvq import RiemannianMRSLVQ
     from prosemble.models.riemannian_smng import RiemannianSMNG
@@ -1726,6 +1908,10 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path,
             # Chordal distance: ||X - W||^2_F on the flattened matrices
             nodes, extra_inits, dist_out = _riemannian_so_chordal_onnx(
                 'X', 'prototypes', manifold.n,
+            )
+        elif isinstance(manifold, SPD):
+            nodes, extra_inits, dist_out = _spd_distance_onnx(
+                'X', prototypes, manifold.n,
             )
         else:  # Poincare ball
             nodes, extra_inits, dist_out = _poincare_distance_onnx(
@@ -3229,7 +3415,7 @@ _RIEMANNIAN_EXPORTABLE = (
 
 def _check_riemannian_exportable(model):
     """Refuse the Riemannian models and manifolds without an ONNX graph."""
-    from prosemble.core.manifolds import SO, Grassmannian, HyperbolicPoincare
+    from prosemble.core.manifolds import SO, SPD, Grassmannian, HyperbolicPoincare
     from prosemble.models.riemannian_matrix_rslvq import RiemannianMRSLVQ
     from prosemble.models.riemannian_smng import RiemannianSMNG
 
@@ -3240,14 +3426,22 @@ def _check_riemannian_exportable(model):
         )
     manifold = model.manifold
     manifold_name = type(manifold).__name__
+    tangent_model = isinstance(model, (RiemannianSMNG, RiemannianMRSLVQ))
+    if isinstance(manifold, SPD):
+        if tangent_model or manifold.n not in (2, 3):
+            raise NotImplementedError(
+                f"ONNX export of {model_name} on SPD({manifold.n}) is not "
+                "supported. The graph has the SPD distance for n = 2 and "
+                "3, from closed-form eigenvalues; the tangent-space models "
+                "and larger matrices need an eigendecomposition, which has "
+                "no ONNX equivalent."
+            )
+        return
     if not isinstance(manifold, (SO, Grassmannian, HyperbolicPoincare)):
-        reason = (" Eigendecomposition (eigh) has no ONNX equivalent."
-                  if manifold_name == 'SPD' else "")
         raise NotImplementedError(
             f"ONNX export is not supported for Riemannian models on "
-            f"{manifold_name}.{reason}"
+            f"{manifold_name}."
         )
-    tangent_model = isinstance(model, (RiemannianSMNG, RiemannianMRSLVQ))
     if isinstance(manifold, Grassmannian) and not tangent_model:
         raise NotImplementedError(
             f"ONNX export is not supported for {model_name} on the "

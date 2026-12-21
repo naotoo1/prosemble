@@ -11,6 +11,10 @@ Unreleased
 
 **New models and features**
 
+* Python 3.14 and 3.15 are supported and tested in continuous
+  integration. On 3.15 the ``onnx`` extra does not install yet, as
+  ``onnxruntime`` has no wheels for it; exporting needs only ``onnx``
+  (see :doc:`/getting_started/installation`).
 * ONNX export of SoftDTWRSLVQ and SoftDTWMRSLVQ, which export refused
   before. The soft-DTW recursion runs as an ONNX ``Scan`` over the
   anti-diagonals of the cost matrix, so the file size does not grow with

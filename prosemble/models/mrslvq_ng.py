@@ -201,6 +201,12 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         along the batch dimension; params and optimizer state are replicated.
         When using mini-batch training, ``batch_size`` must be divisible by
         the number of devices. Default: None (single-device).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
     """
 
     def __init__(self, sigma=1.0, latent_dim=None, gamma_init=None,
@@ -216,7 +222,7 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
                  gradient_checkpointing=False, devices=None,
-                 decision_rule='nearest'):
+                 decision_rule='nearest', normalize_metric=False):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -248,6 +254,7 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
             self.freeze_params = ['gamma']
         elif 'gamma' not in self.freeze_params:
             self.freeze_params = list(self.freeze_params) + ['gamma']
+        self.normalize_metric = normalize_metric
 
     def _get_resume_params(self, params):
         params['omega'] = self.omega_
@@ -522,6 +529,12 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         along the batch dimension; params and optimizer state are replicated.
         When using mini-batch training, ``batch_size`` must be divisible by
         the number of devices. Default: None (single-device).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
     """
 
     def __init__(self, sigma=1.0, latent_dim=None, gamma_init=None,
@@ -537,7 +550,7 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
                  gradient_checkpointing=False, devices=None,
-                 decision_rule='nearest'):
+                 decision_rule='nearest', normalize_metric=False):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -569,6 +582,7 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
             self.freeze_params = ['gamma']
         elif 'gamma' not in self.freeze_params:
             self.freeze_params = list(self.freeze_params) + ['gamma']
+        self.normalize_metric = normalize_metric
 
     def _get_resume_params(self, params):
         params['omegas'] = self.omegas_

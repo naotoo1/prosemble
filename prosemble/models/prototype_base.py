@@ -257,6 +257,31 @@ class SupervisedState(NamedTuple):
 # again) is compiled anew instead of training with its earlier settings.
 _SETTINGS_TOKENS = itertools.count()
 
+# The parameters that hold the matrices of a learned distance: one matrix
+# (``omega``) or one per prototype (``omegas``).
+_METRIC_KEYS = ('omega', 'omegas')
+
+
+def _with_metric_scale_held(params):
+    """Rescale each matrix so that the sum of its squared entries is
+    min(rows, columns).
+
+    That sum is trace(Omega^T Omega), the trace of the matrix Lambda of the
+    distance, and min(rows, columns) is its value for the identity matrix
+    the models start from. Only the shape of the distance is left to the
+    training, not its overall scale. A matrix of zeros stays zero.
+    """
+    out = dict(params)
+    for key in _METRIC_KEYS:
+        if key not in out:
+            continue
+        omega = out[key]
+        target = min(omega.shape[-2], omega.shape[-1])
+        squared = jnp.sum(omega ** 2, axis=(-2, -1), keepdims=True)
+        tiny = jnp.finfo(omega.dtype).tiny
+        out[key] = omega * jnp.sqrt(target / jnp.maximum(squared, tiny))
+    return out
+
 
 class ScanTrainState(NamedTuple):
     """State for lax.scan-based supervised training loop."""
@@ -1164,6 +1189,15 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """
         return params
 
+    def _settled(self, params):
+        """Parameters after an update: the model's own constraints, then,
+        for a model built with ``normalize_metric=True``, the fixed scale
+        of its matrices."""
+        params = self._post_update(params)
+        if getattr(self, 'normalize_metric', False):
+            params = _with_metric_scale_held(params)
+        return params
+
     def _custom_vjp_loss(self, params, X, y, proto_labels):
         """Compute loss with custom VJP rule.
 
@@ -1207,7 +1241,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         restored with the model's own ``_post_update``.
         """
         state = {k: last[k] for k in (self.freeze_params or ()) if k in last}
-        out = self._post_update({**params, **state})
+        out = self._settled({**params, **state})
         return {**out, **state}
 
     def _init_lookahead(self, params):
@@ -1541,7 +1575,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             grads, self._opt_state, params, loss, X, y, proto_labels)
         self._saved_opt_leaves = None
         params = optax.apply_updates(params, updates)
-        params = self._post_update(params)
+        params = self._settled(params)
 
         # Store updated params
         self._store_results(
@@ -1620,7 +1654,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         new_params = optax.apply_updates(params, updates)
 
         # Apply constraints
-        new_params = self._post_update(new_params)
+        new_params = self._settled(new_params)
 
         # Check convergence
         quiet, long_enough = self._quiet_epochs(quiet, loss_val, prev_loss)
@@ -1785,7 +1819,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             )
             updates, new_opt_state = self._opt_update(
                 grads, opt_state, params, loss_val, X_step, y_step, proto_labels)
-            new_params = self._post_update(optax.apply_updates(params, updates))
+            new_params = self._settled(optax.apply_updates(params, updates))
             if guard.check(loss_val, params, new_params):
                 if math.isfinite(float(loss_val)):
                     loss_history.append(float(loss_val))
@@ -1890,7 +1924,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                     updates, new_opt = self._opt_update(
                         grads, opt_state_b, params_b, loss_val, X_b, y_b, proto_labels)
                     new_params = optax.apply_updates(params_b, updates)
-                    new_params = self._post_update(new_params)
+                    new_params = self._settled(new_params)
                     return (new_params, new_opt), loss_val
 
                 carry = (state.params, state.opt_state)
@@ -2005,7 +2039,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 updates, opt_state = self._opt_update(
                     grads, opt_state, params, loss_val, X_batch, y_batch, proto_labels)
                 params = optax.apply_updates(params, updates)
-                params = self._post_update(params)
+                params = self._settled(params)
                 # Lookahead and the running average count updates of the
                 # parameters, not epochs.
                 slow_params, params = self._update_lookahead(

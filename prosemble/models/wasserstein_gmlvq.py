@@ -102,6 +102,12 @@ class WGMLVQ(SupervisedPrototypeModel):
         along the batch dimension; params and optimizer state are replicated.
         When using mini-batch training, ``batch_size`` must be divisible by
         the number of devices. Default: None (single-device).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------
@@ -124,7 +130,8 @@ class WGMLVQ(SupervisedPrototypeModel):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 normalize_metric=False):
         super().__init__(
             n_prototypes_per_class=n_prototypes_per_class,
             max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -146,6 +153,7 @@ class WGMLVQ(SupervisedPrototypeModel):
         self.omega_ = None
         self.prototype_means_ = None
         self.prototype_variances_ = None
+        self.normalize_metric = normalize_metric
 
     def _get_resume_params(self, params):
         return {

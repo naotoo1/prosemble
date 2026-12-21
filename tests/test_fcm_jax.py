@@ -322,8 +322,17 @@ class TestFCMDifferentFuzzifiers:
     """Test FCM with different fuzzifier values."""
 
     def test_fuzzifier_effects(self):
-        """Test that different fuzzifiers give different results."""
-        X = jnp.array(np.random.randn(50, 5).astype(np.float32))
+        """Test that different fuzzifiers give different results.
+
+        Three separated clusters, from a seeded generator: on structureless
+        data FCM with a fuzzifier of 2 or more gives nearly uniform
+        memberships, both entropies sit at their maximum 50 ln 3, and the
+        comparison is decided by rounding.
+        """
+        rng = np.random.default_rng(0)
+        X = jnp.asarray(np.concatenate(
+            [rng.normal(size=(17, 5)) * 0.6 + c for c in (-2.0, 0.0, 2.0)]
+        )[:50].astype(np.float32))
 
         # m = 1.5 (less fuzzy)
         model_15 = FCM(n_clusters=3, fuzzifier=1.5, random_seed=42)

@@ -18,6 +18,18 @@ Unreleased
   ``predict`` does, and the posterior on the kernel distance. The exported
   labels equal ``predict`` and ``predict_with_rejection``, also far from
   every prototype, where the kernel distance rounds to 2.
+* ONNX export of RiemannianRSLVQ, RiemannianMRSLVQ and OCRiemannianRSLVQ,
+  which export refused before. RiemannianRSLVQ and OCRiemannianRSLVQ are
+  exported on SO(n), with the chordal distance, and in the Poincare
+  ball, with the geodesic distance; RiemannianMRSLVQ on SO(n), the
+  Grassmannian and the Poincare ball, with the tangent coordinates in
+  the orthonormal frame. The soft models have the reject option, with
+  the calibrated posterior after ``calibrate``. On the Grassmannian and
+  on SPD(n) the distance models are still refused: their distances need
+  a singular value or eigendecomposition.
+* RiemannianSMNG, RiemannianSLNG and RiemannianSTNG on SO(n) with
+  ``tangent_norm='manifold'`` are exported; the export refused them
+  before.
 * ONNX export of the seven Wasserstein models (WGLVQ, WGRLVQ, WGMLVQ,
   WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ), which export refused before. The
   graph adds the variance term of each prototype to its metric distance;
@@ -199,6 +211,10 @@ Unreleased
   not change the posterior; the error is below 2e-6 there, and about
   1e-7 on the calibrated models of the iris and wine data, where it was
   about 1e-6.
+* ONNX export of RiemannianSRNG, RiemannianSMNG, RiemannianSLNG and
+  RiemannianSTNG in the Poincare ball stopped with an ``AttributeError``.
+  They are exported now, with the geodesic distance and the tangent
+  vectors of the ball, and their labels equal ``predict``.
 * ``optimizer='lbfgs'`` failed in every training loop, because its line
   search needs the loss and a way to evaluate it, which the update was
   not given. It now trains, also with ``freeze_params``, where the frozen

@@ -251,7 +251,7 @@ Prosemble can export fitted models to `ONNX <https://onnx.ai/>`_ format for
 cross-platform deployment. The exported model runs anywhere ONNX Runtime
 is available, without JAX or prosemble.
 
-Of the 133 model classes, 102 can be exported, and for all of them the
+Of the 133 model classes, 105 can be exported, and for all of them the
 ONNX model reproduces ``predict()``. For ``IPCM`` and ``IPCM2`` the graph
 computes the typicalities and memberships of the fitted centroids and
 takes the cluster of the largest membership, as ``predict`` does.
@@ -429,15 +429,16 @@ Supported Models
    * - CBC (reasoning matrices)
      - 2
      - CBC, ImageCBC
-   * - Riemannian SO(n) (chordal)
+   * - Riemannian distance: chordal on SO(n), geodesic in the Poincare ball
      - 1
      - RiemannianSRNG
-   * - Riemannian SO(n) (tangent-space metric)
+   * - Riemannian tangent-space metric: SO(n), Grassmannian, Poincare ball
      - 3
      - RiemannianSMNG, RiemannianSLNG, RiemannianSTNG
-   * - Riemannian Grassmannian (tangent-space metric)
-     - (same 3)
-     - RiemannianSMNG, RiemannianSLNG, RiemannianSTNG (alternate manifold config)
+   * - Riemannian soft models (same distances and manifolds as above)
+     - 3
+     - RiemannianRSLVQ, OCRiemannianRSLVQ (distance); RiemannianMRSLVQ
+       (tangent-space metric)
    * - Wasserstein
      - 7
      - WGLVQ, WGRLVQ, WGMLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ
@@ -445,7 +446,7 @@ Supported Models
      - 4
      - DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ
 
-The counts add up to 102.
+The counts add up to 105.
 
 Encoder Models
 ~~~~~~~~~~~~~~
@@ -503,22 +504,35 @@ Distance Functions in ONNX
      - DKGMLVQ, DKGMLVQ_NG, OCDKGMLVQ, OCDKGMLVQ_NG
    * - SO(n) Chordal
      - Broadcast subtract + Frobenius norm
-     - RiemannianSRNG
+     - RiemannianSRNG, RiemannianRSLVQ, OCRiemannianRSLVQ
+   * - Poincare ball geodesic
+     - :math:`\operatorname{arcosh}(1 + 2\|x - w\|^2 / ((1 - \|x\|^2)(1 - \|w\|^2)))`, squared
+     - RiemannianSRNG, RiemannianRSLVQ, OCRiemannianRSLVQ
    * - SO(2), SO(3) Tangent (exact)
      - Skew-symmetric part scaled by angle / sin(angle), from the trace + metric adaptation
-     - RiemannianSMNG/SLNG/STNG (SO), default ``log_map='exact'``
+     - RiemannianSMNG/SLNG/STNG and RiemannianMRSLVQ (SO), default ``log_map='exact'``
    * - SO(n) Tangent (first order)
      - Skew-symmetric log map + metric adaptation
-     - RiemannianSMNG/SLNG/STNG (SO) with ``log_map='first_order'``
+     - RiemannianSMNG/SLNG/STNG and RiemannianMRSLVQ (SO) with ``log_map='first_order'``
    * - Grassmannian Tangent
      - Projection log map + metric adaptation
-     - RiemannianSMNG/SLNG/STNG (Gr), default ``log_map='first_order'``
+     - RiemannianSMNG/SLNG/STNG and RiemannianMRSLVQ (Gr), default ``log_map='first_order'``
+   * - Poincare ball Tangent
+     - Log map through Mobius addition + metric adaptation
+     - RiemannianSMNG/SLNG/STNG and RiemannianMRSLVQ (ball)
    * - Squared 2-Wasserstein
      - The squared Euclidean, relevance or omega graph, plus one constant
        per prototype: :math:`\sum_j s_{kj}^2`, or
        :math:`\sum_j s_{kj}^2 \Lambda_{jj}` for the pushforward distance of
        WMRSLVQ and WLMRSLVQ
      - WGLVQ, WGRLVQ, WGMLVQ, WRSLVQ, WMRSLVQ, WLMRSLVQ, OCWRSLVQ
+
+On SO(n) the tangent graph holds either the tangent vector
+:math:`\operatorname{Log}_W(X)` (``tangent_norm='ambient'``) or its
+coordinates in the orthonormal frame, :math:`W^\top \operatorname{Log}_W(X) / \sqrt 2`
+(``tangent_norm='manifold'`` and RiemannianMRSLVQ); in the Poincare ball
+the coordinates are the tangent vector times :math:`2 / (1 - \|W\|^2)`.
+The graph follows the setting the model was trained with.
 
 Not Supported
 ~~~~~~~~~~~~~
@@ -530,11 +544,10 @@ Not Supported
    * - Models
      - Count
      - Reason
-   * - Soft models (RiemannianRSLVQ, RiemannianMRSLVQ, OCRiemannianRSLVQ,
-       SoftDTWRSLVQ, SoftDTWMRSLVQ)
-     - 5
-     - Their manifold and soft-DTW distances are not yet built as ONNX
-       graphs
+   * - Soft-DTW models (SoftDTWRSLVQ, SoftDTWMRSLVQ)
+     - 2
+     - Their soft-DTW distance is not yet built as an ONNX
+       graph
    * - Riemannian kernel models (the twelve ``RiemannianDK*`` classes)
      - 12
      - Not implemented
@@ -550,15 +563,12 @@ Not Supported
    * - Riemannian models + SPD(n) manifold
      - (config)
      - Eigendecomposition (eigh) has no ONNX operator
-   * - RiemannianSRNG + Grassmannian manifold
+   * - RiemannianSRNG, RiemannianRSLVQ and OCRiemannianRSLVQ + Grassmannian manifold
      - (config)
      - SVD-based geodesic distance has no ONNX operator
-   * - RiemannianSMNG/SLNG/STNG with ``log_map='exact'`` on the Grassmannian or on SO(n), n > 3
+   * - RiemannianSMNG/SLNG/STNG and RiemannianMRSLVQ with ``log_map='exact'`` on the Grassmannian or on SO(n), n > 3
      - (config)
      - The exact log map needs an eigendecomposition (eigh), which has no ONNX operator; train with ``log_map='first_order'`` to export
-   * - RiemannianSMNG/SLNG/STNG on SO(n) with ``tangent_norm='manifold'``
-     - (config)
-     - The exported graph holds the tangent vector as stored; train with ``tangent_norm='ambient'`` (the default on SO(n)) to export
    * - KNN
      - 1
      - k-nearest-neighbor logic, not prototype-based
@@ -591,8 +601,9 @@ prototype, so a threshold of 0 or below rejects nothing.
 
 For :class:`SLVQ`, :class:`RSLVQ`, :class:`MRSLVQ`, :class:`LMRSLVQ`,
 their neural gas forms, :class:`WRSLVQ`, :class:`WMRSLVQ`,
-:class:`WLMRSLVQ`, :class:`DKRSLVQ`, :class:`DKMRSLVQ` and
-:class:`DKLMRSLVQ` the confidence is instead the posterior
+:class:`WLMRSLVQ`, :class:`DKRSLVQ`, :class:`DKMRSLVQ`,
+:class:`DKLMRSLVQ`, :class:`RiemannianRSLVQ` and
+:class:`RiemannianMRSLVQ` the confidence is instead the posterior
 :math:`P(c \mid x)` of the returned label, and the label follows the
 model's ``decision_rule``, so the exported model rejects exactly as
 ``predict_with_rejection`` does. After ``calibrate`` the confidence is the
@@ -635,4 +646,5 @@ omega-projected, local omega, tangent, and all differentiating kernel variants.
 ``reject_threshold`` raises a ``ValueError`` for the one-class,
 unsupervised and clustering models, and for ``CBC``, ``ImageCBC``,
 ``PLVQ`` and the four Riemannian models RiemannianSRNG, RiemannianSMNG,
-RiemannianSLNG and RiemannianSTNG.
+RiemannianSLNG and RiemannianSTNG. RiemannianRSLVQ and RiemannianMRSLVQ
+take it.

@@ -1050,7 +1050,8 @@ def _riemannian_so_chordal_onnx(X_name, proto_name, n):
     return nodes, extra_initializers, 'distances_rsc'
 
 
-def _riemannian_so_tangent_onnx(X_name, proto_name, n, exact=False):
+def _riemannian_so_tangent_onnx(X_name, proto_name, n, exact=False,
+                                frame=False):
     r"""Compute SO(n) tangent vectors at the prototypes.
 
     First order (``exact=False``): Log_W(X) ~ W @ skew(W^T @ X), with
@@ -1060,6 +1061,11 @@ def _riemannian_so_tangent_onnx(X_name, proto_name, n, exact=False):
     where phi = angle / sin(angle) is a scalar function of trace(W^T @ X).
     This mirrors ``_so_log_map_exact`` in ``riemannian_srng``, including
     the clamp at the cut locus and the series near the identity.
+
+    With ``frame=True`` the output is the coordinates of the tangent
+    vector in the orthonormal frame, W^T Log_W(X) / sqrt(2), as in
+    ``_tangent_coordinates``: the skew matrix above divided by sqrt(2),
+    without the product with W.
 
     Input X: (batch, n*n), prototypes W: (p, n*n).
     Output tangent: (p, batch, n*n) — ready for downstream metric.
@@ -1132,10 +1138,16 @@ def _riemannian_so_tangent_onnx(X_name, proto_name, n, exact=False):
         ))
         skew_name = '_rst_skew_exact'
 
-    # tangent = W @ skew -> (batch, p, n, n)
-    nodes.append(oh.make_node(
-        'MatMul', ['_rst_W4', skew_name], ['_rst_tangent4d'],
-    ))
+    if frame:
+        # coordinates = skew / sqrt(2) -> (batch, p, n, n)
+        nodes.append(oh.make_node(
+            'Div', [skew_name, '_rst_sqrt2'], ['_rst_tangent4d'],
+        ))
+    else:
+        # tangent = W @ skew -> (batch, p, n, n)
+        nodes.append(oh.make_node(
+            'MatMul', ['_rst_W4', skew_name], ['_rst_tangent4d'],
+        ))
 
     # Reshape tangent -> (batch, p, n*n)
     nodes.append(oh.make_node(
@@ -1156,6 +1168,8 @@ def _riemannian_so_tangent_onnx(X_name, proto_name, n, exact=False):
         oh.make_tensor('_rst_tang_shape', TensorProto.INT64, [3],
                        [0, 0, n * n]),
         oh.make_tensor('_rst_two', TensorProto.FLOAT, [], [2.0]),
+        oh.make_tensor('_rst_sqrt2', TensorProto.FLOAT, [],
+                       [float(np.sqrt(np.float32(2.0)))]),
     ]
     extra_initializers.extend(exact_initializers)
     return nodes, extra_initializers, 'tangent_so'
@@ -1343,6 +1357,169 @@ def _riemannian_gr_tangent_onnx(X_name, proto_name, n, k):
     return nodes, extra_initializers, 'tangent_gr'
 
 
+def _poincare_constants(prototypes, eps):
+    """Squared norms and conformal factors of the prototypes, in float32
+    as the model computes them."""
+    w = np.asarray(prototypes, dtype=np.float32)
+    w_sq = np.sum(w ** 2, axis=1, dtype=np.float32)
+    lam = (np.float32(2.0)
+           / np.maximum(np.float32(1.0) - w_sq, np.float32(eps))).astype(np.float32)
+    return w_sq.astype(np.float32), lam
+
+
+def _poincare_distance_onnx(X_name, proto_name, prototypes):
+    r"""Squared geodesic distance in the Poincare ball, (batch, p).
+
+    As ``HyperbolicPoincare.distance``::
+
+        delta = 2 ||x - w||^2 / max((1 - ||x||^2)(1 - ||w||^2), tiny)
+        d     = log1p(delta + sqrt(delta (delta + 2)))
+
+    ONNX has no Log1p; ``log1p(z)`` is computed as
+    ``log(u) z / (u - 1)`` with ``u = 1 + z``, and as ``z`` where ``u``
+    rounds to 1, which keeps the accuracy for small ``z`` and gives
+    d(x, x) = 0.
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    w = np.asarray(prototypes, dtype=np.float32)
+    w_sq = np.sum(w ** 2, axis=1, dtype=np.float32)
+    nodes = [
+        oh.make_node('Unsqueeze', [X_name, '_pd_axis1'], ['_pd_x3']),
+        oh.make_node('Unsqueeze', [proto_name, '_pd_axis0'], ['_pd_w3']),
+        oh.make_node('Sub', ['_pd_x3', '_pd_w3'], ['_pd_diff']),
+        oh.make_node('Mul', ['_pd_diff', '_pd_diff'], ['_pd_diff2']),
+        oh.make_node('ReduceSum', ['_pd_diff2', '_pd_axis2'], ['_pd_diff_sq'],
+                     keepdims=0),
+        oh.make_node('Mul', [X_name, X_name], ['_pd_x2']),
+        oh.make_node('ReduceSum', ['_pd_x2', '_pd_axis1'], ['_pd_x_sq'],
+                     keepdims=1),
+        oh.make_node('Sub', ['_pd_one', '_pd_x_sq'], ['_pd_x_gap']),
+        oh.make_node('Mul', ['_pd_x_gap', '_pd_w_gap'], ['_pd_denom_raw']),
+        oh.make_node('Max', ['_pd_denom_raw', '_pd_tiny'], ['_pd_denom']),
+        oh.make_node('Mul', ['_pd_diff_sq', '_pd_two'], ['_pd_num']),
+        oh.make_node('Div', ['_pd_num', '_pd_denom'], ['_pd_delta']),
+        oh.make_node('Add', ['_pd_delta', '_pd_two'], ['_pd_delta2']),
+        oh.make_node('Mul', ['_pd_delta', '_pd_delta2'], ['_pd_inside']),
+        oh.make_node('Max', ['_pd_inside', '_pd_zero'], ['_pd_inside_pos']),
+        oh.make_node('Sqrt', ['_pd_inside_pos'], ['_pd_root']),
+        oh.make_node('Add', ['_pd_delta', '_pd_root'], ['_pd_z']),
+        # log1p(z)
+        oh.make_node('Add', ['_pd_one', '_pd_z'], ['_pd_u']),
+        oh.make_node('Sub', ['_pd_u', '_pd_one'], ['_pd_u_minus']),
+        oh.make_node('Equal', ['_pd_u_minus', '_pd_zero'], ['_pd_u_is_one']),
+        oh.make_node('Where', ['_pd_u_is_one', '_pd_one', '_pd_u_minus'],
+                     ['_pd_u_minus_safe']),
+        oh.make_node('Log', ['_pd_u'], ['_pd_log_u']),
+        oh.make_node('Mul', ['_pd_log_u', '_pd_z'], ['_pd_log_z']),
+        oh.make_node('Div', ['_pd_log_z', '_pd_u_minus_safe'], ['_pd_log1p']),
+        oh.make_node('Where', ['_pd_u_is_one', '_pd_z', '_pd_log1p'],
+                     ['_pd_dist']),
+        oh.make_node('Mul', ['_pd_dist', '_pd_dist'], ['distances_pd']),
+    ]
+    inits = [
+        oh.make_tensor('_pd_axis0', TensorProto.INT64, [1], [0]),
+        oh.make_tensor('_pd_axis1', TensorProto.INT64, [1], [1]),
+        oh.make_tensor('_pd_axis2', TensorProto.INT64, [1], [2]),
+        oh.make_tensor('_pd_one', TensorProto.FLOAT, [], [1.0]),
+        oh.make_tensor('_pd_two', TensorProto.FLOAT, [], [2.0]),
+        oh.make_tensor('_pd_zero', TensorProto.FLOAT, [], [0.0]),
+        oh.make_tensor('_pd_tiny', TensorProto.FLOAT, [],
+                       [float(np.finfo(np.float32).tiny)]),
+        oh.make_tensor('_pd_w_gap', TensorProto.FLOAT, [len(w_sq)],
+                       (np.float32(1.0) - w_sq).astype(np.float32).tolist()),
+    ]
+    return nodes, inits, 'distances_pd'
+
+
+def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
+    r"""Tangent vectors at the prototypes in the Poincare ball.
+
+    As ``_hyperbolic_log_map_diff``::
+
+        m     = (-w) (+) x                         Mobius addition
+        r     = sqrt(||m||^2 + 1e-16)
+        Log_w(x) = (2 / lambda_w) c m,   c = arctanh(min(r, 1 - 1e-7)) / r
+                                         (c = 1 where r <= 1e-7)
+
+    With ``frame=True`` the output is multiplied by ``lambda_w``, the
+    coordinates in the orthonormal frame (``_tangent_coordinates``).
+    The prototypes enter as constants. Output: (p, batch, d).
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto
+
+    w = np.asarray(prototypes, dtype=np.float32)
+    p, d = w.shape
+    w_sq, lam = _poincare_constants(w, eps)
+    two_over_lam = (np.float32(2.0) / lam).astype(np.float32)
+    nodes = [
+        # <-w, x> -> (batch, p)
+        oh.make_node('MatMul', [X_name, '_pt_neg_wt'], ['_pt_xy']),
+        oh.make_node('Mul', [X_name, X_name], ['_pt_x2']),
+        oh.make_node('ReduceSum', ['_pt_x2', '_pt_axis1'], ['_pt_x_sq'],
+                     keepdims=1),
+        oh.make_node('Mul', ['_pt_xy', '_pt_two'], ['_pt_2xy']),
+        oh.make_node('Add', ['_pt_one', '_pt_2xy'], ['_pt_1_2xy']),
+        # numerator: (1 + 2<a,x> + |x|^2) a + (1 - |a|^2) x, with a = -w
+        oh.make_node('Add', ['_pt_1_2xy', '_pt_x_sq'], ['_pt_coef_a']),
+        oh.make_node('Unsqueeze', ['_pt_coef_a', '_pt_axis2'], ['_pt_coef_a3']),
+        oh.make_node('Mul', ['_pt_coef_a3', '_pt_neg_w3'], ['_pt_term_a']),
+        oh.make_node('Unsqueeze', [X_name, '_pt_axis1'], ['_pt_x3']),
+        oh.make_node('Mul', ['_pt_x3', '_pt_w_gap3'], ['_pt_term_x']),
+        oh.make_node('Add', ['_pt_term_a', '_pt_term_x'], ['_pt_num']),
+        # denominator: max(1 + 2<a,x> + |a|^2 |x|^2, eps)
+        oh.make_node('Mul', ['_pt_x_sq', '_pt_w_sq'], ['_pt_sq_prod']),
+        oh.make_node('Add', ['_pt_1_2xy', '_pt_sq_prod'], ['_pt_den_raw']),
+        oh.make_node('Max', ['_pt_den_raw', '_pt_eps'], ['_pt_den']),
+        oh.make_node('Unsqueeze', ['_pt_den', '_pt_axis2'], ['_pt_den3']),
+        oh.make_node('Div', ['_pt_num', '_pt_den3'], ['_pt_m']),
+        # r and the arctanh factor
+        oh.make_node('Mul', ['_pt_m', '_pt_m'], ['_pt_m2']),
+        oh.make_node('ReduceSum', ['_pt_m2', '_pt_axis2'], ['_pt_m_sq'],
+                     keepdims=0),
+        oh.make_node('Add', ['_pt_m_sq', '_pt_tiny_sq'], ['_pt_r_sq']),
+        oh.make_node('Sqrt', ['_pt_r_sq'], ['_pt_r']),
+        oh.make_node('Min', ['_pt_r', '_pt_r_max'], ['_pt_r_clamped']),
+        oh.make_node('Atanh', ['_pt_r_clamped'], ['_pt_atanh']),
+        oh.make_node('Div', ['_pt_atanh', '_pt_r'], ['_pt_ratio']),
+        oh.make_node('Greater', ['_pt_r', '_pt_r_min'], ['_pt_r_big']),
+        oh.make_node('Where', ['_pt_r_big', '_pt_ratio', '_pt_one'],
+                     ['_pt_coeff']),
+        oh.make_node('Mul', ['_pt_two_over_lam', '_pt_coeff'], ['_pt_scale']),
+        oh.make_node('Unsqueeze', ['_pt_scale', '_pt_axis2'], ['_pt_scale3']),
+        oh.make_node('Mul', ['_pt_scale3', '_pt_m'], ['_pt_xi']),
+    ]
+    out = '_pt_xi'
+    if frame:
+        nodes.append(oh.make_node('Mul', ['_pt_lam3', '_pt_xi'], ['_pt_coords']))
+        out = '_pt_coords'
+    nodes.append(oh.make_node('Transpose', [out], ['tangent_pc'], perm=[1, 0, 2]))
+    inits = [
+        oh.make_tensor('_pt_neg_wt', TensorProto.FLOAT, [d, p],
+                       (-w).T.flatten().tolist()),
+        oh.make_tensor('_pt_neg_w3', TensorProto.FLOAT, [1, p, d],
+                       (-w).flatten().tolist()),
+        oh.make_tensor('_pt_w_sq', TensorProto.FLOAT, [p], w_sq.tolist()),
+        oh.make_tensor('_pt_w_gap3', TensorProto.FLOAT, [1, p, 1],
+                       (np.float32(1.0) - w_sq).astype(np.float32).tolist()),
+        oh.make_tensor('_pt_two_over_lam', TensorProto.FLOAT, [p],
+                       two_over_lam.tolist()),
+        oh.make_tensor('_pt_lam3', TensorProto.FLOAT, [1, p, 1], lam.tolist()),
+        oh.make_tensor('_pt_axis1', TensorProto.INT64, [1], [1]),
+        oh.make_tensor('_pt_axis2', TensorProto.INT64, [1], [2]),
+        oh.make_tensor('_pt_one', TensorProto.FLOAT, [], [1.0]),
+        oh.make_tensor('_pt_two', TensorProto.FLOAT, [], [2.0]),
+        oh.make_tensor('_pt_eps', TensorProto.FLOAT, [], [float(np.float32(eps))]),
+        oh.make_tensor('_pt_tiny_sq', TensorProto.FLOAT, [], [1e-16]),
+        oh.make_tensor('_pt_r_max', TensorProto.FLOAT, [],
+                       [float(np.float32(1.0 - 1e-7))]),
+        oh.make_tensor('_pt_r_min', TensorProto.FLOAT, [], [1e-7]),
+    ]
+    return nodes, inits, 'tangent_pc'
+
+
 def _riemannian_global_omega_onnx(tangent_name, omega_name):
     r"""Global omega metric on pre-computed tangents: d^2 = ||tangent @ Omega||^2.
 
@@ -1491,34 +1668,43 @@ def _riemannian_tangent_subspace_onnx(tangent_name, omegas_name, bound=None):
     return nodes, extra_initializers, 'distances_rts'
 
 
-def _export_riemannian_onnx(model, batch_size, opset_version, path):
+def _export_riemannian_onnx(model, batch_size, opset_version, path,
+                            reject_threshold=None):
     """Export a Riemannian supervised model to ONNX.
 
-    Handles RiemannianSRNG (chordal distance on SO(n)) and
-    RiemannianSMNG/SLNG/STNG (tangent-space metric on SO(n) or Grassmannian).
+    Distance models (RiemannianSRNG, RiemannianRSLVQ, OCRiemannianRSLVQ):
+    chordal distance on SO(n), geodesic distance in the Poincare ball.
+    Tangent-space models (RiemannianSMNG/SLNG/STNG, RiemannianMRSLVQ):
+    the tangent vector, or its coordinates in the orthonormal frame, on
+    SO(n), the Grassmannian or the Poincare ball, followed by the metric.
+    The hard models decide by the closest prototype; the soft models use
+    the decision of their Euclidean forms, with the reject option.
     """
     import onnx
     import onnx.helper as oh
     from onnx import TensorProto
 
     from prosemble.core.manifolds import SO, Grassmannian
+    from prosemble.models.oc_soft_mixin import OneClassSoftMixin
+    from prosemble.models.riemannian_matrix_rslvq import RiemannianMRSLVQ
+    from prosemble.models.riemannian_smng import RiemannianSMNG
+    from prosemble.models.soft_mixin import SoftAssignmentMixin
 
-    # Determine manifold and model variant
     manifold = model.manifold
     is_so = isinstance(manifold, SO)
     is_gr = isinstance(manifold, Grassmannian)
+    is_soft = isinstance(model, SoftAssignmentMixin)
+    is_one_class = isinstance(model, OneClassSoftMixin)
     model_name = type(model).__name__
 
-    # Determine point shape
-    if is_so:
-        n = manifold.n
-        n_features = n * n
-        point_shape = (n, n)
-    else:  # Grassmannian
-        n, k = manifold.n, manifold.k
-        n_features = n * k
-        point_shape = (n, k)
+    if reject_threshold is not None and (is_one_class or not is_soft):
+        raise ValueError(
+            "reject_threshold is not supported for "
+            f"{model_name}: its exported graph has no confidence output."
+        )
 
+    point_shape = tuple(manifold.point_shape)
+    n_features = int(np.prod(point_shape))
     batch_dim = batch_size if batch_size > 0 else 'batch'
     input_shape = [batch_dim, n_features]
 
@@ -1527,7 +1713,6 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path):
 
     # Prototypes (flattened manifold points)
     prototypes = np.asarray(model.prototypes_, dtype=np.float32)
-    n_proto = prototypes.shape[0]
     initializers.append(
         oh.make_tensor(
             'prototypes', TensorProto.FLOAT,
@@ -1535,117 +1720,123 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path):
         ),
     )
 
-    # Prototype labels
-    proto_labels = _class_labels(model, model.prototype_labels_)
-    initializers.append(
-        oh.make_tensor(
-            'proto_labels', TensorProto.INT64,
-            list(proto_labels.shape), proto_labels.flatten().tolist(),
-        ),
-    )
-
     # --- Distance computation ---
-    if model_name == 'RiemannianSRNG':
-        # Chordal distance: ||X - W||^2_F (works on flattened vectors directly)
-        nodes, extra_inits, dist_out = _riemannian_so_chordal_onnx(
-            'X', 'prototypes', n,
-        )
+    if not isinstance(model, (RiemannianSMNG, RiemannianMRSLVQ)):
+        if is_so:
+            # Chordal distance: ||X - W||^2_F on the flattened matrices
+            nodes, extra_inits, dist_out = _riemannian_so_chordal_onnx(
+                'X', 'prototypes', manifold.n,
+            )
+        else:  # Poincare ball
+            nodes, extra_inits, dist_out = _poincare_distance_onnx(
+                'X', 'prototypes', prototypes,
+            )
         all_nodes.extend(nodes)
         initializers.extend(extra_inits)
 
     else:
-        # SMNG, SLNG, STNG: compute tangent vectors first, then apply metric
+        # Tangent-space models: tangent vectors first, then the metric.
+        # RiemannianMRSLVQ measures in the orthonormal frame.
         exact = getattr(model, 'log_map', 'first_order') == 'exact'
-        if exact and not (is_so and n in (2, 3)):
-            raise NotImplementedError(
-                "ONNX export of the exact log map is available on SO(2) "
-                f"and SO(3) only, not on {type(manifold).__name__}"
-                f"{tuple(point_shape)}. It needs an eigendecomposition, "
-                "which ONNX does not provide. Train the model with "
-                "log_map='first_order' to export it."
-            )
-        if is_so and getattr(model, 'tangent_norm', 'ambient') == 'manifold':
-            raise NotImplementedError(
-                "ONNX export on SO(n) writes the tangent vector as stored "
-                "(tangent_norm='ambient'). This model was trained with "
-                "tangent_norm='manifold'; train it with "
-                "tangent_norm='ambient' to export it."
-            )
+        frame = (isinstance(model, RiemannianMRSLVQ)
+                 or getattr(model, 'tangent_norm', 'ambient') == 'manifold')
         if is_so:
+            n = manifold.n
+            if exact and n not in (2, 3):
+                raise NotImplementedError(
+                    "ONNX export of the exact log map is available on SO(2) "
+                    f"and SO(3) only, not on SO({n}). It needs an "
+                    "eigendecomposition, which ONNX does not provide. Train "
+                    "the model with log_map='first_order' to export it."
+                )
             tang_nodes, tang_inits, tangent_out = _riemannian_so_tangent_onnx(
-                'X', 'prototypes', n, exact=exact,
+                'X', 'prototypes', n, exact=exact, frame=frame,
             )
-        else:  # Grassmannian
+        elif is_gr:
+            if exact:
+                raise NotImplementedError(
+                    "ONNX export of the exact log map is not available on "
+                    "the Grassmannian: it needs a singular value "
+                    "decomposition, which ONNX does not provide. Train the "
+                    "model with log_map='first_order' to export it."
+                )
+            # The frame coordinates on the Grassmannian are the vector itself
             tang_nodes, tang_inits, tangent_out = _riemannian_gr_tangent_onnx(
-                'X', 'prototypes', n, k,
+                'X', 'prototypes', manifold.n, manifold.k,
+            )
+        else:  # Poincare ball, where the log map is exact either way
+            tang_nodes, tang_inits, tangent_out = _poincare_tangent_onnx(
+                'X', prototypes, manifold.eps, frame=frame,
             )
         all_nodes.extend(tang_nodes)
         initializers.extend(tang_inits)
 
         # Apply metric based on model variant
-        if model_name == 'RiemannianSMNG':
-            # Global omega
-            omega = np.asarray(model.omega_, dtype=np.float32)
-            initializers.append(
-                oh.make_tensor(
-                    'omega', TensorProto.FLOAT,
-                    list(omega.shape), omega.flatten().tolist(),
-                ),
-            )
-            met_nodes, met_inits, dist_out = _riemannian_global_omega_onnx(
-                tangent_out, 'omega',
-            )
-
-        elif model_name == 'RiemannianSLNG':
-            # Per-prototype local omega
-            omegas = np.asarray(model.omegas_, dtype=np.float32)
-            initializers.append(
-                oh.make_tensor(
-                    'omegas', TensorProto.FLOAT,
-                    list(omegas.shape), omegas.flatten().tolist(),
-                ),
-            )
-            met_nodes, met_inits, dist_out = _riemannian_local_omega_onnx(
-                tangent_out, 'omegas',
-            )
-
-        elif model_name == 'RiemannianSTNG':
-            # Tangent subspace
-            omegas = np.asarray(model.omegas_, dtype=np.float32)
-            initializers.append(
-                oh.make_tensor(
-                    'omegas', TensorProto.FLOAT,
-                    list(omegas.shape), omegas.flatten().tolist(),
-                ),
-            )
+        if isinstance(model, RiemannianMRSLVQ):
+            name, attr = 'omega', model._metric_attr
+        elif model_name == 'RiemannianSMNG':
+            name, attr = 'omega', 'omega_'
+        else:  # RiemannianSLNG, RiemannianSTNG
+            name, attr = 'omegas', 'omegas_'
+        omega = np.asarray(getattr(model, attr), dtype=np.float32)
+        initializers.append(
+            oh.make_tensor(
+                name, TensorProto.FLOAT,
+                list(omega.shape), omega.flatten().tolist(),
+            ),
+        )
+        if model_name == 'RiemannianSTNG':
             met_nodes, met_inits, dist_out = _riemannian_tangent_subspace_onnx(
                 tangent_out, 'omegas',
                 bound=getattr(model, 'subspace_bound', None),
             )
-        else:
-            raise NotImplementedError(
-                f"Unknown Riemannian model variant: {model_name}"
+        elif name == 'omegas':
+            met_nodes, met_inits, dist_out = _riemannian_local_omega_onnx(
+                tangent_out, 'omegas',
             )
-
+        else:
+            met_nodes, met_inits, dist_out = _riemannian_global_omega_onnx(
+                tangent_out, 'omega',
+            )
         all_nodes.extend(met_nodes)
         initializers.extend(met_inits)
 
-    # --- WTAC decision ---
-    comp_nodes, comp_inits = _wtac_onnx_nodes(dist_out, 'proto_labels')
+    # --- Decision ---
+    if is_one_class:
+        comp_nodes, comp_inits = _oc_soft_nce_onnx(dist_out, model)
+        output_dtype = TensorProto.INT32
+    elif is_soft:
+        comp_nodes, comp_inits = _gaussian_mixture_decision_onnx(
+            dist_out, model, reject_threshold)
+        output_dtype = TensorProto.INT64
+    else:
+        proto_labels = _class_labels(model, model.prototype_labels_)
+        initializers.append(
+            oh.make_tensor(
+                'proto_labels', TensorProto.INT64,
+                list(proto_labels.shape), proto_labels.flatten().tolist(),
+            ),
+        )
+        comp_nodes, comp_inits = _wtac_onnx_nodes(dist_out, 'proto_labels')
+        output_dtype = TensorProto.INT64
     all_nodes.extend(comp_nodes)
     initializers.extend(comp_inits)
 
     # --- Build graph ---
     X_input = oh.make_tensor_value_info('X', TensorProto.FLOAT, input_shape)
-    Y_output = oh.make_tensor_value_info(
-        'predictions', TensorProto.INT64, [batch_dim],
-    )
+    outputs = [oh.make_tensor_value_info(
+        'predictions', output_dtype, [batch_dim],
+    )]
+    if reject_threshold is not None:
+        outputs.append(oh.make_tensor_value_info(
+            'confidence', TensorProto.FLOAT, [batch_dim],
+        ))
 
     graph = oh.make_graph(
         all_nodes,
         'prosemble_riemannian_predict',
         [X_input],
-        [Y_output],
+        outputs,
         initializer=initializers,
     )
 
@@ -3028,11 +3219,54 @@ def _identify_distance_fn(model, model_type='supervised') -> str:
     )
 
 
+#: Riemannian models with an ONNX graph. Their subclasses with another
+#: distance (the RiemannianDK* models) are not exported.
+_RIEMANNIAN_EXPORTABLE = (
+    'RiemannianSRNG', 'RiemannianSMNG', 'RiemannianSLNG', 'RiemannianSTNG',
+    'RiemannianRSLVQ', 'RiemannianMRSLVQ', 'OCRiemannianRSLVQ',
+)
+
+
+def _check_riemannian_exportable(model):
+    """Refuse the Riemannian models and manifolds without an ONNX graph."""
+    from prosemble.core.manifolds import SO, Grassmannian, HyperbolicPoincare
+    from prosemble.models.riemannian_matrix_rslvq import RiemannianMRSLVQ
+    from prosemble.models.riemannian_smng import RiemannianSMNG
+
+    model_name = type(model).__name__
+    if model_name not in _RIEMANNIAN_EXPORTABLE:
+        raise NotImplementedError(
+            f"ONNX export is not supported for {model_name}."
+        )
+    manifold = model.manifold
+    manifold_name = type(manifold).__name__
+    if not isinstance(manifold, (SO, Grassmannian, HyperbolicPoincare)):
+        reason = (" Eigendecomposition (eigh) has no ONNX equivalent."
+                  if manifold_name == 'SPD' else "")
+        raise NotImplementedError(
+            f"ONNX export is not supported for Riemannian models on "
+            f"{manifold_name}.{reason}"
+        )
+    tangent_model = isinstance(model, (RiemannianSMNG, RiemannianMRSLVQ))
+    if isinstance(manifold, Grassmannian) and not tangent_model:
+        raise NotImplementedError(
+            f"ONNX export is not supported for {model_name} on the "
+            "Grassmannian. Its geodesic distance needs a singular value "
+            "decomposition, which has no ONNX equivalent."
+        )
+
+
 def _check_model_exportable(model):
     """Check if a model can be exported to ONNX.
 
     Raises NotImplementedError for models that cannot be converted.
     """
+    # Riemannian models: check manifold-specific exportability
+    from prosemble.models.riemannian_srng import RiemannianSRNG
+    if isinstance(model, RiemannianSRNG):
+        _check_riemannian_exportable(model)
+        return
+
     # Soft models classify by the class posterior, summed over the
     # prototypes of a class; the exported graphs use the closest prototype.
     # The Wasserstein soft models (see _wasserstein_offsets) and the
@@ -3045,27 +3279,6 @@ def _check_model_exportable(model):
         raise NotImplementedError(
             f"ONNX export is not yet supported for {type(model).__name__}."
         )
-
-    # Riemannian models: check manifold-specific exportability
-    from prosemble.models.riemannian_srng import RiemannianSRNG
-    if isinstance(model, RiemannianSRNG):
-        from prosemble.core.manifolds import SO, Grassmannian, SPD
-        if isinstance(model.manifold, SPD):
-            raise NotImplementedError(
-                "ONNX export is not supported for Riemannian models with "
-                "SPD(n) manifold. Eigendecomposition (eigh) has no ONNX "
-                "equivalent."
-            )
-        model_name = type(model).__name__
-        if (isinstance(model.manifold, Grassmannian)
-                and model_name == 'RiemannianSRNG'):
-            raise NotImplementedError(
-                "ONNX export is not supported for RiemannianSRNG with "
-                "Grassmannian manifold. SVD-based geodesic distance has "
-                "no ONNX equivalent."
-            )
-        # SO(n) for all 4 models, and Grassmannian for SMNG/SLNG/STNG are OK
-        return
 
     try:
         from prosemble.models.riemannian_neural_gas import RiemannianNeuralGas
@@ -3105,7 +3318,8 @@ def export_onnx(
     (reasoning matrices), PLVQ (Gaussian mixture), encoder models
     (MLP/CNN backbone), Differentiating Kernel models (Gaussian,
     relevance-weighted, and exponential kernels), and Riemannian
-    models on SO(n)/Grassmannian manifolds (see the deployment guide for the list of models).
+    models on SO(n), the Grassmannian and the Poincare ball (see the
+    deployment guide for the list of models).
 
     Parameters
     ----------
@@ -3154,12 +3368,8 @@ def export_onnx(
     # Riemannian models: use dedicated export path
     from prosemble.models.riemannian_srng import RiemannianSRNG
     if isinstance(model, RiemannianSRNG):
-        if reject_threshold is not None:
-            raise ValueError(
-                "reject_threshold is not supported for Riemannian models: "
-                "their exported graph has no confidence output."
-            )
-        return _export_riemannian_onnx(model, batch_size, opset_version, path)
+        return _export_riemannian_onnx(
+            model, batch_size, opset_version, path, reject_threshold)
 
     # Identify model type and distance
     model_type, dist_type = _identify_model_type(model)

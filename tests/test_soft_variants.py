@@ -351,12 +351,3 @@ class TestRiemannianRSLVQ:
         np.testing.assert_array_equal(loaded.predict(X), model.predict(X))
         assert float(loaded.sigma_) == pytest.approx(float(model.sigma_))
         assert loaded.update_rule == 'riemannian'
-
-    def test_onnx_export_is_refused(self):
-        pytest.importorskip('onnx')
-        so = SO(3)
-        X, y = _manifold_data(so)
-        model = RiemannianRSLVQ(manifold=so, max_iter=5)
-        model.fit(X, y)
-        with pytest.raises(NotImplementedError, match='RiemannianRSLVQ'):
-            model.export_onnx()

@@ -563,13 +563,3 @@ class TestRiemannianMatrixModels:
         first = float(model.loss_history_[-1])
         model.fit(X, y, resume=True)
         assert float(model.loss_history_[-1]) <= first + 1e-4
-
-    @pytest.mark.parametrize('cls, local', RIEMANNIAN)
-    def test_onnx_export_is_refused(self, cls, local):
-        pytest.importorskip('onnx')
-        so = SO(3)
-        X, y = _manifold_data(so)
-        model = cls(manifold=so, max_iter=5)
-        model.fit(X, y)
-        with pytest.raises(NotImplementedError, match=cls.__name__):
-            model.export_onnx()

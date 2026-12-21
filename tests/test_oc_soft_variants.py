@@ -578,14 +578,6 @@ class TestRiemannianOneClassModels:
         assert loaded.nu == 0.1 and loaded.n_prototypes == 2
         assert type(loaded.manifold) is type(manifold)
 
-    def test_onnx_export_is_refused(self):
-        pytest.importorskip('onnx')
-        so = SO(3)
-        model = OCRiemannianRSLVQ(manifold=so, max_iter=5)
-        model.fit(_manifold_one_class_data(so)[0])
-        with pytest.raises(NotImplementedError, match='OCRiemannianRSLVQ'):
-            model.export_onnx()
-
 
 class TestStepScale:
     """Prototype steps are relative to the spread of the data."""

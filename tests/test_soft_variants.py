@@ -97,6 +97,21 @@ class TestLikelihoodRatioLoss:
         np.testing.assert_allclose(jnp.exp(log_post), manual, rtol=1e-4)
 
 
+    @pytest.mark.parametrize('offset', [-2000.0, 2000.0])
+    def test_class_posterior_keeps_its_precision_for_large_logits(self, offset):
+        """Calibration with a small temperature gives logits in the
+        thousands; the posterior depends only on their differences."""
+        rng = np.random.default_rng(0)
+        logits = (rng.normal(size=(200, 6)) * 2.0 + offset).astype(np.float32)
+        proto_labels = np.array([0, 0, 1, 1, 2, 2])
+        exact = logits.astype(np.float64)
+        shifted = exact - exact.max(axis=1, keepdims=True)
+        mass = np.exp(shifted)
+        expected = np.stack([mass[:, proto_labels == c].sum(axis=1) for c in range(3)],
+                            axis=1) / mass.sum(axis=1, keepdims=True)
+        log_post = class_log_posterior(jnp.asarray(logits), jnp.asarray(proto_labels), 3)
+        np.testing.assert_allclose(jnp.exp(log_post), expected, atol=2e-6)
+
 # ---------------------------------------------------------------------------
 # Behaviour shared by the Euclidean soft models
 # ---------------------------------------------------------------------------

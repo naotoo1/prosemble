@@ -355,7 +355,18 @@ def class_log_posterior(logits, prototype_labels, n_classes):
     Returns
     -------
     array of shape (n, n_classes)
+
+    Notes
+    -----
+    The posterior does not change when the same constant is subtracted
+    from every logit of a sample. The largest logit is subtracted first:
+    otherwise each log-sum is carried at the magnitude of the logits,
+    and for logits of size 2000, as calibration with a small temperature
+    gives, float32 keeps steps of 1.2e-4 there, which the difference of
+    the two log-sums returns as an error of that size.
     """
+    shift = jax.lax.stop_gradient(jnp.max(logits, axis=1, keepdims=True))
+    logits = logits - jnp.where(jnp.isfinite(shift), shift, 0.0)
     member = prototype_labels[:, None] == jnp.arange(n_classes)[None, :]
     per_class = jax.scipy.special.logsumexp(
         jnp.where(member[None, :, :], logits[:, :, None], -jnp.inf), axis=1)

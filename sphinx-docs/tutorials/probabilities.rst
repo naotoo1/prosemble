@@ -121,5 +121,3 @@ Next steps
 
 * :doc:`/user_guide/probabilities` covers calibration and both kinds of
   rejection in detail.
-* On the 36-dataset :doc:`benchmark </benchmarks/index>`, calibrated
-  :class:`DKLMRSLVQ` shared the lowest calibration error with a tuned SVM.

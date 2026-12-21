@@ -51,11 +51,6 @@ Classification
      - :class:`ImageGLVQ`
      - :class:`ImageGMLVQ`, :class:`ImageCBC`
 
-On 36 tabular datasets (:doc:`/benchmarks/index`), :class:`DKLMRSLVQ` at
-fixed settings was statistically level in accuracy with a random forest and
-gradient boosting, and shared the lowest calibration error with a tuned RBF
-SVM. The tuned SVM was more accurate.
-
 One-class classification and anomaly detection
 ----------------------------------------------
 

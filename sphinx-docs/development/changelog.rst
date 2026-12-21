@@ -833,6 +833,15 @@ Unreleased
 * :doc:`/getting_started/choosing_a_model` names :class:`IRMA` and says
   how to tune, evaluate and compare a model. The start page links to the
   guides on evaluation, studies and reproducibility.
+* :doc:`/getting_started/choosing_a_model` now names every model, family
+  by family, with what each is for and the settings that matter, and says
+  how to run and read an IRMA analysis. A test fails when a model is
+  missing from it. For data with normal samples only, it now points to
+  :class:`OCDKRSLVQ` and :class:`OCWRSLVQ`, as :class:`OCGLVQ` needs
+  labelled outliers. The neural gas guide says that RSLVQ_NG starts as
+  RSLVQ only with a large ``gamma_init``; the clustering guide counts 14
+  fuzzy models and describes ``tipifier`` as the exponent on the
+  typicalities.
 * The training guide described an iteration with ``batch_size`` as one
   batch. It is an epoch: one pass through all batches. The guide now also
   names every option that selects the Python loop.

@@ -1,14 +1,14 @@
 Fuzzy Clustering
 ================
 
-Prosemble provides 15 fuzzy clustering algorithms in JAX, and two hard
+Prosemble provides 14 fuzzy clustering algorithms in JAX, and two hard
 ones (HCM, KMeansPlusPlus). Most train in a compiled ``lax.scan`` loop;
 IPCM, IPCM2, KIPCM and KIPCM2 run a Python loop over a compiled step, and
 every model switches to the Python loop with ``callbacks``, ``patience``,
 ``restore_best`` or ``plot_steps``. The fuzzy models share the ``fit`` /
 ``predict`` / ``predict_proba`` API; for PCM and KPCM ``predict_proba``
-returns typicalities, whose rows do not sum to 1. KMeansPlusPlus has
-``fit`` and ``predict`` only.
+returns typicalities, whose rows do not sum to 1. KMeansPlusPlus has no
+``save``, ``resume`` or ``initial_centroids``.
 
 FCM — Fuzzy C-Means
 -------------------
@@ -157,7 +157,8 @@ the scale :math:`\gamma` of each cluster is computed, first from the
 memberships alone, then from memberships and typicalities. ``max_iter``
 applies to each phase, so the training can run up to twice ``max_iter``
 iterations, and ``n_iter_`` counts those of the first phase only. The
-option ``tipifier`` chooses the typicality function.
+option ``tipifier`` (default 2.0, greater than 1) is the exponent on
+the typicalities, as ``fuzzifier`` is on the memberships.
 
 .. code-block:: python
 
@@ -219,7 +220,7 @@ bandwidth. Smaller sigma = sharper kernel (more local), larger sigma = smoother.
 Common Patterns
 ---------------
 
-The patterns below hold for the 15 fuzzy models; KMeansPlusPlus takes
+The patterns below hold for the 14 fuzzy models; KMeansPlusPlus takes
 neither ``resume`` nor ``initial_centroids``.
 
 **Resume training:**

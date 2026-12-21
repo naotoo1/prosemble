@@ -314,8 +314,10 @@ large :math:`\gamma` all ranks weigh the same and the cost is the RSLVQ
 cost. With a small :math:`\gamma` the weight sits on the nearest prototype
 alone: a sample whose nearest prototype carries its class costs nothing,
 and any other sample pulls its closest correct prototype and pushes the
-nearest one. Training therefore starts as RSLVQ and ends with updates
-from the misclassified samples only.
+nearest one. With a large ``gamma_init`` training therefore starts as
+RSLVQ and ends with updates from the misclassified samples only. At the
+default ``gamma_init`` (half the largest number of prototypes per class)
+the nearest prototypes carry most of the weight from the start.
 
 **RSLVQ_NG** — Euclidean distance (base variant):
 

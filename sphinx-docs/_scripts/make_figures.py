@@ -1077,6 +1077,175 @@ def storage():
         _save(fig, 'tutorial-storage', theme)
 
 
+# ------------------------------------------------- tutorial: IRMA on time series
+def _ucr(name):
+    import importlib.util
+    run_py = pathlib.Path(__file__).resolve().parents[2] / 'benchmarks' / 'time_series' / 'run.py'
+    spec = importlib.util.spec_from_file_location('ucr_benchmark', run_py)
+    ucr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ucr)
+    return ucr.load(name)
+
+
+def _kde(values, grid):
+    """Gaussian kernel density with the normal-reference bandwidth of the values."""
+    width = 1.06 * max(values.std(), 1e-3) * len(values) ** (-1 / 5)
+    z = (grid[:, None] - values[None, :]) / width
+    return np.exp(-0.5 * z ** 2).sum(1) / (len(values) * width * np.sqrt(2 * np.pi))
+
+
+def irma_timeseries():
+    from prosemble.core.pipeline import StandardScaler
+    from prosemble.models import IRMA
+
+    X_train, y_train, X_test, y_test = _ucr('Trace')
+    X = np.vstack([X_train, X_test]); y = np.concatenate([y_train, y_test])
+    K, T, n_seg = 4, X.shape[1], 25
+    edges = np.linspace(0, T, n_seg + 1).astype(int)
+    centres = (edges[:-1] + edges[1:] - 1) / 2
+    segments = np.stack([X[:, a:b].mean(1) for a, b in zip(edges[:-1], edges[1:])], 1)
+    scaler = StandardScaler().fit(jnp.asarray(segments, dtype=jnp.float32))
+    Z = np.asarray(scaler.transform(jnp.asarray(segments, dtype=jnp.float32)))
+    sd = segments.std(0)
+
+    model = IRMA(max_rounds=n_seg, n_prototypes_per_class=3, random_seed=0).fit(jnp.asarray(Z), jnp.asarray(y))
+    acc = np.asarray(model.round_accuracies_); pv = np.asarray(model.round_p_values_)
+    V = np.asarray(model.directions_); P = np.asarray(model.round_prototypes_)
+    R = np.asarray(model.round_relevances_); Rs = np.asarray(model.round_relevances_std_)
+    L = np.asarray(model.prototype_labels_); comb = float(model.combined_accuracy_)
+    span = lambda i: f'{edges[i]}–{edges[i + 1] - 1}'
+    print(f'  Trace: {len(X)} series; rounds {len(acc)}; accuracies {np.round(acc, 3)}; largest p {pv.max():.2g}; combined {comb:.3f}')
+    print('  directions orthogonal:', np.allclose(V @ V.T, np.eye(len(V)), atol=1e-5))
+    between = np.mean([np.linalg.norm(P[0][i] - P[0][j]) for i in range(len(L)) for j in range(len(L)) if L[i] != L[j]])
+    for k in range(1, 4):
+        print(f'  prototypes, round {k + 1} against round 1: mean shift {np.linalg.norm(P[k] - P[0], axis=1).mean():.2f}; between classes {between:.2f}')
+
+    SHOW = 4
+    summaries = []
+    for k in range(SHOW):
+        v = V[k] * np.sign(V[k][np.argmax(np.abs(V[k]))])
+        proj = Z @ v
+        clear, partly = [], []
+        for i in range(K):
+            for j in range(i + 1, K):
+                a, b = proj[y == i], proj[y == j]
+                sep = abs(a.mean() - b.mean()) / np.sqrt((a.var() + b.var()) / 2)
+                (clear if sep >= 2 else partly if sep >= 1 else []).append(f'{i + 1}–{j + 1}')
+        top = np.sort(np.argsort(R[k])[::-1][:3])
+        summaries.append((clear, partly, top))
+        print(f'  round {k + 1}: acc {acc[k]:.3f}, p {pv[k]:.2g}; top steps {[span(i) for i in top]} '
+              f'({[round(100 * R[k][i] / R[k].sum()) for i in top]} %); clear {clear}; partly {partly}; '
+              f'class positions {[round(float(proj[y == c].mean()), 2) for c in range(K)]}')
+        if k == 0:
+            for i in top:
+                print(f'    steps {span(i)}: class means {[round(float(segments[y == c, i].mean()), 2) for c in range(K)]}')
+
+    xt = [0, 69, 137, 206, 274]; barw = 0.85 * (edges[1] - edges[0])
+    for theme in THEMES:
+        t = _style(theme)
+        fig = plt.figure(figsize=(19, 4.4 * SHOW + 2.9))
+        subs = fig.subfigures(SHOW + 1, 1, hspace=0.02, height_ratios=[4.4] * SHOW + [2.9])
+        for k in range(SHOW):
+            sf = subs[k]
+            gs = sf.add_gridspec(2, K + 2, width_ratios=[2.6] * K + [2.6, 1.6],
+                                 height_ratios=[1.35, 1], hspace=0.55, wspace=0.14)
+            v = V[k] * np.sign(V[k][np.argmax(np.abs(V[k]))])
+            seen = (Z @ v)[:, None] * v[None, :] * sd           # the series as the round sees them
+            seen_p = (P[k] @ v)[:, None] * v[None, :] * sd      # the prototypes, the same way
+            lim = 1.1 * np.abs(seen).max()
+            for c in range(K):
+                ax = sf.add_subplot(gs[0, c])
+                for s in seen[y == c][:25]:
+                    ax.plot(centres, s, color=t['muted'], lw=0.6, alpha=0.35)
+                for q in seen_p[L == c]:
+                    ax.plot(centres, q, color=t['classes'][c], lw=2.2, ls=(0, (4, 2.5)))
+                ax.axhline(0, color=t['muted'], lw=0.6)
+                ax.set_xticks([]); ax.set_xlim(0, T - 1); ax.set_ylim(-lim, lim)
+                ax.set_title(f'class {c + 1}', fontsize=10.5)
+                if c:
+                    ax.set_yticks([]); ax.spines['left'].set_visible(False)
+                if k == 0 and c == K - 1:
+                    ax.legend(handles=[plt.Line2D([], [], color=t['muted'], lw=0.8, alpha=0.6, label='series, as the round sees them'),
+                                       plt.Line2D([], [], color=t['classes'][3], lw=2.2, ls=(0, (4, 2.5)),
+                                                  label='prototypes, as the round sees them')],
+                              loc='upper left', fontsize=7.5)
+            ax = sf.add_subplot(gs[0, K])
+            proj = Z @ v; grid = np.linspace(proj.min() - 0.3, proj.max() + 0.3, 600); top = 0
+            for c in range(K):
+                d = _kde(proj[y == c], grid); top = max(top, d.max())
+                ax.fill_between(grid, d, color=t['classes'][c], alpha=0.25, lw=0)
+                ax.plot(grid, d, color=t['classes'][c], lw=1.6)
+            pp = P[k] @ v
+            for c in range(K):
+                ax.plot(pp[L == c], np.full(np.sum(L == c), -0.07 * top), '|', ms=10, mew=2.2,
+                        color=t['classes'][c], clip_on=False)
+            ax.set_ylim(-0.12 * top, 1.05 * top); ax.set_yticks([]); ax.spines['left'].set_visible(False)
+            ax.set_title('classes along the direction (ticks: prototypes)', fontsize=10)
+            ax = sf.add_subplot(gs[0, K + 1])
+            ax.axvline(1 / K, color=t['muted'], lw=0.8, ls=':')
+            ax.hlines(0.42, 1 / K, acc[k], color=t['muted'], lw=1.4)
+            ax.plot([acc[k]], [0.42], 'o', ms=8, color=t['fg'])
+            ax.text(acc[k], 0.58, f'{acc[k]:.2f}', ha='center', va='bottom', fontsize=10, fontweight='bold')
+            ax.text(1 / K + 0.02, 0.1, 'p < 10⁻⁶' if pv[k] < 1e-6 else f'p = {pv[k]:.1g}', fontsize=8.5, color=t['muted'])
+            ax.set_xlim(0.18, 1.04); ax.set_ylim(0, 1); ax.set_yticks([]); ax.spines['left'].set_visible(False)
+            ax.set_xticks([1 / K, 1.0]); ax.set_xticklabels(['chance', '1']); ax.set_title('balanced accuracy', fontsize=10)
+            ax = sf.add_subplot(gs[1, 0:2])
+            share, spread = 100 * R[k] / R[k].sum(), 100 * Rs[k] / R[k].sum()
+            ax.bar(centres, share, width=barw, color=t['fg'], lw=0)
+            ax.errorbar(centres, share, yerr=spread, fmt='none', ecolor=t['muted'], lw=0.9)
+            ax.set_xlim(0, T - 1); ax.set_xticks(xt); ax.set_xlabel('time step', fontsize=9)
+            ax.set_ylim(0, max(10, (share + spread).max() * 1.1))
+            ax.set_title('relevance of each segment in this round (%)', fontsize=10)
+            ax = sf.add_subplot(gs[1, 2:4])
+            ax.bar(centres, v, width=barw, color=[t['fg'] if w > 0 else t['muted'] for w in v], lw=0)
+            ax.axhline(0, color=t['muted'], lw=0.8)
+            ax.set_xlim(0, T - 1); ax.set_xticks(xt); ax.set_ylim(-0.85, 0.85); ax.set_xlabel('time step', fontsize=9)
+            ax.set_title('direction of this round (signed weights), blocked in the next rounds', fontsize=10)
+            clear, partly, top3 = summaries[k]
+            ax = sf.add_subplot(gs[1, 4:6]); ax.axis('off')
+            ax.text(0.0, 0.95, 'What this round found', fontsize=10.5, fontweight='bold', va='top', color=t['fg'])
+            ax.text(0.0, 0.72, f'• class pairs told apart clearly: {", ".join(clear) or "none"}\n'
+                               f'   partly: {", ".join(partly) or "none"}', fontsize=9.5, va='top', color=t['fg'])
+            ax.text(0.0, 0.40, '• relies mostly on time steps\n   ' + ', '.join(span(i) for i in top3),
+                    fontsize=9.5, va='top', color=t['fg'])
+            ax.text(0.0, 0.08, f'• right {100 * acc[k]:.0f} % of the time on unseen series\n'
+                               f'   (balanced; chance {100 / K:.0f} %)', fontsize=9.5, va='top', color=t['fg'])
+            blocked = ('nothing blocked' if k == 0 else 'direction of round 1 blocked' if k == 1
+                       else f'directions of rounds 1–{k} blocked')
+            sf.suptitle(f'Round {k + 1}  ·  {blocked}', x=0.01, ha='left', fontsize=11.5, fontweight='bold', color=t['fg'])
+            sf.subplots_adjust(left=0.035, right=0.995, top=0.88, bottom=0.1)
+        sf = subs[-1]
+        ax_r, ax_s = sf.subplots(1, 2, gridspec_kw=dict(width_ratios=[5.2, 5.3]))
+        rel, rs = np.asarray(model.relevances_), np.asarray(model.relevances_std_)
+        ax_r.bar(centres, 100 * rel / rel.sum(), width=barw, color=t['fg'], lw=0)
+        ax_r.errorbar(centres, 100 * rel / rel.sum(), yerr=100 * rs / rel.sum(), fmt='none', ecolor=t['muted'], lw=0.9)
+        ax_r.set_xlim(0, T - 1); ax_r.set_xticks(xt); ax_r.set_xlabel('time step')
+        ax_r.set_title('relevance of each segment, all rounds together (%)', fontsize=10)
+        rounds = np.arange(1, len(acc) + 1)
+        ax_s.axhline(1 / K, color=t['muted'], lw=0.8, ls=':')
+        ax_s.text(0.6, 1 / K + 0.02, 'chance', va='bottom', fontsize=8.5, color=t['muted'])
+        ax_s.plot(rounds, acc, color=t['fg'], lw=1.4, marker='o', ms=5)
+        ax_s.axhline(comb, color=t['classes'][0], lw=1.2, ls='--')
+        ax_s.text(len(acc) + 0.4, comb, f'all rounds\ncombined: {comb:.2f}', va='center', fontsize=8.5, color=t['classes'][0])
+        ax_s.set_ylim(0, 1.02); ax_s.set_xlim(0.5, len(acc) + 2.6); ax_s.set_xticks(rounds); ax_s.set_xlabel('round')
+        ax_s.set_title(f'balanced accuracy of every round ({len(acc)} rounds)', fontsize=10)
+        sf.suptitle('All rounds', x=0.01, ha='left', fontsize=11.5, fontweight='bold', color=t['fg'])
+        sf.subplots_adjust(left=0.035, right=0.995, top=0.8, bottom=0.2, wspace=0.14)
+        fig.savefig(OUT / f'tutorial-irma-timeseries-{theme}.png', dpi=110, bbox_inches='tight')
+        plt.close(fig)
+        print('  wrote', f'tutorial-irma-timeseries-{theme}.png')
+        # gallery thumbnail: the classes along the direction of round 1
+        fig, ax = plt.subplots(figsize=(3.4, 2.9))
+        v = V[0] * np.sign(V[0][np.argmax(np.abs(V[0]))]); proj = Z @ v
+        grid = np.linspace(proj.min() - 0.3, proj.max() + 0.3, 600)
+        for c in range(K):
+            d = _kde(proj[y == c], grid)
+            ax.fill_between(grid, d, color=t['classes'][c], alpha=0.25, lw=0); ax.plot(grid, d, color=t['classes'][c], lw=1.6)
+        ax.set_yticks([]); ax.spines['left'].set_visible(False); ax.set_xlabel('position along the direction of round 1')
+        fig.tight_layout()
+        _save(fig, 'thumb-irma-timeseries', theme)
+
+
 # ------------------------------------------------- gallery thumbnails (crops)
 def thumbnails():
     """One panel of each multi-panel tutorial figure, for the gallery."""
@@ -1099,7 +1268,8 @@ FIGURES = {'hero': hero, 'wine': wine, 'calibration': calibration, 'anomaly': an
            'clustering': clustering, 'topology': topology, 'timeseries': timeseries,
            'covariance': covariance, 'subspaces': subspaces, 'rotations': rotations,
            'hyperbolic': hyperbolic, 'irma': irma, 'directions': directions,
-           'evaluation': evaluation, 'storage': storage, 'thumbnails': thumbnails}
+           'evaluation': evaluation, 'storage': storage, 'irma_timeseries': irma_timeseries,
+           'thumbnails': thumbnails}
 
 if __name__ == '__main__':
     for name in sys.argv[1:] or FIGURES:

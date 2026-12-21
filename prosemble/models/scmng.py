@@ -240,8 +240,7 @@ class SCMNG(SupervisedPrototypeModel):
         mu = glvq_mu(distances, dm[:, None])  # (n, p)
 
         # 7. Apply transfer function
-        from prosemble.core.activations import sigmoid_beta
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)  # (n, p)
 
         # 8. Rank-weighted sum over same-class prototypes, then mean over samples

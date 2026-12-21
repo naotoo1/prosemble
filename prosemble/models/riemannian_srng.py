@@ -16,7 +16,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel, SupervisedState
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.manifolds import SO, SPD, Grassmannian, HyperbolicPoincare
 from prosemble.core.protocols import Manifold
 from prosemble.core.losses import glvq_mu
@@ -808,7 +807,7 @@ class RiemannianSRNG(SupervisedPrototypeModel):
         mu = glvq_mu(distances, dm[:, None])
 
         # 7. Transfer function
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
 
         # 8. Rank-weighted sum

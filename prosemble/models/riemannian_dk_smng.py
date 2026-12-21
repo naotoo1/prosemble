@@ -23,7 +23,6 @@ import numpy as np
 
 from prosemble.models.riemannian_smng import RiemannianSMNG
 from prosemble.models.prototype_base import SupervisedState
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
 from prosemble.core.losses import glvq_mu
@@ -298,7 +297,7 @@ class RiemannianDKSMNG(GaussianKernelWinnerMixin, RiemannianSMNG):
 
         mu = glvq_mu(distances, dm[:, None])
 
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
 
         weighted_cost = jnp.sum(h_normalized * cost, axis=1)

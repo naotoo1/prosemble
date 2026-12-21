@@ -2213,7 +2213,7 @@ class TestWassersteinExport:
     metric distance and reproduces predict, the reject option and, for
     the soft models, the learned width and the calibration."""
 
-    @pytest.fixture(scope='class')
+    @pytest.fixture
     def iris(self):
         from sklearn.datasets import load_iris
         X, y = load_iris(return_X_y=True)
@@ -2278,7 +2278,7 @@ class TestKernelSoftExport:
     mapped or locally mapped difference, the nearest prototype on the
     kernel exponent, the posterior on the kernel distance."""
 
-    @pytest.fixture(scope='class')
+    @pytest.fixture
     def iris(self):
         from sklearn.datasets import load_iris
         X, y = load_iris(return_X_y=True)

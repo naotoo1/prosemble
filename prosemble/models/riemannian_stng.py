@@ -12,7 +12,6 @@ import numpy as np
 
 from prosemble.models.riemannian_smng import RiemannianSMNG
 from prosemble.models.prototype_base import SupervisedState
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
 from prosemble.core.manifolds import HyperbolicPoincare
@@ -294,7 +293,7 @@ class RiemannianSTNG(RiemannianSMNG):
 
         mu = glvq_mu(distances, dm[:, None])
 
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
 
         weighted_cost = jnp.sum(h_normalized * cost, axis=1)

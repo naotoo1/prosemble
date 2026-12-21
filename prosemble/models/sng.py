@@ -237,8 +237,7 @@ class SNG(SupervisedPrototypeModel):
         mu = glvq_mu(distances, dm[:, None])  # (n, p)
 
         # Transfer function
-        from prosemble.core.activations import sigmoid_beta
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)  # (n, p)
 
         # Rank-weighted sum

@@ -747,9 +747,7 @@ class TestOneClass:
                                                  (np.asarray(first.predict(X)) != 5).astype(int))[0]
         assert accuracy > 0.6
 
-    def test_save_load_clone_and_onnx(self, one_class, tmp_path):
-        from prosemble.core.onnx_export import export_onnx
-        import onnxruntime
+    def test_save_load_and_clone(self, one_class, tmp_path):
         X, y, model = one_class
         path = str(tmp_path / 'oc.npz')
         model.save(path)
@@ -762,6 +760,12 @@ class TestOneClass:
         copy = clone(model)
         assert type(copy) is type(model) and copy.get_params() == model.get_params()
         assert copy.n_prototypes == 1 and repr(copy).startswith('IRMA(estimator=OCGMLVQ(')
+
+    def test_onnx(self, one_class, tmp_path):
+        pytest.importorskip('onnx')
+        onnxruntime = pytest.importorskip('onnxruntime')
+        from prosemble.core.onnx_export import export_onnx
+        X, _, model = one_class
         export_onnx(model, path=str(tmp_path / 'oc.onnx'), batch_size=len(X))
         session = onnxruntime.InferenceSession(str(tmp_path / 'oc.onnx'))
         labels = session.run(None, {session.get_inputs()[0].name: X})[0]

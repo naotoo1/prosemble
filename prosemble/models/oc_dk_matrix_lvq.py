@@ -28,7 +28,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.oc_glvq import OCGLVQ, _voronoi_mean_distances, _init_radii
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.kernel import exponential_kernel_distance_squared
 from prosemble.core.losses import glvq_mu
@@ -234,7 +233,7 @@ class OCDKGMLVQ(OCGLVQ):
         s = jnp.where(y == self._target_label, 1.0, -1.0)
         mu = s * glvq_mu(d_nearest, theta_nearest)
 
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         return jnp.mean(transfer(mu + self.margin, self.beta))
 
     def _extract_results(self, params, proto_labels, loss_history, n_iter,

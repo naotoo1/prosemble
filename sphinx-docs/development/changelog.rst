@@ -191,6 +191,14 @@ Unreleased
   targets are accepted on iris and digits (0 % before), 84 to 92 % on
   wine and breast cancer, at an AUROC of 0.992 to 1.000. Models fitted
   without labelled outliers do not change.
+* The class posteriors of the soft models (``predict_proba``,
+  ``predict_with_rejection`` and ``class_log_posterior``) lost precision
+  for large logits, as calibration with a small temperature gives: with
+  logits of size 2000 they were up to 9e-5 away from the exact value.
+  The largest logit of each sample is now subtracted first, which does
+  not change the posterior; the error is below 2e-6 there, and about
+  1e-7 on the calibrated models of the iris and wine data, where it was
+  about 1e-6.
 * ``optimizer='lbfgs'`` failed in every training loop, because its line
   search needs the loss and a way to evaluate it, which the update was
   not given. It now trains, also with ``freeze_params``, where the frozen

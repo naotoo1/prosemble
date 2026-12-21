@@ -144,6 +144,12 @@ class OCMRSLVQ_NG(OCRSLVQNGMixin, OCMRSLVQ):
         Master weights stay in float32; forward/backward pass runs in lower
         precision for ~2x speed and ~half memory on GPU. Float16 uses static
         loss scaling to prevent gradient underflow. Default: None (disabled).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------
@@ -268,6 +274,12 @@ class OCLMRSLVQ_NG(OCRSLVQNGMixin, OCLMRSLVQ):
         Master weights stay in float32; forward/backward pass runs in lower
         precision for ~2x speed and ~half memory on GPU. Float16 uses static
         loss scaling to prevent gradient underflow. Default: None (disabled).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------

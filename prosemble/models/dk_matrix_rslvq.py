@@ -81,6 +81,12 @@ class DKMRSLVQ(SoftMetricMixin, DKRSLVQ):
         'median' (default), 'mean' or a number.
     sigma_min : float
         Lower bound for the kernel bandwidths. Default: 1e-3.
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------
@@ -112,7 +118,7 @@ class DKMRSLVQ(SoftMetricMixin, DKRSLVQ):
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
                  gradient_checkpointing=False, devices=None,
-                 decision_rule='posterior'):
+                 decision_rule='posterior', normalize_metric=False):
         super().__init__(
             sigma=sigma, adapt_sigma=adapt_sigma,
             rejection_confidence=rejection_confidence,
@@ -132,6 +138,7 @@ class DKMRSLVQ(SoftMetricMixin, DKRSLVQ):
             gradient_checkpointing=gradient_checkpointing, devices=devices, decision_rule=decision_rule,
         )
         self._setup_metric(latent_dim, matrix_lr_ratio)
+        self.normalize_metric = normalize_metric
 
     def _params_kernel_exponent(self, params, X):
         bandwidths = jnp.maximum(params['sigmas'], self.sigma_min)
@@ -169,6 +176,12 @@ class DKLMRSLVQ(DKMRSLVQ):
     latent_dim : int, optional
         Number of columns of each :math:`\\Omega_k`. Default: the number
         of features.
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------

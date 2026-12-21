@@ -148,6 +148,12 @@ class OCMRSLVQ(OCGLVQ):
         along the batch dimension; params and optimizer state are replicated.
         When using mini-batch training, ``batch_size`` must be divisible by
         the number of devices. Default: None (single-device).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------
@@ -168,7 +174,8 @@ class OCMRSLVQ(OCGLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 normalize_metric=False):
         super().__init__(
             n_prototypes=n_prototypes, target_label=target_label,
             beta=beta, max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -188,6 +195,7 @@ class OCMRSLVQ(OCGLVQ):
         self.sigma = sigma
         self.latent_dim = latent_dim
         self.omega_ = None
+        self.normalize_metric = normalize_metric
 
     def _get_resume_params(self, params):
         params = super()._get_resume_params(params)
@@ -428,6 +436,12 @@ class OCLMRSLVQ(OCGLVQ):
         along the batch dimension; params and optimizer state are replicated.
         When using mini-batch training, ``batch_size`` must be divisible by
         the number of devices. Default: None (single-device).
+    normalize_metric : bool
+        If True, each matrix is rescaled after every update so that the sum
+        of its squared entries, the trace of the matrix of the distance,
+        stays at min(rows, columns), its value for the identity matrix the
+        training starts from. The training then changes only the shape of
+        the distance, not its overall scale. Default: False.
 
     Attributes
     ----------
@@ -448,7 +462,8 @@ class OCLMRSLVQ(OCGLVQ):
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None,
                  mixed_precision=None,
-                 gradient_checkpointing=False, devices=None):
+                 gradient_checkpointing=False, devices=None,
+                 normalize_metric=False):
         super().__init__(
             n_prototypes=n_prototypes, target_label=target_label,
             beta=beta, max_iter=max_iter, lr=lr, epsilon=epsilon,
@@ -468,6 +483,7 @@ class OCLMRSLVQ(OCGLVQ):
         self.sigma = sigma
         self.latent_dim = latent_dim
         self.omegas_ = None
+        self.normalize_metric = normalize_metric
 
     def _get_resume_params(self, params):
         params = super()._get_resume_params(params)

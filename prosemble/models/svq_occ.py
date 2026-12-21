@@ -43,11 +43,14 @@ References
        Learning Using Local Representations. IEEE WSOM+ 2022.
 """
 
+import warnings
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
+from prosemble.core.input_checks import caller_stacklevel
 from prosemble.core.initializers import stratified_selection_init
 
 
@@ -253,6 +256,32 @@ class SVQOCC(SupervisedPrototypeModel):
             self.freeze_params = ['lambda_ng']
         elif 'lambda_ng' not in self.freeze_params:
             self.freeze_params = list(self.freeze_params) + ['lambda_ng']
+
+    def _check_training_labels(self, y, resume):
+        """Warn when ``y`` holds no outliers.
+
+        Only outliers tell the classification cost where to place the
+        thresholds. Without them the contrastive cost does not change at
+        all, the other costs let the thresholds grow, and a learned metric
+        can adapt until outliers are accepted as well.
+        """
+        if self.target_label is not None:
+            target = int(self.target_label)
+        elif resume and self._target_label is not None:
+            target = self._target_label
+        else:
+            classes, counts = np.unique(np.asarray(y), return_counts=True)
+            target = int(classes[np.argmax(counts)])
+        if not bool(jnp.any(y != target)):
+            warnings.warn(
+                f"{type(self).__name__}: y holds no outliers (every sample has "
+                f"the target label {target}). Only outliers place the "
+                f"thresholds: without them the thresholds are not fitted to a "
+                f"boundary, and a learned metric (SVQOCC_R, SVQOCC_M, "
+                f"SVQOCC_LM, SVQOCC_T) can adapt until outliers are accepted "
+                f"as well. Give labelled outliers, or use OCDKRSLVQ or "
+                f"OCWRSLVQ, which learn from normal samples only.",
+                UserWarning, stacklevel=caller_stacklevel())
 
     def _get_resume_params(self, params):
         params['thetas'] = self.thetas_

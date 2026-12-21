@@ -389,3 +389,47 @@ class TestSVQOCCTResume:
         n_before = model.n_iter_
         model.partial_fit(X, y)
         assert model.n_iter_ == n_before + 1
+
+
+class TestNoOutliers:
+    """Only outliers place the thresholds: without them, warn."""
+
+    NAMES = ['SVQOCC', 'SVQOCC_R', 'SVQOCC_M', 'SVQOCC_LM', 'SVQOCC_T']
+
+    @staticmethod
+    def _data():
+        rng = np.random.default_rng(0)
+        X = np.vstack([rng.normal(size=(40, 4)), rng.normal(size=(20, 4)) + 3.0])
+        return X.astype(np.float32), np.repeat([0, 1], [40, 20])
+
+    @staticmethod
+    def _warnings(fit):
+        import warnings
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter('always')
+            fit()
+        return [w for w in record if 'no outliers' in str(w.message)]
+
+    @pytest.mark.parametrize('name', NAMES)
+    def test_warns_without_outliers_at_the_callers_line(self, name):
+        import prosemble.models as models
+        cls = getattr(models, name)
+        X, y = self._data()
+        found = self._warnings(
+            lambda: cls(n_prototypes=2, max_iter=1).fit(X[y == 0], y[y == 0]))
+        assert len(found) == 1
+        assert found[0].filename == __file__
+        assert not self._warnings(lambda: cls(n_prototypes=2, max_iter=1).fit(X, y))
+
+    def test_resume_and_target_label(self):
+        from prosemble.models import SVQOCC
+        X, y = self._data()
+        model = SVQOCC(n_prototypes=2, max_iter=1).fit(X, y)
+        assert len(self._warnings(
+            lambda: model.fit(X[y == 0], y[y == 0], resume=True))) == 1
+        # On resume the fitted target counts, not the majority of the new y
+        assert not self._warnings(
+            lambda: model.fit(X[y == 1], y[y == 1], resume=True))
+        assert len(self._warnings(
+            lambda: SVQOCC(n_prototypes=2, max_iter=1, target_label=1).fit(
+                X, np.ones_like(y)))) == 1

@@ -176,9 +176,13 @@ Unreleased
   Gaussian data, 12 of the 22 accepted all of a far-away outlier group).
   The warning names OCDKRSLVQ and OCWRSLVQ, which learn from normal
   samples alone.
-* The warning that ``beta`` has no effect, and the new one above, point
-  at the user's call to ``fit``; the ``beta`` warning pointed at a
-  line inside prosemble.
+* SVQOCC, SVQOCC_R, SVQOCC_M, SVQOCC_LM and SVQOCC_T warn as well when
+  ``y`` holds no outliers. Without them the thresholds are not fitted to a
+  boundary, and the variants with a learned metric came to accept most or
+  all of a far-away outlier group.
+* The warning that ``beta`` has no effect, and the no-outlier warnings
+  above, point at the user's call to ``fit``; the ``beta`` warning
+  pointed at a line inside prosemble.
 * :class:`MedianLVQ` is trained by the generalised EM scheme of its
   papers (Nebel and Villmann). It maximises a smooth count of correctly
   classified samples, and a prototype moves only when the move raises

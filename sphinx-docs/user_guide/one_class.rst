@@ -449,6 +449,16 @@ Total loss: :math:`E = \alpha \cdot R + (1 - \alpha) \cdot C`
 - ``'student_t'`` — :math:`p_k \propto (1 + d_k / \nu)^{-(\nu+1)/2}`
 - ``'uniform'`` — :math:`p_k = 1/K`
 
+SVQ-OCC and its variants need labelled outliers in ``y`` as well: only
+outliers tell the classification cost where to place the thresholds.
+Without them the contrastive cost does not change at all, so the
+thresholds keep their start values, and the other costs let them grow.
+The variants with a learned metric then adapt it until outliers are
+accepted too: on 4-D Gaussian data with a far-away outlier group left out
+of training, SVQOCC_M and SVQOCC_LM came to accept all of the group, and
+SVQOCC_R and SVQOCC_T up to 80 % and 93 % of it after 3000 steps.
+``fit`` warns when ``y`` holds no outliers.
+
 SVQ-OCC Metric Variants
 ~~~~~~~~~~~~~~~~~~~~~~~
 

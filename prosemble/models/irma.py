@@ -42,6 +42,7 @@ import numpy as np
 from scipy import stats
 
 from prosemble.models.matrix_lvq import GMLVQ
+from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.models.oc_glvq import _init_radii, _voronoi_mean_distances
 from prosemble.models.oc_gmlvq import OCGMLVQ
 
@@ -153,6 +154,10 @@ class _ProjectedMetric:
     _projector = None
     _scales_metric = False
 
+    def _warn_if_beta_is_ignored(self):
+        # An internal model of IRMA: IRMA warns once, before its rounds
+        pass
+
     def _init_state(self, X, y, key):
         state, params, proto_labels = super()._init_state(X, y, key)
         params['projector'] = self._projector
@@ -183,6 +188,10 @@ class _FixedMetric:
 
     _fixed_omega = None
     _scales_metric = False
+
+    def _warn_if_beta_is_ignored(self):
+        # An internal model of IRMA: IRMA warns once, before its rounds
+        pass
 
     def _init_state(self, X, y, key):
         state, params, proto_labels = super()._init_state(X, y, key)
@@ -373,6 +382,8 @@ class _IteratedRelevance:
         """
         if resume and initial_directions is not None:
             raise ValueError("Cannot use both resume=True and initial_directions")
+        # Once for the rounds, the folds and the final classifier together
+        SupervisedPrototypeModel._warn_if_beta_is_ignored(self)
         if not resume:
             X_ = np.asarray(X, dtype=np.float32)
             self._find_directions(X_, np.asarray(y),

@@ -57,9 +57,15 @@ SCAN_CLASSES = [FCM, PCM, FPCM, PFCM, AFCM, HCM, KFCM, KPCM, KFPCM, KPFCM, KAFCM
 
 @pytest.mark.parametrize('cls', SCAN_CLASSES)
 def test_compiled_loop_ends_where_the_python_loop_ends(cls, blobs):
-    compiled = cls(n_clusters=2, max_iter=60).fit(blobs)
+    # With epsilon 1e-3 every model stops before max_iter, and the centroid
+    # changes of the steps around the stop are at least 8e-6 away from
+    # epsilon. With the default 1e-5 some came within float32 rounding of it
+    # (PFCM's sixth step: 0.905 epsilon with jax 0.12.1, 1.01 with 0.12.2),
+    # so the two loops could stop one step apart.
+    settings = dict(n_clusters=2, max_iter=60, epsilon=1e-3)
+    compiled = cls(**settings).fit(blobs)
     # patience selects the Python loop; 60 epochs of patience never end it
-    python = cls(n_clusters=2, max_iter=60, patience=60).fit(blobs)
+    python = cls(**settings, patience=60).fit(blobs)
 
     assert int(compiled.n_iter_) == int(python.n_iter_)
     np.testing.assert_allclose(compiled.centroids_, python.centroids_, atol=1e-5)

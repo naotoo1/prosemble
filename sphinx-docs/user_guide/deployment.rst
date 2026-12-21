@@ -430,6 +430,7 @@ Supported Models
      - 2
      - CBC, ImageCBC
    * - Riemannian distance: chordal on SO(n), geodesic in the Poincare ball
+       and on SPD(2), SPD(3)
      - 1
      - RiemannianSRNG
    * - Riemannian tangent-space metric: SO(n), Grassmannian, Poincare ball
@@ -508,6 +509,10 @@ Distance Functions in ONNX
    * - Poincare ball geodesic
      - :math:`\operatorname{arcosh}(1 + 2\|x - w\|^2 / ((1 - \|x\|^2)(1 - \|w\|^2)))`, squared
      - RiemannianSRNG, RiemannianRSLVQ, OCRiemannianRSLVQ
+   * - SPD(2), SPD(3) affine-invariant
+     - :math:`\sum_i \log^2 \lambda_i(W^{-1/2} X W^{-1/2})`, with :math:`W^{-1/2}`
+       computed at export and the eigenvalues in closed form
+     - RiemannianSRNG, RiemannianRSLVQ, OCRiemannianRSLVQ
    * - SO(2), SO(3) Tangent (exact)
      - Skew-symmetric part scaled by angle / sin(angle), from the trace + metric adaptation
      - RiemannianSMNG/SLNG/STNG and RiemannianMRSLVQ (SO), default ``log_map='exact'``
@@ -533,6 +538,24 @@ coordinates in the orthonormal frame, :math:`W^\top \operatorname{Log}_W(X) / \s
 (``tangent_norm='manifold'`` and RiemannianMRSLVQ); in the Poincare ball
 the coordinates are the tangent vector times :math:`2 / (1 - \|W\|^2)`.
 The graph follows the setting the model was trained with.
+
+On SPD(3) the eigenvalues of the symmetric matrix
+:math:`M = W^{-1/2} X W^{-1/2}` come from the trigonometric formula for
+the roots of its characteristic polynomial, with the invariants computed
+as Habera and Zilian [HZ2026]_ propose, so that the formula stays accurate
+when eigenvalues nearly coincide, which is the case for a sample close to
+a prototype. In their discriminant formula (Algorithm 8) the term
+:math:`r_{10}` must read :math:`M_{01} d_1 d_2 + M_{02} M_{21} d_2 +
+M_{01} M_{02} M_{20} - M_{01}^2 M_{10}`: with the minus sign printed
+before :math:`M_{02} M_{21} d_2` the sum differs from
+:math:`4 J_2^3 - 27 J_3^2`. The triple angle is taken in :math:`[0, \pi]`,
+the range of the arccos in their Eq. (3). On data from the tests the
+exported distances agree with float64 eigenvalues to a relative 1e-4,
+as closely as the model's own float32 distances do.
+
+.. [HZ2026] M. Habera and A. Zilian. Numerically stable evaluation of
+   closed-form expressions for eigenvalues of 3 x 3 matrices.
+   arXiv:2511.00292v2, 2026.
 
 Not Supported
 ~~~~~~~~~~~~~
@@ -560,9 +583,11 @@ Not Supported
    * - RiemannianNeuralGas
      - 1
      - Matrix logarithm via Schur decomposition has no ONNX operator
-   * - Riemannian models + SPD(n) manifold
+   * - Riemannian models on SPD(n) with n > 3, and RiemannianSMNG/SLNG/STNG
+       and RiemannianMRSLVQ on any SPD(n)
      - (config)
-     - Eigendecomposition (eigh) has no ONNX operator
+     - Eigendecomposition (eigh) has no ONNX operator; for n = 2 and 3
+       the distance models use closed-form eigenvalues instead
    * - RiemannianSRNG, RiemannianRSLVQ and OCRiemannianRSLVQ + Grassmannian manifold
      - (config)
      - SVD-based geodesic distance has no ONNX operator

@@ -11,6 +11,15 @@ Unreleased
 
 **New models and features**
 
+* ONNX export of RiemannianSRNG, RiemannianRSLVQ and OCRiemannianRSLVQ on
+  SPD(2) and SPD(3), which export refused before. The graph computes
+  :math:`W^{-1/2}` of each prototype at export and the eigenvalues of
+  :math:`W^{-1/2} X W^{-1/2}` in closed form, with the numerically
+  stable invariants of Habera and Zilian (arXiv:2511.00292); the printed
+  discriminant formula there has a sign error in its term :math:`r_{10}`,
+  which the deployment guide states. The exported labels equal
+  ``predict`` and ``predict_with_rejection``. Larger SPD matrices and the
+  tangent-space models on SPD(n) stay refused.
 * ONNX export of the Gaussian kernel soft models DKRSLVQ, DKMRSLVQ,
   DKLMRSLVQ and OCDKRSLVQ. The graph computes the kernel of the plain
   difference or of its image under the learned map (one map, or one per

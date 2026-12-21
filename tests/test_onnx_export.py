@@ -172,14 +172,6 @@ class TestKernelFuzzyRejection:
 
 class TestUnsupportedModels:
 
-    def test_riemannian_spd_raises(self):
-        from prosemble.core.manifolds import SPD
-        from prosemble.models import RiemannianSRNG
-        model = RiemannianSRNG(manifold=SPD(3), n_prototypes_per_class=1, max_iter=1)
-        from prosemble.core.onnx_export import _check_model_exportable
-        with pytest.raises(NotImplementedError, match="SPD"):
-            _check_model_exportable(model)
-
     def test_riemannian_ng_raises(self):
         from prosemble.core.manifolds import SO
         from prosemble.models import RiemannianNeuralGas
@@ -1447,14 +1439,14 @@ class TestRiemannianSTNGGrassmannian:
 class TestRiemannianONNXRejections:
     """Models/manifolds that should raise NotImplementedError."""
 
-    def test_srng_spd_raises(self):
-        from prosemble.models import RiemannianSRNG
+    @pytest.mark.parametrize('name, n', [('RiemannianSRNG', 4), ('RiemannianSMNG', 3)])
+    def test_spd_beyond_3_and_tangent_models_raise(self, name, n):
+        """The graph has the SPD distance for n = 2 and 3 only; the
+        tangent-space models need the matrix logarithm."""
+        import prosemble.models as models
         from prosemble.core.manifolds import SPD
-        X, y = _make_supervised_data(30, 9)
-        model = RiemannianSRNG(
-            manifold=SPD(3), n_prototypes_per_class=1, max_iter=3,
-            random_seed=42,
-        )
+        X, y, _ = _manifold_clusters(SPD(n))
+        model = getattr(models, name)(manifold=SPD(n), max_iter=3)
         model.fit(X, y)
         with pytest.raises(NotImplementedError, match="SPD"):
             model.export_onnx()
@@ -1513,12 +1505,12 @@ class TestRiemannianONNXRejections:
 
 
     @pytest.mark.parametrize('name', ['RiemannianRSLVQ', 'OCRiemannianRSLVQ'])
-    @pytest.mark.parametrize('manifold', ['Gr42', 'SPD3'])
+    @pytest.mark.parametrize('manifold', ['Gr42', 'SPD4'])
     def test_soft_distance_models_on_grassmannian_and_spd_raise(
             self, name, manifold):
         import prosemble.models as models
         from prosemble.core.manifolds import Grassmannian, SPD
-        m = Grassmannian(4, 2) if manifold == 'Gr42' else SPD(3)
+        m = Grassmannian(4, 2) if manifold == 'Gr42' else SPD(4)
         X, y, _ = _manifold_clusters(m, n_classes=2)
         model = getattr(models, name)(manifold=m, max_iter=3)
         model.fit(X[y == 0]) if name.startswith('OC') else model.fit(X, y)
@@ -1642,6 +1634,66 @@ class TestRiemannianPoincareExport:
         model.fit(X, y)
         npt.assert_array_equal(_onnx_predict(model, T),
                                np.asarray(model.predict(T)))
+
+
+class TestRiemannianSPDExport:
+    """SPD(2) and SPD(3): the affine-invariant distance from closed-form
+    eigenvalues of W^-1/2 X W^-1/2."""
+
+    @pytest.mark.parametrize('n', [2, 3])
+    def test_distance_against_float64_eigenvalues(self, n):
+        """Random spectra, a spectrum near the identity and, for n = 3,
+        nearly double and exactly triple eigenvalues."""
+        from onnx import helper as oh, TensorProto
+        from prosemble.core.onnx_export import _spd_distance_onnx
+        rng = np.random.default_rng(0)
+        spectra = [np.exp(rng.normal(size=(200, n))), 1 + 1e-3 * rng.normal(size=(200, n))]
+        if n == 3:
+            spectra += [np.stack([np.full(200, 2.0), 2 + 1e-4 * rng.normal(size=200),
+                                  np.exp(rng.normal(size=200))], axis=1),
+                        np.full((200, 3), 1.7)]
+        q = np.linalg.qr(rng.normal(size=(200, n, n)))[0]
+        X = np.concatenate([(q * ev[:, None, :]) @ np.swapaxes(q, 1, 2) for ev in spectra])
+        X = X.astype(np.float32)
+        nodes, inits, out = _spd_distance_onnx('X', np.eye(n, dtype=np.float32).reshape(1, -1), n)
+        graph = oh.make_graph(
+            nodes, 'spd', [oh.make_tensor_value_info('X', TensorProto.FLOAT, [None, n * n])],
+            [oh.make_tensor_value_info(out, TensorProto.FLOAT, None)], initializer=inits)
+        session = ort.InferenceSession(oh.make_model(
+            graph, opset_imports=[oh.make_opsetid('', 17)]).SerializeToString())
+        got = session.run(None, {'X': X.reshape(len(X), n * n)})[0][:, 0]
+        expected = np.sum(np.log(np.linalg.eigvalsh(X.astype(np.float64))) ** 2, axis=1)
+        npt.assert_allclose(got, expected, rtol=1e-4, atol=1e-8)
+
+    @pytest.mark.parametrize('rule', ['posterior', 'nearest'])
+    @pytest.mark.parametrize('n', [2, 3])
+    def test_rslvq(self, n, rule):
+        from prosemble.models import RiemannianRSLVQ
+        from prosemble.core.manifolds import SPD
+        from prosemble.core.onnx_export import export_onnx
+        X, y, T = _manifold_clusters(SPD(n))
+        model = RiemannianRSLVQ(manifold=SPD(n), n_prototypes_per_class=2, max_iter=30,
+                                lr=0.03, decision_rule=rule).fit(X, y)
+        npt.assert_array_equal(_onnx_predict(model, T), np.asarray(model.predict(T)))
+        model.calibrate(X[::2], y[::2])
+        labels, confidence = ort.InferenceSession(export_onnx(
+            model, batch_size=-1, reject_threshold=0.8).SerializeToString()).run(None, {'X': T})
+        npt.assert_array_equal(labels, np.asarray(model.predict_with_rejection(T, 0.8)))
+        own = np.asarray(model.predict_proba(T))[np.arange(len(T)), np.asarray(model.predict(T))]
+        npt.assert_allclose(confidence, own, atol=1e-4)
+
+    @pytest.mark.parametrize('n', [2, 3])
+    def test_srng_and_one_class(self, n):
+        from prosemble.models import RiemannianSRNG, OCRiemannianRSLVQ
+        from prosemble.core.manifolds import SPD
+        X, y, T = _manifold_clusters(SPD(n))
+        srng = RiemannianSRNG(manifold=SPD(n), n_prototypes_per_class=2, max_iter=10).fit(X, y)
+        npt.assert_array_equal(_onnx_predict(srng, T), np.asarray(srng.predict(T)))
+        one_class = OCRiemannianRSLVQ(manifold=SPD(n), n_prototypes=2, max_iter=30,
+                                      lr=0.03, noise_ratio=2).fit(X[y == 0])
+        out = _onnx_predict(one_class, T)
+        assert out.dtype == np.int32
+        npt.assert_array_equal(out, np.asarray(one_class.predict(T)))
 
 # ---------------------------------------------------------------------------
 # Differentiating Kernel models — supervised

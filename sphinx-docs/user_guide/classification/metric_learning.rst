@@ -295,6 +295,13 @@ significantly above chance. With many samples a round can pass this test
 and still be too weak to be of interest; ``min_accuracy=0.6`` also ends
 the rounds at the first one whose balanced accuracy is not above 0.6.
 
+**Another model in the rounds.** ``estimator`` sets the model the rounds
+run with: ``IRMA(estimator=GMLVQ(max_iter=300))`` is the same as
+``IRMA(max_iter=300)``, and ``IRMA(estimator=OCGMLVQ(...))`` finds the
+directions that tell labelled outliers from a normal class
+(:ref:`oc-irma`). A setting given to both IRMA and the estimator must
+agree.
+
 **Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
 directions into one metric, weighted by how far the accuracy of their round
 is above chance, and trains prototypes with it. The further directions are

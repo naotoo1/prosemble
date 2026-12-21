@@ -200,13 +200,6 @@ class TestSoftDTWRSLVQ:
         assert (loaded.gamma, loaded.band, loaded.n_channels) == (0.5, 0.5, 1)
         assert set(np.unique(np.asarray(loaded.predict(X))).tolist()) <= {3, 4, 5}
 
-    def test_onnx_export_is_refused(self):
-        pytest.importorskip('onnx')
-        X, y = _shapes(n_per_class=4)
-        model = SoftDTWRSLVQ(max_iter=2).fit(X, y)
-        with pytest.raises(NotImplementedError, match='SoftDTWRSLVQ'):
-            model.export_onnx()
-
 
 def _channels(n_per_class=10, length=30, n_channels=4, seed=0):
     """Three classes told apart by channel 0 only; the other channels are noise."""
@@ -284,3 +277,100 @@ class TestSoftDTWMatrix:
         np.testing.assert_allclose(np.asarray(loaded.lambda_matrix),
                                    np.asarray(model.lambda_matrix), rtol=1e-6)
         assert (loaded.latent_dim, loaded.n_channels) == (3, 4)
+
+
+class TestSoftDTWOnnx:
+    """ONNX export of the soft-DTW models."""
+
+    @pytest.fixture(autouse=True)
+    def _onnx(self):
+        pytest.importorskip('onnx')
+        self.ort = pytest.importorskip('onnxruntime')
+
+    def _session(self, graph):
+        return self.ort.InferenceSession(graph.SerializeToString(),
+                                         providers=['CPUExecutionProvider'])
+
+    @pytest.mark.parametrize('length', [17, 9, 26])
+    @pytest.mark.parametrize('band', [None, 0.3])
+    @pytest.mark.parametrize('gamma', [0.01, 1.0])
+    def test_recursion_against_the_full_dynamic_programme(self, gamma, band, length):
+        import onnx.helper as oh
+        from onnx import TensorProto
+        from prosemble.core.onnx_export import _soft_dtw_onnx
+        rng = np.random.default_rng(1)
+        X = rng.normal(size=(5, length, 2)).astype(np.float32)
+        W = rng.normal(size=(3, 17, 2)).astype(np.float32)
+        nodes, inits, out = _soft_dtw_onnx('X', W, gamma, band)
+        graph = oh.make_model(oh.make_graph(
+            nodes, 'sdtw', [oh.make_tensor_value_info('X', TensorProto.FLOAT, ['B', 'n', 2])],
+            [oh.make_tensor_value_info(out, TensorProto.FLOAT, ['B', 3])], initializer=inits),
+            opset_imports=[oh.make_opsetid('', 17)])
+        graph.ir_version = 8
+        got = self._session(graph).run(None, {'X': X})[0]
+        # the library function that predict uses, band edges included
+        np.testing.assert_allclose(
+            got, np.asarray(soft_dtw_matrix(jnp.asarray(X), jnp.asarray(W), gamma, band)),
+            rtol=1e-5, atol=1e-4)
+        if band is None:
+            # the full dynamic programme in float64; with a band, cells on
+            # its edge can fall on either side in float32 and float64
+            want = np.array([[_reference(x, w, gamma) for w in W] for x in X])
+            np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-4)
+
+    @pytest.mark.parametrize('rule', ['posterior', 'nearest'])
+    @pytest.mark.parametrize('matrix', [False, True])
+    def test_labels_reject_and_calibrated_confidence(self, matrix, rule):
+        if matrix:
+            X, y = _channels(n_per_class=8)
+            model = SoftDTWMRSLVQ(n_channels=4, latent_dim=2, gamma=0.5, band=0.3,
+                                  n_prototypes_per_class=2, max_iter=15, lr=0.05,
+                                  decision_rule=rule)
+        else:
+            X, y = _shapes(n_per_class=8)
+            model = SoftDTWRSLVQ(gamma=0.1, n_prototypes_per_class=2, max_iter=3,
+                                 lr=0.05, decision_rule=rule)
+        X, y = np.asarray(X), np.asarray(y) + 3          # labels that are not indices
+        model.fit(X, y)
+        rows = np.arange(len(X))
+
+        def check(atol):
+            np.testing.assert_array_equal(
+                self._session(model.export_onnx(batch_size=-1)).run(None, {'X': X})[0],
+                np.asarray(model.predict(X)))
+            column = np.searchsorted(np.asarray(model.classes_), np.asarray(model.predict(X)))
+            own = np.asarray(model.predict_proba(X))[rows, column]
+            # threshold in the widest gap of the middle half, so that
+            # float32 differences cannot move a sample across it
+            middle = np.sort(own)[len(X) // 4: 3 * len(X) // 4 + 1]
+            gap = np.argmax(np.diff(middle))
+            threshold = float(middle[gap: gap + 2].mean())
+            labels, confidence = self._session(
+                model.export_onnx(batch_size=-1, reject_threshold=threshold)).run(None, {'X': X})
+            expected = np.asarray(model.predict_with_rejection(X, threshold))
+            assert 0 < np.sum(expected == -1) < len(X)
+            np.testing.assert_array_equal(labels, expected)
+            np.testing.assert_allclose(confidence, own, atol=atol)
+
+        check(1e-5)
+        # series of other lengths, which predict accepts as well
+        for length in (22, 45):
+            other, _ = (_channels(n_per_class=3, length=length, seed=1) if matrix
+                        else _shapes(n_per_class=3, length=length, seed=1))
+            other = np.asarray(other)
+            np.testing.assert_array_equal(
+                self._session(model.export_onnx(batch_size=-1)).run(None, {'X': other})[0],
+                np.asarray(model.predict(other)))
+        # calibrated on partly wrong labels, so the temperature exceeds 1
+        # and the confidences stay below 1
+        wrong = y.copy()
+        wrong[::3] = 3 + (wrong[::3] - 2) % 3
+        model.calibrate(X, wrong)
+        assert float(model.temperature_) > 1
+        check(1e-4)
+
+    def test_graph_size_does_not_grow_with_the_length(self):
+        X, y = _shapes(n_per_class=3, length=200)
+        model = SoftDTWRSLVQ(max_iter=2).fit(X, y)
+        size = len(model.export_onnx().SerializeToString())
+        assert size < np.asarray(model.prototypes_).nbytes + 20_000

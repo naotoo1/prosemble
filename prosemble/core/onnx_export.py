@@ -2038,6 +2038,216 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path,
     return onnx_model
 
 
+def _soft_dtw_onnx(X_name, prototypes, gamma, band):
+    """Soft-DTW from each input series to each prototype, as
+    ``prosemble.core.soft_dtw.soft_dtw_matrix`` computes it.
+
+    ``X_name`` holds series of shape (batch, n, C), of any length n, and
+    ``prototypes`` has shape (P, m, C). The recursion runs as an ONNX
+    ``Scan`` over the n + m - 1 anti-diagonals :math:`i + j = k` of the
+    cost matrix, updating a whole diagonal per step; the indices of each
+    diagonal and the Sakoe-Chiba band are computed inside the step, so the
+    graph size does not depend on the lengths. The soft minimum subtracts
+    the smallest of its three arguments before the exponentials.
+
+    Returns (nodes, initializers, output name) with output (batch, P).
+    """
+    import onnx.helper as oh
+    from onnx import TensorProto, numpy_helper
+    from prosemble.core.soft_dtw import _BIG
+
+    P, m, C = prototypes.shape
+    big = float(np.float32(_BIG))
+    F, I64 = TensorProto.FLOAT, TensorProto.INT64
+    T = lambda name, a: numpy_helper.from_array(np.asarray(a), name)
+
+    inits = [
+        T('_sd_W', prototypes.astype(np.float32)[None, :, None, :, :]),   # 1 P 1 m C
+        T('_sd_ax13', np.array([1, 3], np.int64)),
+        T('_sd_flat', np.array([0, 0, -1], np.int64)),
+        T('_sd_ax4', np.array([4], np.int64)),
+        T('_sd_ax2', np.array([2], np.int64)),
+        T('_sd_0', np.array(0, np.int64)),
+        T('_sd_1', np.array(1, np.int64)),
+        T('_sd_m', np.array(m, np.int64)),
+        T('_sd_mm1', np.array(m - 1, np.int64)),
+        T('_sd_s0', np.array([0], np.int64)),
+        T('_sd_s1', np.array([1], np.int64)),
+        T('_sd_sm1', np.array([-1], np.int64)),
+        T('_sd_big', np.array(big, np.float32)),
+        T('_sd_zero', np.array(0.0, np.float32)),
+        T('_sd_ninvg', np.array(-1.0 / gamma, np.float32)),
+        T('_sd_gamma', np.array(gamma, np.float32)),
+    ]
+    nodes = [
+        # Ground cost: squared Euclidean distance of time points, (B, P, n, m)
+        oh.make_node('Unsqueeze', [X_name, '_sd_ax13'], ['_sd_X5']),      # B 1 n 1 C
+        oh.make_node('Sub', ['_sd_X5', '_sd_W'], ['_sd_diff']),
+        oh.make_node('Mul', ['_sd_diff', '_sd_diff'], ['_sd_sq']),
+        oh.make_node('ReduceSum', ['_sd_sq', '_sd_ax4'], ['_sd_cost'], keepdims=0),
+        oh.make_node('Reshape', ['_sd_cost', '_sd_flat'], ['_sd_costf']),  # B P n*m
+        # n, the input length; rows 0..n-1; diagonals 0..n+m-2
+        oh.make_node('Shape', [X_name], ['_sd_shape']),
+        oh.make_node('Gather', ['_sd_shape', '_sd_1'], ['_sd_n']),
+        oh.make_node('Sub', ['_sd_n', '_sd_1'], ['_sd_nm1']),
+        oh.make_node('Add', ['_sd_n', '_sd_mm1'], ['_sd_K']),
+        oh.make_node('Range', ['_sd_0', '_sd_n', '_sd_1'], ['_sd_rows']),
+        oh.make_node('Range', ['_sd_0', '_sd_K', '_sd_1'], ['_sd_ks']),
+        # Start: every entry at the large value, shape (B, P, n)
+        oh.make_node('Gather', ['_sd_costf', '_sd_rows'], ['_sd_cn'], axis=2),
+        oh.make_node('Mul', ['_sd_cn', '_sd_zero'], ['_sd_zn']),
+        oh.make_node('Add', ['_sd_zn', '_sd_big'], ['_sd_init']),
+    ]
+
+    # One step of the recursion, for diagonal k (rows i, columns k - i)
+    step = [
+        oh.make_node('Sub', ['k', '_sd_rows'], ['cols']),
+        oh.make_node('GreaterOrEqual', ['cols', '_sd_0'], ['ge0']),
+        oh.make_node('Less', ['cols', '_sd_m'], ['ltL']),
+        oh.make_node('And', ['ge0', 'ltL'], ['valid0']),
+    ]
+    valid = 'valid0'
+    if band is not None:
+        # |i / (n - 1) - j / (m - 1)| <= band, in float32 as the model has it
+        inits.append(T('_sd_den_m', np.array(max(m - 1, 1), np.float32)))
+        inits.append(T('_sd_band', np.array(band, np.float32)))
+        nodes += [
+            oh.make_node('Max', ['_sd_nm1', '_sd_1'], ['_sd_den_n_i']),
+            oh.make_node('Cast', ['_sd_den_n_i'], ['_sd_den_n'], to=F),
+        ]
+        step += [
+            oh.make_node('Cast', ['_sd_rows'], ['rows_f'], to=F),
+            oh.make_node('Cast', ['cols'], ['cols_f'], to=F),
+            oh.make_node('Div', ['rows_f', '_sd_den_n'], ['rows_s']),
+            oh.make_node('Div', ['cols_f', '_sd_den_m'], ['cols_s']),
+            oh.make_node('Sub', ['rows_s', 'cols_s'], ['off']),
+            oh.make_node('Abs', ['off'], ['aoff']),
+            oh.make_node('LessOrEqual', ['aoff', '_sd_band'], ['inband']),
+            oh.make_node('And', ['valid0', 'inband'], ['valid1']),
+        ]
+        valid = 'valid1'
+    step += [
+        oh.make_node('Clip', ['cols', '_sd_0', '_sd_mm1'], ['colc']),
+        oh.make_node('Mul', ['_sd_rows', '_sd_m'], ['rowoff']),
+        oh.make_node('Add', ['rowoff', 'colc'], ['flat']),
+        oh.make_node('Gather', ['_sd_costf', 'flat'], ['vals'], axis=2),   # B P n
+        # R_{-1,-1} = 0 above the first diagonal, the large value elsewhere
+        oh.make_node('Equal', ['k', '_sd_0'], ['first']),
+        oh.make_node('Where', ['first', '_sd_zero', '_sd_big'], ['corner']),
+        oh.make_node('Slice', ['last', '_sd_s0', '_sd_s1', '_sd_ax2'], ['col0']),
+        oh.make_node('Mul', ['col0', '_sd_zero'], ['zcol']),
+        oh.make_node('Add', ['zcol', 'corner'], ['cornercol']),
+        oh.make_node('Add', ['zcol', '_sd_big'], ['bigcol']),
+        oh.make_node('Slice', ['before', '_sd_s0', '_sd_sm1', '_sd_ax2'], ['bhead']),
+        oh.make_node('Slice', ['last', '_sd_s0', '_sd_sm1', '_sd_ax2'], ['lhead']),
+        oh.make_node('Concat', ['cornercol', 'bhead'], ['dg'], axis=2),    # R_{i-1, j-1}
+        oh.make_node('Concat', ['bigcol', 'lhead'], ['up'], axis=2),       # R_{i-1, j}
+        # soft minimum of (dg, up, last), shifted by the smallest
+        oh.make_node('Min', ['dg', 'up', 'last'], ['m']),
+        oh.make_node('Sub', ['dg', 'm'], ['a1']),
+        oh.make_node('Sub', ['up', 'm'], ['b1']),
+        oh.make_node('Sub', ['last', 'm'], ['c1']),
+        oh.make_node('Mul', ['a1', '_sd_ninvg'], ['a2']),
+        oh.make_node('Mul', ['b1', '_sd_ninvg'], ['b2']),
+        oh.make_node('Mul', ['c1', '_sd_ninvg'], ['c2']),
+        oh.make_node('Exp', ['a2'], ['ea']),
+        oh.make_node('Exp', ['b2'], ['eb']),
+        oh.make_node('Exp', ['c2'], ['ec']),
+        oh.make_node('Sum', ['ea', 'eb', 'ec'], ['es']),
+        oh.make_node('Log', ['es'], ['les']),
+        oh.make_node('Mul', ['les', '_sd_gamma'], ['gles']),
+        oh.make_node('Sub', ['m', 'gles'], ['best']),
+        oh.make_node('Add', ['vals', 'best'], ['cand']),
+        oh.make_node('Where', [valid, 'cand', '_sd_big'], ['current']),
+        oh.make_node('Identity', ['last'], ['before_out']),
+        oh.make_node('Identity', ['current'], ['last_out']),
+    ]
+    body = oh.make_graph(
+        step, 'soft_dtw_step',
+        [oh.make_tensor_value_info('before', F, None),
+         oh.make_tensor_value_info('last', F, None),
+         oh.make_tensor_value_info('k', I64, [])],
+        [oh.make_tensor_value_info('before_out', F, None),
+         oh.make_tensor_value_info('last_out', F, None)],
+    )
+    nodes += [
+        oh.make_node('Scan', ['_sd_init', '_sd_init', '_sd_ks'],
+                     ['_sd_before', '_sd_final'], num_scan_inputs=1, body=body),
+        oh.make_node('Gather', ['_sd_final', '_sd_nm1'], ['_sd_out'], axis=2),
+    ]
+    return nodes, inits, '_sd_out'
+
+
+def _export_soft_dtw_onnx(model, batch_size, opset_version, path,
+                          reject_threshold=None):
+    """Export SoftDTWRSLVQ or SoftDTWMRSLVQ to ONNX.
+
+    The component scores are :math:`-D(x, w_k) / 2\\sigma^2` with
+    :math:`D(x, w) = \\operatorname{sdtw}_\\gamma(x, w)
+    - \\tfrac12 \\operatorname{sdtw}_\\gamma(w, w)`, as in the model:
+    the term :math:`\\tfrac12 \\operatorname{sdtw}_\\gamma(x, x)` is the
+    same for every prototype and cancels. The prototype terms, and for
+    SoftDTWMRSLVQ the projected prototypes, are computed at export with
+    the model's own functions. The input holds series of any length, as
+    for ``predict``. The decision and the reject option are those of the
+    other soft models.
+    """
+    import jax
+    import onnx
+    import onnx.helper as oh
+    from onnx import TensorProto, numpy_helper
+    from prosemble.core.soft_dtw import soft_dtw
+    from prosemble.models.soft_mixin import SoftMetricMixin
+
+    params = model._fitted_params()
+    gamma, band, C = float(model.gamma), model.band, int(model.n_channels)
+    batch_dim = batch_size if batch_size > 0 else 'batch'
+
+    nodes = []
+    inits = [numpy_helper.from_array(np.array([0, -1, C], np.int64), '_sd_series')]
+    nodes.append(oh.make_node('Reshape', ['X', '_sd_series'], ['_sd_x']))
+    series = '_sd_x'
+    if isinstance(model, SoftMetricMixin):
+        omega = model._normalised_map(params[model._metric_key])
+        protos = model._series(params['prototypes']) @ omega
+        inits.append(numpy_helper.from_array(
+            np.asarray(omega, dtype=np.float32), '_sd_omega'))
+        nodes.append(oh.make_node('MatMul', ['_sd_x', '_sd_omega'], ['_sd_xp']))
+        series = '_sd_xp'
+    else:
+        protos = model._series(params['prototypes'])
+    own = np.asarray(jax.vmap(lambda w: soft_dtw(w, w, gamma, band))(protos),
+                     dtype=np.float32)
+    protos = np.asarray(protos, dtype=np.float32)
+
+    sd_nodes, sd_inits, cross = _soft_dtw_onnx(series, protos, gamma, band)
+    nodes += sd_nodes
+    inits += sd_inits
+    inits.append(numpy_helper.from_array(0.5 * own, '_sd_half_own'))
+    nodes.append(oh.make_node('Sub', [cross, '_sd_half_own'], ['distances_sdtw']))
+
+    head_nodes, head_inits = _gaussian_mixture_decision_onnx(
+        'distances_sdtw', model, reject_threshold)
+    nodes += head_nodes
+    inits += head_inits
+
+    outputs = [oh.make_tensor_value_info('predictions', TensorProto.INT64, [batch_dim])]
+    if reject_threshold is not None:
+        outputs.append(oh.make_tensor_value_info(
+            'confidence', TensorProto.FLOAT, [batch_dim]))
+    graph = oh.make_graph(
+        nodes, 'prosemble_soft_dtw_predict',
+        [oh.make_tensor_value_info('X', TensorProto.FLOAT, [batch_dim, 'n_values'])],
+        outputs, initializer=inits)
+    onnx_model = oh.make_model(graph, opset_imports=[
+        oh.make_opsetid('', opset_version)])
+    onnx_model.ir_version = 8
+    onnx.checker.check_model(onnx_model)
+    if path is not None:
+        onnx.save(onnx_model, path)
+    return onnx_model
+
+
 # ---------------------------------------------------------------------------
 # Competition / decision builders
 # ---------------------------------------------------------------------------
@@ -3461,6 +3671,11 @@ def _check_model_exportable(model):
         _check_riemannian_exportable(model)
         return
 
+    # Soft-DTW models: dedicated export path
+    from prosemble.models.soft_dtw_rslvq import SoftDTWRSLVQ
+    if isinstance(model, SoftDTWRSLVQ):
+        return
+
     # Soft models classify by the class posterior, summed over the
     # prototypes of a class; the exported graphs use the closest prototype.
     # The Wasserstein soft models (see _wasserstein_offsets) and the
@@ -3511,9 +3726,10 @@ def export_onnx(
     one-class (threshold-based), SVQ-OCC (response model), CBC
     (reasoning matrices), PLVQ (Gaussian mixture), encoder models
     (MLP/CNN backbone), Differentiating Kernel models (Gaussian,
-    relevance-weighted, and exponential kernels), and Riemannian
-    models on SO(n), the Grassmannian and the Poincare ball (see the
-    deployment guide for the list of models).
+    relevance-weighted, and exponential kernels), Riemannian models
+    on SO(n), the Grassmannian, the Poincare ball and SPD(2), SPD(3),
+    and the soft-DTW models (see the deployment guide for the list of
+    models).
 
     Parameters
     ----------
@@ -3563,6 +3779,11 @@ def export_onnx(
     from prosemble.models.riemannian_srng import RiemannianSRNG
     if isinstance(model, RiemannianSRNG):
         return _export_riemannian_onnx(
+            model, batch_size, opset_version, path, reject_threshold)
+
+    from prosemble.models.soft_dtw_rslvq import SoftDTWRSLVQ
+    if isinstance(model, SoftDTWRSLVQ):
+        return _export_soft_dtw_onnx(
             model, batch_size, opset_version, path, reject_threshold)
 
     # Identify model type and distance

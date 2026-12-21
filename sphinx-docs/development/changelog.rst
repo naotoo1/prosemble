@@ -20,8 +20,9 @@ Unreleased
   :math:`\operatorname{tr}(\Lambda)` stays at its value for the identity
   start, and only the shape of the distance is learned. In the 22 models
   with a full matrix, from GMLVQ to SVQOCC_LM (list in
-  :doc:`/user_guide/classification/metric_learning`). Off by default;
-  results without it are unchanged. The setting is saved with the model.
+  :doc:`/user_guide/classification/metric_learning`). Off by default,
+  except in SVQOCC_M and SVQOCC_LM (under "Changed behaviour"); results
+  without it are unchanged. The setting is saved with the model.
 * IRMA runs with another model: ``IRMA(estimator=...)``. With an
   OCGMLVQ it finds the directions in which labelled outliers differ from
   a normal class, and the fitted model is an OCGMLVQ with the combined
@@ -207,6 +208,16 @@ Unreleased
   better on every training set of the covariance data of the tutorials.
   ``tangent_norm='ambient'`` gives the old setting, and saved models keep
   the setting they were trained with.
+* SVQOCC_M and SVQOCC_LM use ``normalize_metric=True`` by default. Their
+  cost does not fix the scale of the matrices, which shrank during
+  training; at zero every sample is accepted and training cannot leave
+  it. SVQOCC_LM with the Brier cost reached a zero matrix in 3000 steps
+  and accepted every outlier. On iris, wine, breast cancer and digits
+  (three normal classes each, 5-fold, 100 to 3000 steps) the fixed scale
+  raised the mean balanced accuracy with the contrastive cost by 0.02 to
+  0.06 and left it unchanged with the Brier cost. ``normalize_metric=False``
+  gives the old training. Files saved by 2.5.0 load with False, the value
+  they were trained with.
 * The threshold one-class models (OCGLVQ and the 21 models built on it)
   warn when ``y`` holds no outliers. Only outliers keep their
   thresholds from growing; fitted to normal samples alone they came to

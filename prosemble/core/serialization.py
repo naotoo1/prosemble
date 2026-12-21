@@ -372,7 +372,7 @@ class SerializationMixin:
                        'batch_size', 'patience', 'restore_best', 'class_weight',
                        'freeze_params', 'ema_decay', 'lookahead',
                        'gradient_accumulation_steps', 'gradient_checkpointing',
-                       'use_scan')
+                       'use_scan', 'normalize_metric')
 
     #: Private attributes that belong to the state of a fitted model: how
     #: far the neighbourhood range has decayed and by which factor it goes

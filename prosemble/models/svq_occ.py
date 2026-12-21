@@ -47,6 +47,7 @@ import warnings
 
 import jax
 import jax.numpy as jnp
+from jax.scipy.special import logsumexp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
@@ -433,13 +434,32 @@ class SVQOCC(SupervisedPrototypeModel):
             C = jnp.mean((y_binary - total_resp) ** 2)
 
         else:  # cross_entropy
-            # Binary Cross Entropy
-            C = -jnp.mean(
-                y_binary * jnp.log(total_resp) +
-                (1.0 - y_binary) * jnp.log(1.0 - total_resp)
-            )
+            C = self._cross_entropy_cost(y_binary, sq_distances, thetas_pos)
 
         return self.alpha * R + (1.0 - self.alpha) * C
+
+    def _cross_entropy_cost(self, y_binary, sq_distances, thetas_pos):
+        """Binary cross-entropy of the acceptance r = sum_k p_k H_k.
+
+        With H_k = sigmoid(z_k), z_k = (theta_k - d_k) / sigma, and response
+        probabilities p_k that sum to one, 1 - r = sum_k p_k sigmoid(-z_k).
+        Both log r and log(1 - r) are then log-sum-exps of
+        log p_k + log sigmoid(+-z_k), which stay finite when r is within
+        rounding of 0 or 1. Taking the logarithm of r itself fails there:
+        in float32, r rounds to 1 for a sample well inside a threshold, and
+        log(1 - r) is -inf.
+        """
+        z = (thetas_pos[None, :] - sq_distances) / (self.sigma + 1e-10)
+        if self.response_type == 'gaussian':
+            log_p = jax.nn.log_softmax(-self.gamma_resp * sq_distances, axis=1)
+        elif self.response_type == 'student_t':
+            log_unnorm = -(self.nu + 1) / 2 * jnp.log1p(sq_distances / self.nu)
+            log_p = log_unnorm - logsumexp(log_unnorm, axis=1, keepdims=True)
+        else:  # uniform
+            log_p = jnp.full_like(sq_distances, -jnp.log(sq_distances.shape[1]))
+        log_r = logsumexp(log_p + jax.nn.log_sigmoid(z), axis=1)
+        log_not_r = logsumexp(log_p + jax.nn.log_sigmoid(-z), axis=1)
+        return -jnp.mean(y_binary * log_r + (1.0 - y_binary) * log_not_r)
 
     def _post_update(self, params):
         # Keep thetas positive

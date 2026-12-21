@@ -15,6 +15,13 @@ Unreleased
   integration. On 3.15 the ``onnx`` extra does not install yet, as
   ``onnxruntime`` has no wheels for it; exporting needs only ``onnx``
   (see :doc:`/getting_started/installation`).
+* ``normalize_metric=True`` holds the scale of the learned matrices fixed:
+  after every update each matrix is rescaled so that
+  :math:`\operatorname{tr}(\Lambda)` stays at its value for the identity
+  start, and only the shape of the distance is learned. In the 22 models
+  with a full matrix, from GMLVQ to SVQOCC_LM (list in
+  :doc:`/user_guide/classification/metric_learning`). Off by default;
+  results without it are unchanged. The setting is saved with the model.
 * IRMA runs with another model: ``IRMA(estimator=...)``. With an
   OCGMLVQ it finds the directions in which labelled outliers differ from
   a normal class, and the fitted model is an OCGMLVQ with the combined
@@ -229,6 +236,14 @@ Unreleased
 
 **Fixes**
 
+* SVQOCC, SVQOCC_R, SVQOCC_M, SVQOCC_LM and SVQOCC_T with
+  ``cost_function='cross_entropy'`` did not train. In float32 the
+  acceptance of a sample well inside its threshold rounds to 1, so
+  :math:`\log(1 - r)` was :math:`-\infty` from the first step, and training
+  stopped as diverged with the initial parameters. The same cost is now
+  computed in log space, where it stays finite; on two test sets the
+  models now accept all normal samples and reject the outliers. The other
+  two costs are unchanged.
 * IRMA with ``beta`` set and the identity transfer function said
   that ``beta`` has no effect up to nine times, mostly under the names of
   its internal round models. It now says it once, as IRMA, before the

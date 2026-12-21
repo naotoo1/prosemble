@@ -31,7 +31,7 @@ from prosemble.models.base import NotFittedError
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import (
-    InputCheckMixin, check_finite, class_labels, sample_weights)
+    InputCheckMixin, caller_stacklevel, check_finite, class_labels, sample_weights)
 from prosemble.core.reject import RejectOptionMixin
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.competitions import wtac
@@ -1007,6 +1007,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     # function (the one-class models: their score is a sigmoid of slope beta)
     _beta_acts_without_transfer = False
 
+    def _check_training_labels(self, y, resume):
+        """Check the labels given to ``fit``; models that need more override it."""
+
     def _warn_if_beta_is_ignored(self):
         """Warn when ``beta`` was set but no transfer function uses it.
 
@@ -1027,7 +1030,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 f"the identity transfer function: beta is the slope of "
                 f"transfer_fn=sigmoid_beta or swish_beta "
                 f"(from prosemble.core.activations).",
-                UserWarning, stacklevel=3)
+                UserWarning, stacklevel=caller_stacklevel())
 
     def _value_and_grad_fn(self, params, X, y, proto_labels):
         """Compute loss and gradients.
@@ -1403,6 +1406,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         n_samples = X.shape[0]
         y = self._prepare_labels(y, n_samples)
         self._warn_if_beta_is_ignored()
+        self._check_training_labels(y, resume)
 
         # Multi-device sharding setup
         if self.devices is not None:

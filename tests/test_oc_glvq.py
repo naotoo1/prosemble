@@ -271,3 +271,53 @@ class TestOCGLVQResume:
         n_iter_before = model.n_iter_
         model.partial_fit(X, y)
         assert model.n_iter_ == n_iter_before + 1
+
+
+# ============================================================
+# Training data without outliers
+# ============================================================
+
+def _threshold_models():
+    from prosemble.models import _MODEL_REGISTRY
+    return sorted(name for name, cls in _MODEL_REGISTRY.items()
+                  if isinstance(cls, type) and issubclass(cls, OCGLVQ))
+
+
+def _normal_and_outliers():
+    rng = np.random.default_rng(0)
+    X = np.vstack([rng.normal(size=(40, 4)), rng.normal(size=(20, 4)) + 3.0])
+    return X.astype(np.float32), np.repeat([0, 1], [40, 20])
+
+
+def _no_outlier_warnings(fit):
+    import warnings
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter('always')
+        fit()
+    return [w for w in record if 'no outliers' in str(w.message)]
+
+
+class TestNoOutliers:
+    """Only outliers keep the thresholds from growing: without them, warn."""
+
+    @pytest.mark.parametrize('name', _threshold_models())
+    def test_warns_without_outliers_at_the_callers_line(self, name):
+        from prosemble.models import _MODEL_REGISTRY
+        X, y = _normal_and_outliers()
+        cls = _MODEL_REGISTRY[name]
+        normal = X[y == 0]
+        found = _no_outlier_warnings(
+            lambda: cls(n_prototypes=2, max_iter=1).fit(normal, y[y == 0]))
+        assert len(found) == 1
+        assert found[0].filename == __file__
+        assert not _no_outlier_warnings(
+            lambda: cls(n_prototypes=2, max_iter=1).fit(X, y))
+
+    def test_resume_and_target_label(self):
+        X, y = _normal_and_outliers()
+        model = OCGLVQ(n_prototypes=2, max_iter=1).fit(X, y)
+        assert len(_no_outlier_warnings(
+            lambda: model.fit(X[y == 0], y[y == 0], resume=True))) == 1
+        assert len(_no_outlier_warnings(
+            lambda: OCGLVQ(n_prototypes=2, max_iter=1, target_label=1).fit(
+                X, np.ones_like(y)))) == 1

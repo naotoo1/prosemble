@@ -38,11 +38,14 @@ References
        Learning Using Local Representations. IEEE WSOM+ 2022.
 """
 
+import warnings
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel
+from prosemble.core.input_checks import caller_stacklevel
 from prosemble.core.initializers import stratified_selection_init
 from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
@@ -230,6 +233,30 @@ class OCGLVQ(SupervisedPrototypeModel):
     def _get_resume_params(self, params):
         params['radii'] = self.radii_
         return params
+
+    def _check_training_labels(self, y, resume):
+        """Warn when ``y`` holds no outliers.
+
+        For a normal sample the cost falls as its threshold grows, and only
+        outliers pull a threshold back. Without them every threshold grows
+        for as long as training runs, and the model ends up accepting every
+        sample.
+        """
+        if self.target_label is not None:
+            target = int(self.target_label)
+        elif resume and self._target_label is not None:
+            target = self._target_label
+        else:
+            classes, counts = np.unique(np.asarray(y), return_counts=True)
+            target = int(classes[np.argmax(counts)])
+        if not bool(jnp.any(y != target)):
+            warnings.warn(
+                f"{type(self).__name__}: y holds no outliers (every sample has "
+                f"the target label {target}). Only outliers keep the "
+                f"thresholds from growing, so without them the model comes to "
+                f"accept every sample. Give labelled outliers, or use "
+                f"OCDKRSLVQ or OCWRSLVQ, which learn from normal samples only.",
+                UserWarning, stacklevel=caller_stacklevel())
 
     def _init_state(self, X, y, key):
         # Determine target and non-target labels

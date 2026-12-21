@@ -812,9 +812,10 @@ Unreleased
 * The documentation no longer shows benchmark results. A result holds
   only for the datasets, settings and version it was obtained with, so
   :doc:`/benchmarks/index` now describes the benchmarks in the repository,
-  how they compare methods and how to run them; the time-series guide no
-  longer has its table of UCR results, and the sentences elsewhere that
-  quoted the results are removed.
+  how they compare methods and how to run them. The guides on time series
+  and metric learning no longer quote benchmark results; each result file
+  in ``benchmarks/`` now states the date and the commit it was recorded
+  with.
 
 2.5.0 (2026-11-18)
 ------------------

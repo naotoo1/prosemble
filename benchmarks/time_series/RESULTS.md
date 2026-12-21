@@ -1,5 +1,10 @@
 # Time-series benchmark
 
+> Recorded on 2026-11-16 with the code of commit f05f0fb, released in
+> version 2.5.0. A result holds for the datasets, settings and code it was
+> obtained with; changes made since (see the changelog) can alter it. Run
+> the benchmark again for the version you use.
+
 Source: a full run of `run.py` (216 results: 24 datasets, 9 methods). Wins, ties and losses count datasets on which the `SoftDTWRSLVQ` setting is better, equal or worse; p-values are two-sided Wilcoxon signed-rank tests, Holm-adjusted over the comparisons in each table.
 
 All three `SoftDTWRSLVQ` settings were fixed before the run. Each is compared with the six baselines on its own, so that no table compares a method with its own variants. Reporting only the best of the three on the same test sets would favour it; the tables give all three.

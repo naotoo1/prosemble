@@ -1,5 +1,10 @@
 # Multivariate benchmark results
 
+> Recorded on 2026-11-17 with the code of commit 3646e47, released in
+> version 2.5.0. A result holds for the datasets, settings and code it was
+> obtained with; changes made since (see the changelog) can alter it. Run
+> the benchmark again for the version you use.
+
 17 equal-length datasets of the UEA multivariate archive, the archive's
 train/test splits, test accuracy. Settings in `README.md`; nothing is
 tuned per dataset. Bold marks the best accuracy on a dataset.

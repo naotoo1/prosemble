@@ -328,22 +328,17 @@ agree.
 **Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
 directions into one metric, weighted by how far the accuracy of their round
 is above chance, and trains prototypes with it. The further directions are
-mostly redundant, so they inform the reader rather than the classifier. On
-16 datasets (``benchmarks/irma``) the mean balanced accuracy is 0.796
-against 0.801 for GMLVQ with two classes, and 0.787 against 0.822 with
-more.
+mostly redundant, so they inform the reader rather than the classifier,
+and the combined classifier is not expected to be more accurate than a
+GMLVQ.
 
 The combined metric rests on more features than that of a GMLVQ, so it
-depends less on each of them. In the same benchmark, with the three features
-a model relies on most replaced by noise at test time, it kept a balanced
-accuracy of 0.593 against 0.524 for GMLVQ (better on 13 of 16 datasets), and
-with strong noise on all features 0.577 against 0.548 (better on 14). Take
-this as an indication, not as a result: after correction for the twelve
-conditions that were tested no difference is significant at 0.05 (smallest
-adjusted p = 0.075), and
-a :class:`GLVQ`, which weighs all features alike, was as robust (0.590 under
-the strong noise). If features can fail in use, compare the models on data
-damaged in the way you expect.
+depends less on each of them. Whether that makes it more robust when
+features fail depends on the data; a :class:`GLVQ`, which weighs all
+features alike, depends even less on any one of them. If features can fail
+in use, compare the models on data damaged in the way you expect.
+``benchmarks/irma`` holds both comparisons, with noisy, missing and
+corrupted features.
 
 GTLVQ — Tangent Distance
 ------------------------

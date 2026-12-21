@@ -1,5 +1,10 @@
 # Classification benchmark
 
+> Recorded on 2026-11-16 with the code of commit 6ff47e3, released in
+> version 2.5.0. A result holds for the datasets, settings and code it was
+> obtained with; changes made since (see the changelog) can alter it. Run
+> the benchmark again for the version you use.
+
 Source: `results.jsonl`. Wins, ties and losses count datasets on which DKLMRSLVQ is better, equal or worse; p-values are two-sided Wilcoxon signed-rank tests, Holm-adjusted over the comparisons in each table.
 
 ## Accuracy

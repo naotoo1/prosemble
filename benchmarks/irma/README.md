@@ -1,5 +1,11 @@
 # IRMA benchmark
 
+> The results below were recorded on 2026-12-17 and 2026-12-18 with the code
+> after version 2.5.0 (commits 79caba2 to 0367d47). A result holds for the
+> datasets, settings and code it was obtained with; changes made since (see
+> the changelog) can alter it. Run the benchmark again for the version you
+> use.
+
 Three questions: does the implementation reproduce the published method, is
 the classifier built from the directions better than a `GMLVQ`, and does it
 lose less when features are damaged at test time?

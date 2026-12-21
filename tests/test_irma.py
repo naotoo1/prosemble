@@ -463,6 +463,14 @@ class TestInterface:
                               scoring='balanced_accuracy').fit(X, y)
         assert search.best_params_['max_rounds'] in (1, 2)
 
+    def test_unused_beta_is_reported_once_as_irma(self):
+        X, y = _blocks(n=120)
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter('always')
+            IRMA(beta=2.0, max_iter=5, max_rounds=2, cv=2).fit(X, y)
+        found = [str(w.message) for w in record if 'beta=2.0 has no effect' in str(w.message)]
+        assert len(found) == 1 and ' in IRMA ' in found[0]
+
     def test_seed_changes_folds_not_directions(self):
         X, y = _blocks(n=200)
         a, b = (IRMA(max_rounds=1, random_seed=s).fit(X, y) for s in (0, 1))

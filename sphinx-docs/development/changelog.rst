@@ -211,6 +211,10 @@ Unreleased
 
 **Fixes**
 
+* IRMA with ``beta`` set and the identity transfer function said
+  that ``beta`` has no effect up to nine times, mostly under the names of
+  its internal round models. It now says it once, as IRMA, before the
+  rounds.
 * OCWRSLVQ, OCDKRSLVQ and OCRiemannianRSLVQ trained with labelled
   outliers could accept no target at all. All offsets started from one
   value averaged over targets and outliers; outliers far outside the

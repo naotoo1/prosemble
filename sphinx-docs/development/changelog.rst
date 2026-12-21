@@ -232,6 +232,14 @@ Unreleased
 
 **Fixes**
 
+* SVQOCC, SVQOCC_R, SVQOCC_M, SVQOCC_LM and SVQOCC_T with
+  ``cost_function='cross_entropy'`` did not train. In float32 the
+  acceptance of a sample well inside its threshold rounds to 1, so
+  :math:`\log(1 - r)` was :math:`-\infty` from the first step, and training
+  stopped as diverged with the initial parameters. The same cost is now
+  computed in log space, where it stays finite; on two test sets the
+  models now accept all normal samples and reject the outliers. The other
+  two costs are unchanged.
 * IRMA with ``beta`` set and the identity transfer function said
   that ``beta`` has no effect up to nine times, mostly under the names of
   its internal round models. It now says it once, as IRMA, before the

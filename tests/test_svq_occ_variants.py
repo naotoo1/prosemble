@@ -389,3 +389,56 @@ class TestSVQOCCTResume:
         n_before = model.n_iter_
         model.partial_fit(X, y)
         assert model.n_iter_ == n_before + 1
+
+
+class TestCrossEntropyCost:
+    """The cross-entropy cost stays finite where the acceptance r rounds to 1.
+
+    For a sample well inside its threshold r is 1 in float32, and the cost
+    taken as log(1 - r) was -inf from the first step: training stopped as
+    diverged with the initial parameters.
+    """
+
+    @staticmethod
+    def _data():
+        rng = np.random.default_rng(0)
+        normal = rng.normal(size=(120, 4))
+        outliers = rng.normal(size=(40, 4)) + 4.0
+        X = np.vstack([normal, outliers]).astype(np.float32)
+        y = np.r_[np.zeros(120, int), np.ones(40, int)]
+        return X, y
+
+    @pytest.mark.parametrize('name', ['SVQOCC', 'SVQOCC_R', 'SVQOCC_M',
+                                      'SVQOCC_LM', 'SVQOCC_T'])
+    @pytest.mark.parametrize('response', ['gaussian', 'student_t', 'uniform'])
+    def test_trains(self, name, response):
+        import warnings
+        import prosemble.models as models
+
+        X, y = self._data()
+        model = getattr(models, name)(
+            n_prototypes=2, max_iter=100, lr=0.05, random_seed=0,
+            cost_function='cross_entropy', response_type=response)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            model.fit(X, y)
+        assert model.n_iter_ == 100
+        assert np.all(np.isfinite(np.asarray(model.loss_history_)))
+        if response == 'gaussian':
+            accepted = np.asarray(model.predict(X)) == 0
+            assert accepted[:120].mean() >= 0.95
+            assert accepted[120:].mean() <= 0.05
+
+    def test_cost_equals_the_direct_formula_where_that_is_finite(self):
+        from prosemble.models import SVQOCC
+
+        rng = np.random.default_rng(3)
+        d = jnp.asarray(rng.uniform(0, 6, size=(50, 3)), dtype=jnp.float32)
+        thetas = jnp.asarray(rng.uniform(1, 5, size=3), dtype=jnp.float32)
+        y = jnp.asarray(rng.integers(0, 2, 50), dtype=jnp.float32)
+        model = SVQOCC(sigma=2.0)
+        p = jax.nn.softmax(-model.gamma_resp * d, axis=1)
+        r = jnp.sum(p * jax.nn.sigmoid((thetas[None] - d) / model.sigma), axis=1)
+        direct = -jnp.mean(y * jnp.log(r) + (1 - y) * jnp.log(1 - r))
+        np.testing.assert_allclose(model._cross_entropy_cost(y, d, thetas),
+                                   direct, rtol=1e-5)

@@ -39,7 +39,7 @@ try:
     from .slng import SLNG
     from .stng import STNG
     from .matrix_lvq import GMLVQ
-    from .irma import IRMA
+    from .irma import IRMA, _OneClassIRMA
     from .local_matrix_lvq import LGMLVQ
     from .tangent_lvq import GTLVQ
     from .crossentropy_lvq import CELVQ
@@ -156,6 +156,8 @@ try:
         'GLVQ': GLVQ, 'GLVQ1': GLVQ1, 'GLVQ21': GLVQ21,
         'GRLVQ': GRLVQ, 'SNG': SNG, 'SRNG': SRNG, 'SMNG': SMNG, 'SCMNG': SCMNG, 'SLNG': SLNG, 'STNG': STNG,
         'GMLVQ': GMLVQ, 'LGMLVQ': LGMLVQ, 'IRMA': IRMA,
+        # IRMA(estimator=OCGMLVQ(...)) builds this one; listed so that saved files load
+        '_OneClassIRMA': _OneClassIRMA,
         'GTLVQ': GTLVQ, 'CELVQ': CELVQ, 'CELVQ_NG': CELVQ_NG,
         'MCELVQ_NG': MCELVQ_NG, 'LCELVQ_NG': LCELVQ_NG, 'TCELVQ_NG': TCELVQ_NG,
         'LVQ1': LVQ1, 'LVQ21': LVQ21, 'MedianLVQ': MedianLVQ,

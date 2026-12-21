@@ -10,7 +10,7 @@ import pytest
 from prosemble.core import plot_irma_directions
 from prosemble.core.model_selection import GridSearchCV, clone, cross_val_score
 from prosemble.core.utils import balanced_accuracy_score_jax
-from prosemble.models import GMLVQ, IRMA
+from prosemble.models import GMLVQ, GRLVQ, IRMA, OCGMLVQ
 from prosemble.models.irma import balanced_accuracy_chance_test
 
 matplotlib.use('Agg')
@@ -623,3 +623,147 @@ class TestPlot:
             plot_irma_directions(model, X, y, class_names=['a'])
         with pytest.raises(ValueError, match='feature_names'):
             plot_irma_directions(model, X, y, feature_names=['a'])
+
+
+class TestEstimator:
+    """IRMA(estimator=...) runs the rounds with the model given."""
+
+    def test_a_gmlvq_estimator_is_the_same_as_the_settings(self):
+        X, y = _blocks(n=200)
+        plain = IRMA(max_rounds=3, max_iter=60, lr=0.02).fit(X, y)
+        given = IRMA(max_rounds=3, estimator=GMLVQ(max_iter=60, lr=0.02)).fit(X, y)
+        assert type(given) is IRMA and given.estimator is None
+        for name in ('directions_', 'round_accuracies_', 'relevances_', 'prototypes_', 'omega_'):
+            np.testing.assert_array_equal(np.asarray(getattr(given, name)), np.asarray(getattr(plain, name)))
+        assert clone(given).get_params() == clone(plain).get_params()
+
+    @pytest.mark.parametrize('build, error, message', [
+        (lambda: IRMA(max_iter=50, estimator=GMLVQ(max_iter=300)), ValueError, 'given twice'),
+        (lambda: IRMA(estimator=GMLVQ(latent_dim=2)), ValueError, 'latent_dim'),
+        (lambda: IRMA(n_prototypes_per_class=2, estimator=OCGMLVQ()), TypeError, 'not a setting of OCGMLVQ'),
+        (lambda: IRMA(estimator=OCGMLVQ(latent_dim=2)), ValueError, 'latent_dim'),
+        (lambda: IRMA(estimator=GRLVQ()), ValueError, 'cannot run with GRLVQ'),
+        (lambda: IRMA().set_params(estimator=OCGMLVQ()), TypeError, 'runs with GMLVQ'),
+    ])
+    def test_refused(self, build, error, message):
+        with pytest.raises(error, match=message):
+            build()
+
+
+def _outliers(n=240, n_out=120, d=6, seed=0):
+    """Normal samples and two kinds of outliers with labels of their own.
+
+    Outliers of label 7 spread four times further along feature 0, those
+    of label 9 are shifted along feature 1. The other features are noise.
+    """
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n + n_out, d))
+    X[n:n + n_out // 2, 0] *= 4
+    X[n + n_out // 2:, 1] += 3
+    y = np.r_[np.full(n, 5), np.full(n_out // 2, 7), np.full(n_out - n_out // 2, 9)]
+    return X.astype(np.float32), y
+
+
+# Long enough for the map of each round to converge (about 250 steps here);
+# with fewer the rounds pass on what an unfinished map left out.
+_CONVERGED = dict(lr=0.05, max_iter=300)
+
+
+@pytest.fixture(scope='module')
+def one_class():
+    X, y = _outliers()
+    return X, y, IRMA(estimator=OCGMLVQ(n_prototypes=1, **_CONVERGED)).fit(X, y)
+
+
+class TestOneClass:
+    """IRMA(estimator=OCGMLVQ(...)): what tells labelled outliers from the normal class."""
+
+    def test_finds_the_features_of_the_outliers(self, one_class):
+        X, y, model = one_class
+        assert isinstance(model, IRMA) and isinstance(model, OCGMLVQ)
+        assert len(model.directions_) == 2                              # the outliers differ in a plane
+        assert {int(np.argmax(np.abs(v))) for v in np.asarray(model.directions_)} == {0, 1}
+        assert float(model.round_p_values_[-1]) >= model.alpha          # the third round was at chance
+        relevances = np.asarray(model.relevances_)
+        assert relevances[:2].sum() > 0.9 and relevances[2:].max() < 0.05
+        assert set(np.unique(np.asarray(model.predict(X)))) <= {5, 7, 9}
+        assert float(model.combined_accuracy_) > 0.7
+
+    def test_outliers_are_needed(self):
+        X, y = _outliers()
+        for labels in (np.full(len(y), 5), np.r_[np.full(len(y) - 1, 5), 7]):
+            with pytest.raises(ValueError, match='labelled outliers'):
+                IRMA(estimator=OCGMLVQ(n_prototypes=1)).fit(X, labels)
+
+    def test_outliers_inside_the_normal_region_need_prototypes_for_its_groups(self):
+        # The normal class has two groups along feature 2, the outliers lie
+        # between them: one prototype cannot see that, four can.
+        rng = np.random.default_rng(1)
+        X = rng.normal(size=(450, 6))
+        X[:300, 2] += rng.choice([-3, 3], 300)
+        X[300:, 2] *= 0.5
+        X = X.astype(np.float32)
+        y = np.r_[np.zeros(300, int), np.ones(150, int)]
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            one = IRMA(estimator=OCGMLVQ(n_prototypes=1, **_CONVERGED), max_rounds=2).fit(X, y)
+        four = IRMA(estimator=OCGMLVQ(n_prototypes=4, **_CONVERGED), max_rounds=2).fit(X, y)
+        assert float(one.round_p_values_[0]) >= one.alpha
+        assert float(four.round_p_values_[0]) < four.alpha
+        assert int(np.argmax(np.abs(np.asarray(four.directions_)[0]))) == 2
+
+    def test_round_map_is_blocked_scaled_and_its_radii_start_in_it(self):
+        from prosemble.models.irma import _projector, _RoundOCGMLVQ
+        X, y = _outliers()
+        blocked = np.eye(X.shape[1])[:, :2]
+        trainer = _RoundOCGMLVQ(n_prototypes=2, target_label=5, max_iter=1)
+        trainer._projector = _projector(blocked)
+        _, params, _ = trainer._init_state(jnp.asarray(X), jnp.asarray(y), trainer.key)
+        omega = np.asarray(params['omega'])
+        np.testing.assert_allclose(blocked.T @ omega, 0, atol=1e-6)
+        assert np.sum(omega ** 2) == pytest.approx(X.shape[1], rel=1e-5)      # OCGMLVQ's scale
+        normal = X[y == 5]
+        d = np.sum(((normal[:, None] - np.asarray(params['prototypes'])[None]) @ omega) ** 2, axis=2)
+        near = d.argmin(1)
+        mean = [d[near == k, k].mean() for k in range(2)]
+        np.testing.assert_allclose(np.asarray(params['radii']) ** 2, mean, rtol=1e-4)
+
+    def test_round_model(self, one_class):
+        X, y, model = one_class
+        first = model.round_model(1)
+        assert type(first) is OCGMLVQ
+        np.testing.assert_array_equal(np.asarray(first.thetas_), np.asarray(model.round_thetas_[0]))
+        blocked = np.asarray(model.directions_)[:1]
+        np.testing.assert_allclose(blocked @ np.asarray(model.round_model(2).omega_), 0, atol=1e-5)
+        accuracy = balanced_accuracy_chance_test((y != 5).astype(int),
+                                                 (np.asarray(first.predict(X)) != 5).astype(int))[0]
+        assert accuracy > 0.6
+
+    def test_save_load_clone_and_onnx(self, one_class, tmp_path):
+        from prosemble.core.onnx_export import export_onnx
+        import onnxruntime
+        X, y, model = one_class
+        path = str(tmp_path / 'oc.npz')
+        model.save(path)
+        loaded = IRMA.load(path)
+        assert type(loaded) is type(model)
+        np.testing.assert_array_equal(np.asarray(loaded.predict(X)), np.asarray(model.predict(X)))
+        np.testing.assert_array_equal(np.asarray(loaded.decision_function(X)), np.asarray(model.decision_function(X)))
+        np.testing.assert_array_equal(np.asarray(loaded.round_model(2).predict(X)),
+                                      np.asarray(model.round_model(2).predict(X)))
+        copy = clone(model)
+        assert type(copy) is type(model) and copy.get_params() == model.get_params()
+        assert copy.n_prototypes == 1 and repr(copy).startswith('IRMA(estimator=OCGMLVQ(')
+        export_onnx(model, path=str(tmp_path / 'oc.onnx'), batch_size=len(X))
+        session = onnxruntime.InferenceSession(str(tmp_path / 'oc.onnx'))
+        labels = session.run(None, {session.get_inputs()[0].name: X})[0]
+        np.testing.assert_array_equal(labels.ravel(), np.asarray(model.predict(X)))
+
+    def test_plot_shows_normal_against_outlier(self, one_class):
+        X, y, model = one_class
+        fig = plot_irma_directions(model, X, y)
+        assert [t.get_text() for t in fig.legends[0].get_texts()] == ['normal', 'outlier']
+        assert fig.axes[2].get_xticks()[0] == pytest.approx(0.5)         # chance for two groups
+        # a direction points to neither group: the relevance cells are grey
+        cells = [p.get_facecolor()[:3] for p in fig.axes[1].patches]
+        assert all(max(c) - min(c) < 0.02 for c in cells)

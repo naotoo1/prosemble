@@ -464,6 +464,13 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
       mark. The last row is the accuracy of the combined classifier,
       ``combined_accuracy_``, cross-validated in the same folds.
 
+    For ``IRMA(estimator=OCGMLVQ(...))`` the samples are shown as normal
+    and outlier, whatever labels the outliers carry, and chance is 1/2. The
+    relevances are not coloured, since a direction does not point to one
+    of the two groups. The last row of the first panel is
+    :math:`(d - \\theta)/(d + \\theta)` for the nearest prototype in the
+    combined metric, the quantity the model compares with 0.
+
     Parameters
     ----------
     model : IRMA
@@ -491,6 +498,11 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     X, y = np.asarray(X, dtype=float), np.asarray(y)
     if X.shape[0] != y.shape[0]:
         raise ValueError(f"X has {X.shape[0]} samples and y has {y.shape[0]}")
+    from prosemble.models.oc_glvq import OCGLVQ
+    one_class = isinstance(model, OCGLVQ)
+    if one_class:                            # normal against outlier, whatever the outliers' labels
+        y = np.where(y == model._target_label, 0, 1)
+        class_names = ['normal', 'outlier'] if class_names is None else class_names
     V = np.asarray(model.directions_, dtype=float)
     rounds = np.asarray(model.direction_rounds_)
     accuracy = np.asarray(model.round_accuracies_, dtype=float)
@@ -509,9 +521,19 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     # which the prototypes spread most shows how it separates the classes;
     # for two prototypes their difference is all the decision depends on.
     scale = V.T * np.sqrt(np.asarray(model.direction_weights_, dtype=float))
-    P = np.asarray(model.prototypes_, dtype=float) @ scale
-    axis = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][0]
-    Z = np.column_stack([X @ V.T, X @ scale @ axis])
+    if one_class:
+        # A one-class model compares the distance to the nearest prototype
+        # with that prototype's radius.
+        omega = np.asarray(model.omega_, dtype=float)
+        diff = X[:, None, :] - np.asarray(model.prototypes_, dtype=float)[None]
+        d = np.sum((diff @ omega) ** 2, axis=2)
+        k_near = np.argmin(d, axis=1)
+        d, theta = d[np.arange(len(X)), k_near], np.asarray(model.thetas_, dtype=float)[k_near]
+        Z = np.column_stack([X @ V.T, (d - theta) / (d + theta)])
+    else:
+        P = np.asarray(model.prototypes_, dtype=float) @ scale
+        axis = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][0]
+        Z = np.column_stack([X @ V.T, X @ scale @ axis])
     Z = (Z - Z.mean(0)) / np.maximum(Z.std(0), 1e-12)
     centres = np.stack([Z[y == c].mean(0) for c in classes])
     if n_classes == 2:                       # the sign is arbitrary: last class to the right
@@ -577,7 +599,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 va="bottom", fontsize=10, color=ink, annotation_clip=False)
     round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
     listed = [" ".join(f"{w:.2f}" for w in round_weights[q:q + 4]) for q in range(0, len(round_weights), 4)]
-    ax.annotate("IRMA-GLVQ\nround weights\n" + "\n".join(listed[:2]) + (" ..." if len(listed) > 2 else ""),
+    ax.annotate(("OCGMLVQ" if one_class else "IRMA-GLVQ") + "\nround weights\n" + "\n".join(listed[:2]) + (" ..." if len(listed) > 2 else ""),
                 (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
                 va="top", fontsize=6.5, color=muted, annotation_clip=False, linespacing=1.3)
     ax.set_xlim(-3.7, 3.7)
@@ -602,7 +624,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     # ---- relevance of the features in each round
     cells = fig.add_subplot(grid[1])
     strength = np.sqrt(shares[:, shown] / shares[:, shown].max())[:, :, None]      # readable for small shares
-    if n_classes == 2:
+    if n_classes == 2 and not one_class:
         poles = np.array([mcolors.to_rgb(c) for c in colours[:2]])
         target = poles[(V[first][:, shown] > 0).astype(int)]
     else:
@@ -642,7 +664,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     cells.set_xlim(-0.6, columns - 0.4)
     cells.set_xticks(ticks, tick_labels, rotation=45, ha="right", rotation_mode="anchor", fontsize=8.5)
     cells.set_yticks([])
-    cells.set_title("Relevance of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and len(shown) >= 10 else ""),
+    cells.set_title("Relevance of each feature (%)" + (", coloured by the class it points to" if n_classes == 2 and not one_class and len(shown) >= 10 else ""),
                     loc="left", fontsize=10, pad=8)
 
     # ---- accuracy of the rounds

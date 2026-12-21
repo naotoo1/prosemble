@@ -108,6 +108,56 @@ is :math:`d(x, w) = \|\Omega^T(x - w)\|^2`. Captures feature correlations.
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
    print(model.lambda_matrix.shape)  # Omega @ Omega^T
 
+.. _oc-irma:
+
+Which directions tell the outliers apart: IRMA with OCGMLVQ
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The metric of one OCGMLVQ tends to rest on a few directions, so features
+that set the outliers apart along another direction look irrelevant.
+:class:`IRMA` (see :ref:`irma`) runs with an OCGMLVQ in every round: each
+round has to tell normal samples from labelled outliers without the
+directions of the rounds before, and the rounds end when that is no
+longer better than chance (balanced accuracy 1/2). The procedure is the
+one Lövdal and Biehl (2024) describe for GMLVQ; running it with a
+one-class model is an extension of it.
+
+.. code-block:: python
+
+   from prosemble.models import IRMA, OCGMLVQ
+
+   model = IRMA(estimator=OCGMLVQ(n_prototypes=1, lr=0.05, max_iter=1000))
+   model.fit(X, y)                    # normal samples and labelled outliers
+   model.round_accuracies_            # normal against outlier, round by round
+   model.relevances_                  # combined over the rounds, sums to 1
+   model.round_model(2)               # the OCGMLVQ of round 2
+
+The fitted model is an OCGMLVQ with the combined metric, so ``predict``,
+``decision_function``, saving and ONNX export work as for OCGMLVQ, and
+:func:`~prosemble.core.vis.plot_irma_directions` shows the rounds as
+normal against outlier.
+
+- **Labelled outliers are needed**, at least two, and they may carry
+  several labels. Without them ``fit`` raises an error.
+- **Train every round until its map has settled.** With the defaults of
+  OCGMLVQ (100 steps at ``lr=0.01``) it usually has not, and the next
+  rounds then report what the unfinished one left, spread over features
+  without information. On data in which the outliers differ along two
+  features out of six, the settled rounds find those two and stop at the
+  third (relevance 0.97 on the two); after 100 steps the rounds ran on
+  for six and gave a noise feature a relevance of 0.21.
+- **Outliers inside the normal region.** OCGMLVQ accepts a sample within
+  a radius of its nearest prototype. A direction along which outliers lie
+  between groups of normal samples is found only if there are prototypes
+  for the groups; with one prototype it is not found and the rounds can
+  stop before it. Use more prototypes when the normal class has groups.
+- **The directions describe the outliers in the training data.** An
+  outlier of another kind can differ along a direction no round reported.
+- **Use OCGMLVQ to detect.** On eight datasets with labelled anomalies
+  the combined classifier was more accurate than one OCGMLVQ on some and
+  less on others (from +0.04 to -0.10 in balanced accuracy); IRMA is for
+  understanding where the outliers differ.
+
 OCLGMLVQ — Local Metrics
 ------------------------
 

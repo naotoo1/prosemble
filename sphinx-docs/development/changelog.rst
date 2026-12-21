@@ -11,6 +11,14 @@ Unreleased
 
 **New models and features**
 
+* IRMA runs with another model: ``IRMA(estimator=...)``. With an
+  OCGMLVQ it finds the directions in which labelled outliers differ from
+  a normal class, and the fitted model is an OCGMLVQ with the combined
+  metric (``predict``, saving and ONNX export as there);
+  ``plot_irma_directions`` shows such a model as normal against outlier.
+  ``IRMA(estimator=GMLVQ(...))`` equals IRMA with the same settings, whose
+  results are unchanged. The rounds of all models share one
+  implementation.
 * ONNX export of SoftDTWRSLVQ and SoftDTWMRSLVQ, which export refused
   before. The soft-DTW recursion runs as an ONNX ``Scan`` over the
   anti-diagonals of the cost matrix, so the file size does not grow with

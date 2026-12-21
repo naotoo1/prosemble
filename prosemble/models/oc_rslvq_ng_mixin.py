@@ -28,7 +28,6 @@ metric-specific distance (Euclidean, global :math:`\\Omega`, local :math:`\\Omeg
 import jax.numpy as jnp
 import numpy as np
 
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
 
 
@@ -264,7 +263,7 @@ class OCRSLVQNGMixin:
         mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
         # 5. Weighted sigmoid loss
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
         return jnp.mean(jnp.sum(combined * cost, axis=1))
 

@@ -301,8 +301,7 @@ class DKGLVQ_NG(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
         mu = glvq_mu(distances, dm[:, None])
 
         # Apply transfer function
-        from prosemble.core.activations import sigmoid_beta
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
 
         # Rank-weighted sum over same-class prototypes

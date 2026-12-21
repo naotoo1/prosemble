@@ -28,7 +28,6 @@ from prosemble.models.oc_glvq import (
 from prosemble.core.initializers import random_omega_init
 from prosemble.core.utils import orthogonalize
 from prosemble.core.distance import check_subspace_bound, tangent_residual
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
 from prosemble.core.input_checks import check_subspace_dim
 
@@ -235,7 +234,7 @@ class OCGTLVQ(OCGLVQ):
         theta_nearest = thetas[nearest_idx]
         s = jnp.where(y == self._target_label, 1.0, -1.0)
         mu = s * glvq_mu(d_nearest, theta_nearest)
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         return jnp.mean(transfer(mu + self.margin, self.beta))
 
     def _post_update(self, params):

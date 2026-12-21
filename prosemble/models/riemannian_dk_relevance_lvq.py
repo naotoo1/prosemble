@@ -27,7 +27,6 @@ import numpy as np
 from prosemble.models.riemannian_srng import RiemannianSRNG
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.manifolds import HyperbolicPoincare, SPD
-from prosemble.core.activations import sigmoid_beta
 from prosemble.models.kernel_winner_mixin import GaussianKernelWinnerMixin
 from prosemble.models.riemannian_srng import _check_log_map, _check_tangent_norm, _tangent
 from prosemble.core.losses import glvq_mu
@@ -337,7 +336,7 @@ class RiemannianDKGRLVQ(GaussianKernelWinnerMixin, RiemannianSRNG):
         mu = glvq_mu(distances, dm[:, None])
 
         # 9. Transfer function
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
 
         # 10. Rank-weighted sum

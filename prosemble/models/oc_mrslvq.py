@@ -37,7 +37,6 @@ import numpy as np
 
 from prosemble.models.oc_glvq import OCGLVQ, _voronoi_mean_distances, _init_radii
 from prosemble.core.initializers import identity_omega_init
-from prosemble.core.activations import sigmoid_beta
 from prosemble.core.losses import glvq_mu
 
 
@@ -244,7 +243,7 @@ class OCMRSLVQ(OCGLVQ):
         mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
         # Weighted sigmoid loss
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
         return jnp.mean(jnp.sum(weights * cost, axis=1))
 
@@ -525,7 +524,7 @@ class OCLMRSLVQ(OCGLVQ):
         s = jnp.where(y == self._target_label, 1.0, -1.0)
         mu = s[:, None] * glvq_mu(distances, thetas[None, :])
 
-        transfer = self.transfer_fn or sigmoid_beta
+        transfer = self.transfer_fn
         cost = transfer(mu + self.margin, self.beta)
         return jnp.mean(jnp.sum(weights * cost, axis=1))
 

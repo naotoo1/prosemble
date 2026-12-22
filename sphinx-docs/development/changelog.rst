@@ -11,6 +11,12 @@ Unreleased
 
 **New models and features**
 
+* Mutation validation: ``mutation_validation_score`` validates a classifier
+  without held-out samples. The model is trained on the labels and on
+  labels of which a share has been changed, and the score is built from
+  three training scores; ``mutate_labels`` does the mutation (global,
+  uniform or balanced over the classes). After Otoo (2023),
+  viXra:2308.0112. See :doc:`/user_guide/model_selection`.
 * Python 3.14 and 3.15 are supported and tested in continuous
   integration. On 3.15 the ``onnx`` extra does not install yet, as
   ``onnxruntime`` has no wheels for it; exporting needs only ``onnx``

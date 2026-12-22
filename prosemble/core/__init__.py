@@ -37,6 +37,7 @@ from .pipeline import Pipeline, StandardScaler, MinMaxScaler, PCA, TransformerMi
 from .model_selection import (
     GridSearchCV, RandomizedSearchCV, cross_val_score, cross_val_predict, clone,
     nested_cross_val_score, NestedCVResult,
+    mutate_labels, mutation_validation_score, MutationValidationResult,
     KFold, StratifiedKFold, RepeatedKFold, RepeatedStratifiedKFold,
     LeaveOneOut, GroupKFold, TimeSeriesSplit,
 )
@@ -112,6 +113,7 @@ __all__ = _distance_all + [
     # Model Selection
     'GridSearchCV', 'RandomizedSearchCV', 'cross_val_score', 'clone',
     'cross_val_predict', 'nested_cross_val_score', 'NestedCVResult',
+    'mutate_labels', 'mutation_validation_score', 'MutationValidationResult',
     'KFold', 'StratifiedKFold', 'RepeatedKFold', 'RepeatedStratifiedKFold',
     'LeaveOneOut', 'GroupKFold', 'TimeSeriesSplit',
     # Protocols & type aliases

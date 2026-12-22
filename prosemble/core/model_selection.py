@@ -1,4 +1,4 @@
-"""Model selection: splitters, cross-validation, grid search, nested cross-validation.
+"""Model selection: splitters, cross-validation, grid search, nested cross-validation, mutation validation.
 
 The splitters decide which samples are held out: :class:`KFold`,
 :class:`StratifiedKFold`, :class:`RepeatedKFold`,
@@ -6,7 +6,9 @@ The splitters decide which samples are held out: :class:`KFold`,
 and :class:`TimeSeriesSplit`. :func:`cross_val_score`,
 :func:`cross_val_predict`, :class:`GridSearchCV`,
 :class:`RandomizedSearchCV` and :func:`nested_cross_val_score` take any of
-them as ``cv``.
+them as ``cv``. :func:`mutation_validation_score` validates a classifier
+without held-out samples, by training it a second time on labels of which
+a share has been changed (:func:`mutate_labels`).
 
 Models are fitted on JAX arrays; the indices of the folds are computed with
 NumPy.
@@ -1118,3 +1120,251 @@ def nested_cross_val_score(
             print(f"[{number + 1}/{len(splits)}] {search.best_params_} -> "
                   f"inner {search.best_score_:.4f}, outer {scores[-1]:.4f}")
     return NestedCVResult(jnp.array(scores), chosen, jnp.array(inner))
+
+
+# ---------------------------------------------------------------------------
+# Mutation validation
+# ---------------------------------------------------------------------------
+
+_MUTATION_DISTRIBUTIONS = ('global', 'uniform', 'balanced')
+_MUTATION_METHODS = ('unique', 'next')
+
+
+def _check_mutation_ratio(ratio):
+    if (isinstance(ratio, bool) or not isinstance(ratio, (int, float, np.integer, np.floating))
+            or not 0 <= ratio <= 0.5):
+        raise ValueError(f"ratio must be a number in [0, 0.5], got {ratio!r}")
+    return float(ratio)
+
+
+def mutate_labels(y, ratio=0.2, *, distribution='balanced', method='unique', random_seed=42):
+    """Change the labels of a share of the samples.
+
+    The label perturbation of mutation validation
+    (:func:`mutation_validation_score`). The features are not touched.
+
+    Parameters
+    ----------
+    y : array of shape (n_samples,)
+        Class labels, of at least two classes.
+    ratio : float in [0, 0.5], default=0.2
+        Share of the labels to change; ``ceil(ratio * n_samples)`` labels.
+    distribution : {'balanced', 'uniform', 'global'}, default='balanced'
+        Which samples are chosen, at random and without replacement:
+
+        - ``'global'``: among all samples, whatever their class;
+        - ``'uniform'``: the same number from every class;
+        - ``'balanced'``: from every class in proportion to its size.
+
+        For classes of equal size ``'global'`` or ``'uniform'`` are
+        recommended, for classes of unequal size ``'balanced'`` [1]_. The
+        numbers per class are rounded, so with ``'uniform'`` and
+        ``'balanced'`` the total can differ from ``ceil(ratio * n_samples)``
+        by a few labels.
+    method : {'unique', 'next'}, default='unique'
+        How a chosen label is changed:
+
+        - ``'unique'``: to another class, drawn uniformly from the other
+          classes, so that every chosen label changes;
+        - ``'next'``: to the label of the next sample (the last sample takes
+          that of the first). A label only changes if the next sample is of
+          another class, so fewer than ``ratio`` of the labels may change,
+          and almost none if the samples are sorted by class.
+    random_seed : int, default=42
+
+    Returns
+    -------
+    mutated : numpy.ndarray of shape (n_samples,)
+        A copy of ``y`` with the changed labels.
+
+    References
+    ----------
+    .. [1] Otoo, N. A. (2023). Mutation Validation for Learning Vector
+       Quantization. viXra:2308.0112. Algorithm 1.
+
+    Examples
+    --------
+    >>> mutated = mutate_labels(y, ratio=0.2, distribution='balanced')
+    >>> (mutated != y).mean()
+    """
+    ratio = _check_mutation_ratio(ratio)
+    if distribution not in _MUTATION_DISTRIBUTIONS:
+        raise ValueError(f"distribution must be one of {_MUTATION_DISTRIBUTIONS}, got {distribution!r}")
+    if method not in _MUTATION_METHODS:
+        raise ValueError(f"method must be one of {_MUTATION_METHODS}, got {method!r}")
+    y = np.asarray(y)
+    if y.ndim != 1:
+        raise ValueError(f"y must have shape (n_samples,), got {y.shape}")
+    classes, codes = np.unique(y, return_inverse=True)
+    n, n_classes = len(y), len(classes)
+    if n_classes < 2:
+        raise ValueError("mutate_labels needs labels of at least two classes")
+
+    rng = np.random.default_rng(random_seed)
+    n_mutations = int(np.ceil(ratio * n))
+    if distribution == 'global':
+        chosen = rng.choice(n, size=n_mutations, replace=False)
+    else:
+        counts = np.bincount(codes, minlength=n_classes)
+        if distribution == 'balanced':
+            per_class = np.rint(counts / n * n_mutations).astype(int)
+        else:
+            per_class = np.full(n_classes, int(np.rint(n_mutations / n_classes)))
+        short = np.flatnonzero(per_class > counts)
+        if len(short):
+            c = short[0]
+            raise ValueError(
+                f"distribution={distribution!r} takes {per_class[c]} labels from every class, "
+                f"but class {classes[c]!r} has only {counts[c]} samples; "
+                "use distribution='balanced' or a smaller ratio")
+        chosen = np.concatenate([
+            rng.choice(np.flatnonzero(codes == c), size=per_class[c], replace=False)
+            for c in range(n_classes)])
+
+    mutated = codes.copy()
+    if method == 'unique':
+        # A shift by 1..K-1 modulo K reaches every other class with equal probability.
+        mutated[chosen] = (codes[chosen] + rng.integers(1, n_classes, size=len(chosen))) % n_classes
+    else:
+        mutated[chosen] = codes[(chosen + 1) % n]
+    return classes[mutated]
+
+
+class MutationValidationResult(NamedTuple):
+    """Result of :func:`mutation_validation_score`.
+
+    Attributes
+    ----------
+    score : float
+        The mutation validation score.
+    training_score : float
+        Score, on the original labels, of the model trained on the original
+        labels (with accuracy: the training accuracy, TA).
+    robust_mutation_score : float
+        Score, on the original labels, of the model trained on the mutated
+        labels (the robust mutation training accuracy, RMTA).
+    mutation_score : float
+        Score, on the mutated labels, of the model trained on the mutated
+        labels (the mutation training accuracy, MTA).
+    ratio : float
+        The share of labels that was to be changed, as used in the score.
+    n_mutated : int
+        Number of labels that differ from the original ones.
+    mutated_labels : numpy.ndarray of shape (n_samples,)
+        The labels the second model was trained on.
+    estimator : object
+        The model trained on the original labels and all the samples: the
+        one to use if the score is accepted.
+    """
+
+    score: float
+    training_score: float
+    robust_mutation_score: float
+    mutation_score: float
+    ratio: float
+    n_mutated: int
+    mutated_labels: np.ndarray
+    estimator: object
+
+
+def mutation_validation_score(
+    estimator,
+    X: chex.Array,
+    y: chex.Array,
+    *,
+    ratio: float = 0.2,
+    distribution: str = 'balanced',
+    method: str = 'unique',
+    scoring: str | Callable = 'accuracy',
+    random_seed: int = 42,
+) -> MutationValidationResult:
+    r"""Validate a classifier by training it on mutated labels.
+
+    Mutation validation needs no held-out samples: every sample is used for
+    training and for the score. The model is trained twice with the same
+    settings, once on the labels ``y`` and once on labels of which a share
+    :math:`\varphi` (``ratio``) has been changed (:func:`mutate_labels`).
+    With an evaluation metric :math:`\xi` the score is
+
+    .. math::
+
+        mv = (1 - 2\varphi)\, RMTA + TA - MTA + \varphi ,
+
+    where :math:`TA` is the metric of the first model on the original
+    labels, :math:`RMTA` that of the second model on the original labels and
+    :math:`MTA` that of the second model on the mutated labels [1]_. The
+    score measures how well the learner withstands a perturbation of the
+    labels while the features stay as they are. In the best case the second
+    model is hardly affected by the changed labels: :math:`RMTA` is close
+    to 1, :math:`TA - MTA` is close to :math:`\varphi`, and the score is
+    close to 1 [1]_ [2]_.
+
+    The score depends on which labels were drawn; ``random_seed`` fixes
+    them. Each call fits the model twice.
+
+    Parameters
+    ----------
+    estimator : object
+        Classifier or :class:`~prosemble.core.pipeline.Pipeline` with
+        fit/predict and get_params. It is not changed: two fresh copies are
+        trained.
+    X : array of shape (n_samples, n_features)
+    y : array of shape (n_samples,)
+        Class labels.
+    ratio : float in [0, 0.5], default=0.2
+        Share :math:`\varphi` of the labels to change.
+    distribution : {'balanced', 'uniform', 'global'}, default='balanced'
+        Which samples have their label changed; see :func:`mutate_labels`.
+    method : {'unique', 'next'}, default='unique'
+        How a label is changed; see :func:`mutate_labels`.
+    scoring : str or callable, default='accuracy'
+        The metric :math:`\xi`: 'accuracy', 'balanced_accuracy' or a callable
+        ``scorer(y_true, y_pred) -> float``. The metric should suit the cost
+        function of the model and the class sizes.
+    random_seed : int, default=42
+        Seed of the label mutation.
+
+    Returns
+    -------
+    result : MutationValidationResult
+        ``score``, its three parts ``training_score``,
+        ``robust_mutation_score`` and ``mutation_score``, ``ratio``,
+        ``n_mutated``, ``mutated_labels`` and ``estimator``, the model
+        trained on the original labels.
+
+    References
+    ----------
+    .. [1] Otoo, N. A. (2023). Mutation Validation for Learning Vector
+       Quantization. viXra:2308.0112.
+    .. [2] Zhang, J. M., Harman, M., Guedj, B., Barr, E. T., &
+       Shawe-Taylor, J. (2021). Model validation using mutated training
+       labels: An exploratory study.
+
+    Examples
+    --------
+    >>> result = mutation_validation_score(GLVQ(max_iter=50), X, y, ratio=0.2)
+    >>> result.score
+    >>> model = result.estimator        # trained on all samples, original labels
+    """
+    ratio = _check_mutation_ratio(ratio)
+    scorer = _get_scorer(scoring)
+    X = jnp.asarray(X)
+    original = np.asarray(y)
+    if original.ndim != 1 or len(original) != _n_samples(X):
+        raise ValueError(f"y must have shape ({_n_samples(X)},), got {original.shape}")
+    mutated = mutate_labels(original, ratio, distribution=distribution, method=method,
+                            random_seed=random_seed)
+
+    model = clone(estimator)
+    model.fit(X, jnp.asarray(original))
+    mutant = clone(estimator)
+    mutant.fit(X, jnp.asarray(mutated))
+    predicted, predicted_by_mutant = model.predict(X), mutant.predict(X)
+
+    training = float(scorer(jnp.asarray(original), predicted))
+    robust = float(scorer(jnp.asarray(original), predicted_by_mutant))
+    mutation = float(scorer(jnp.asarray(mutated), predicted_by_mutant))
+    score = (1 - 2 * ratio) * robust + training - mutation + ratio
+    return MutationValidationResult(
+        score, training, robust, mutation, ratio,
+        int(np.sum(mutated != original)), mutated, model)

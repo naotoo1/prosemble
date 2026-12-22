@@ -4,7 +4,8 @@ Model selection and evaluation
 .. currentmodule:: prosemble.core
 
 Prosemble includes the tools to preprocess data, estimate a model's
-accuracy, tune its hyperparameters and compare models over many datasets.
+accuracy, tune its hyperparameters, validate it on mutated labels and
+compare models over many datasets.
 They work on JAX arrays and follow the conventions of scikit-learn.
 
 Pipelines
@@ -217,6 +218,81 @@ all the data. With ``n_iter=10`` the inner search is a
 :class:`~model_selection.RandomizedSearchCV` over ten settings, and the
 dictionary may hold distributions.
 
+Mutation validation
+-------------------
+
+Cross-validation and a held-out set both keep samples away from training.
+Mutation validation uses every sample for training and for the score
+(Otoo, 2023, after Zhang et al., 2021). The model is trained twice with
+the same settings: once on the labels, and once on labels of which a share
+:math:`\varphi` has been changed. The score is
+
+.. math::
+
+   mv = (1 - 2\varphi)\, RMTA + TA - MTA + \varphi ,
+
+with three accuracies on the training samples:
+
+* :math:`TA`, of the model trained on the original labels, against the
+  original labels;
+* :math:`RMTA`, of the model trained on the mutated labels, against the
+  original labels;
+* :math:`MTA`, of the model trained on the mutated labels, against the
+  mutated labels.
+
+The score measures how well the model withstands the changed labels. In
+the best case the second model is hardly affected by them: :math:`RMTA`
+is close to 1, :math:`TA - MTA` is close to :math:`\varphi`, and the score
+is close to 1.
+
+.. code-block:: python
+
+   from prosemble.core.model_selection import mutation_validation_score
+   from prosemble.models import GLVQ
+
+   result = mutation_validation_score(
+       GLVQ(n_prototypes_per_class=2, max_iter=100, lr=0.01),
+       X, y,
+       ratio=0.2,                 # the share of labels to change
+       distribution="balanced",   # from every class in proportion to its size
+   )
+   result.score                   # the mutation validation score
+   result.training_score          # TA
+   result.robust_mutation_score   # RMTA
+   result.mutation_score          # MTA
+   result.estimator               # the model trained on the original labels
+
+The model is fitted twice, whatever the number of samples.
+``result.estimator`` is the model trained on all the samples and the
+original labels: the one to use if the score is accepted.
+
+:func:`~model_selection.mutate_labels` does the mutation and can be called
+on its own. ``distribution`` decides which samples are chosen:
+
+* ``"global"``: among all samples;
+* ``"uniform"``: the same number from every class;
+* ``"balanced"`` (the default): from every class in proportion to its
+  size.
+
+For classes of equal size the paper recommends ``"global"`` or
+``"uniform"``, for classes of unequal size ``"balanced"``. ``method``
+decides how a chosen label is changed: ``"unique"`` (the default) replaces
+it by another class drawn at random, ``"next"`` by the label of the next
+sample. With ``"next"`` a label only changes if the next sample is of
+another class, so fewer labels than asked may change; ``result.n_mutated``
+is the number that did. The ratio lies between 0 and 0.5 and is fixed
+before the run.
+
+``scoring`` takes ``"accuracy"``, ``"balanced_accuracy"`` or a function
+``scorer(y_true, y_pred)``, as in cross-validation; the metric should suit
+the cost function of the model and the class sizes. The score depends on
+which labels were drawn, so fix ``random_seed`` when comparing models.
+
+The paper reads the score beside the cross-validated accuracy :math:`CV`
+of the same model: with :math:`MV \geq CV` the decision boundary is taken
+to be insensitive to the mutated labels, with :math:`MV < CV` sensitive
+to them, and :math:`|MV - CV|` is the extent.
+
 Evaluating one classifier
 -------------------------
 
@@ -316,3 +392,10 @@ Optimization. *Journal of Machine Learning Research*, 13, 281–305.
 
 Demšar, J. (2006). Statistical Comparisons of Classifiers over Multiple
 Data Sets. *Journal of Machine Learning Research*, 7, 1–30.
+
+Otoo, N. A. (2023). Mutation Validation for Learning Vector Quantization.
+viXra:2308.0112.
+
+Zhang, J. M., Harman, M., Guedj, B., Barr, E. T., & Shawe-Taylor, J.
+(2021). Model validation using mutated training labels: An exploratory
+study.

@@ -18,6 +18,9 @@
    cross_val_predict
    nested_cross_val_score
    NestedCVResult
+   mutation_validation_score
+   MutationValidationResult
+   mutate_labels
 
 .. rubric:: Splitters
 

@@ -13,11 +13,12 @@ from functools import partial
 import chex
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import jit
 from jax import lax
 
 from prosemble.core.distance import batch_squared_euclidean
-from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.input_checks import InputCheckMixin, check_finite
 
 
 class SOM(InputCheckMixin):
@@ -34,6 +35,12 @@ class SOM(InputCheckMixin):
     2. For each iteration, select random sample from data,
        find Best Matching Unit (BMU), update BMU and its neighbors
        towards the sample, and decay learning rate and neighborhood range.
+
+    To classify, call ``fit_label_map`` after ``fit``: every unit takes the
+    label that most of the samples it represents carry, and ``predict``
+    gives a sample the label of its nearest labelled unit. This is the
+    calibration of SOM_PAK (Kohonen, Hynninen, Kangas and Laaksonen, 1995,
+    program ``vcal``): units that represent no sample stay unlabelled.
 
     Parameters
     ----------
@@ -68,7 +75,9 @@ class SOM(InputCheckMixin):
         # Fitted attributes
         self.som_ = None
         self.label_map_ = None
+        self.classes_ = None
         self.n_iter_ = 0
+        self._fit_bmus = None
 
     def _compute_grid_size(self, n_samples: int) -> int:
         """Compute grid size based on number of samples"""
@@ -235,30 +244,47 @@ class SOM(InputCheckMixin):
         self.som_ = som
         self.n_iter_ = max_iter
         self.grid_size = grid_size
+        # A label map belongs to the map it was made for.
+        self.label_map_ = None
+        self.classes_ = None
+        # Units of the training samples, so that fit_label_map(y) can use them.
+        self._fit_bmus = np.asarray(
+            self._nearest_unit(som.reshape(-1, som.shape[2]), X))
 
         return self
 
     @partial(jit, static_argnums=(0,))
-    def _predict_labels(self, X: chex.Array, label_map: chex.Array) -> chex.Array:
-        """Predict labels using fitted label map"""
-        grid_size = self.som_.shape[0]
+    def _nearest_unit(self, units: chex.Array, X: chex.Array) -> chex.Array:
+        """Index into ``units`` (n_units, n_features) of the nearest unit of
+        each sample; for the whole map the units are its rows, row by row.
 
-        # Find BMU for each sample
-        def predict_one(sample):
-            bmu_row, bmu_col = self._find_bmu(self.som_, sample)
-            return label_map[bmu_row, bmu_col]
-
-        labels = jax.vmap(predict_one)(X)
-        return labels
-
-    def fit_label_map(self, y: chex.Array) -> Self:
+        The units are an argument, not read from ``self``: a compiled
+        function keeps what it reads from ``self``, so a model fitted again
+        would otherwise go on using its first map.
         """
-        Fit label map after SOM training (for supervised tasks)
+        return jnp.argmin(batch_squared_euclidean(X, units), axis=1)
+
+    def _units(self) -> chex.Array:
+        """The units of the fitted map as rows, row by row of the grid."""
+        return self.som_.reshape(-1, self.som_.shape[2])
+
+    def fit_label_map(self, y: chex.Array, X: chex.Array | None = None) -> Self:
+        """
+        Label the units of the fitted map, for classification
+
+        Every unit takes the label that most of its samples carry, the
+        samples whose best matching unit it is; a tie goes to the label
+        that sorts first. Units that are the best matching unit of no
+        sample stay unlabelled and are not used by ``predict``.
 
         Parameters
         ----------
         y : array-like of shape (n_samples,)
-            Labels for training data
+            Labels of the samples given to ``fit``, in the same order, or of
+            ``X`` when it is given.
+        X : array-like of shape (n_samples, n_features), optional
+            Labelled samples to label the units with, instead of the samples
+            given to ``fit``.
 
         Returns
         -------
@@ -267,26 +293,43 @@ class SOM(InputCheckMixin):
         if self.som_ is None:
             raise ValueError("SOM not fitted. Call fit() first.")
 
-        # This needs to be done outside JIT due to Python list operations
-        y = jnp.asarray(y)
-        grid_size = self.som_.shape[0]
+        y = np.asarray(y)
+        if X is None:
+            bmus = self._fit_bmus
+            source = "the samples given to fit()"
+        else:
+            check_finite(X)
+            X = jnp.asarray(X)
+            if X.ndim != 2 or X.shape[1] != self.som_.shape[2]:
+                raise ValueError(
+                    f"X must have shape (n_samples, {self.som_.shape[2]}), "
+                    f"got {X.shape}"
+                )
+            bmus = np.asarray(self._nearest_unit(self._units(), X))
+            source = "X"
+        if y.ndim != 1 or len(y) != len(bmus):
+            raise ValueError(
+                f"y must have one label for each of the {len(bmus)} samples "
+                f"of {source}, got shape {y.shape}"
+            )
 
-        # Create label map
-        label_map = jnp.zeros((grid_size, grid_size), dtype=jnp.int32)
+        classes, codes = np.unique(y, return_inverse=True)
+        n_units = self.som_.shape[0] * self.som_.shape[1]
+        votes = np.zeros((n_units, len(classes)), dtype=np.int64)
+        np.add.at(votes, (bmus, codes), 1)
+        label_map = np.where(votes.sum(axis=1) > 0, votes.argmax(axis=1), -1)
 
-        # For each grid position, collect labels of samples that map to it
-        # Note: This is a simplified version; full implementation would track all labels
-        # For now, we'll use a voting scheme
-
-        # Reconstruct training data to find BMUs (assumes fit was just called)
-        # In practice, you'd pass the training data here
-
-        self.label_map_ = label_map
+        self.classes_ = classes
+        # Index into classes_ for each unit; -1 marks an unlabelled unit.
+        self.label_map_ = jnp.asarray(
+            label_map.reshape(self.som_.shape[:2]), dtype=jnp.int32)
         return self
 
     def predict(self, X: chex.Array) -> chex.Array:
         """
         Predict labels for samples (requires fitted label map)
+
+        A sample gets the label of the nearest labelled unit.
 
         Parameters
         ----------
@@ -304,17 +347,20 @@ class SOM(InputCheckMixin):
             raise ValueError("Label map not fitted. Call fit_label_map() first.")
 
         X = jnp.asarray(X)
-        return self._predict_labels(X, self.label_map_)
+        labelled = np.flatnonzero(np.asarray(self.label_map_).ravel() >= 0)
+        nearest = np.asarray(self._nearest_unit(self._units()[labelled], X))
+        codes = np.asarray(self.label_map_).ravel()[labelled][nearest]
+        # As the other classifiers: labels 0..n-1 as a JAX array, any other
+        # labels as the original values.
+        if np.array_equal(self.classes_, np.arange(len(self.classes_))):
+            return jnp.asarray(codes, dtype=jnp.int32)
+        return self.classes_[codes]
 
-    @partial(jit, static_argnums=(0,))
     def _get_bmu_indices(self, X: chex.Array) -> chex.Array:
-        """Get BMU coordinates for each sample"""
-        def get_bmu_for_sample(sample):
-            bmu_row, bmu_col = self._find_bmu(self.som_, sample)
-            return jnp.array([bmu_row, bmu_col])
-
-        bmu_coords = jax.vmap(get_bmu_for_sample)(X)
-        return bmu_coords
+        """Get BMU coordinates (row, col) for each sample"""
+        flat = self._nearest_unit(self._units(), X)
+        grid_cols = self.som_.shape[1]
+        return jnp.stack([flat // grid_cols, flat % grid_cols], axis=1)
 
     def transform(self, X: chex.Array) -> chex.Array:
         """

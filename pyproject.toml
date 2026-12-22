@@ -137,3 +137,10 @@ build-backend = "setuptools.build_meta"
 dev = [
     "python-docx>=1.2.0",
 ]
+
+[tool.uv]
+# Only for the development lock file (uv.lock); pip installs are not
+# affected. Sphinx below 9.2, the newest that runs on Python 3.11 and
+# 3.12, declares docutils<0.23, but the security fixes GHSA-c3cf-rq9c-2hg9
+# and GHSA-v94f-35v7-v735 are only in docutils 0.23.1 and later.
+override-dependencies = ["docutils>=0.23.1"]

@@ -100,6 +100,19 @@ code.
 
       Prototypes that are series: classify patterns that occur at different times.
 
+   .. grid-item-card:: Which parts of a time series matter
+      :link: irma_time_series
+      :link-type: doc
+      :class-card: pr-gallery-card
+
+      .. image:: /_static/figures/thumb-irma-timeseries-light.png
+         :class: only-light
+
+      .. image:: /_static/figures/thumb-irma-timeseries-dark.png
+         :class: only-dark
+
+      IRMA in rounds on series: where each round looks and which classes it tells apart.
+
    .. grid-item-card:: Classifying covariance matrices
       :link: covariance_matrices
       :link-type: doc
@@ -188,6 +201,7 @@ code.
    clustering
    topology
    time_series
+   irma_time_series
    covariance_matrices
    rotations
    subspaces

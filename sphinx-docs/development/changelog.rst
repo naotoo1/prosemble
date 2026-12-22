@@ -821,6 +821,13 @@ Unreleased
 
 **Documentation**
 
+* Tutorial :doc:`/tutorials/irma_time_series`: IRMA on the Trace series.
+  Every round and the combined classifier are drawn with the series over
+  time, the prototypes, the class densities, the samples on the leading
+  eigenvectors, the balanced accuracy, the relevance and the signed
+  weights of the direction. The text covers how to read the weights of a
+  round, how far to trust the later rounds, ``min_accuracy``, and what a
+  comparison at fixed time steps cannot see.
 * Three tutorials: :doc:`/tutorials/all_relevant_features` (IRMA on the
   wine data, with three classes), :doc:`/tutorials/evaluating_classifiers`
   (accuracy per epoch, confusion matrix and a study of two models on the

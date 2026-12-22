@@ -281,6 +281,9 @@ directions, for other plots or as input of another classifier.
 :doc:`/tutorials/all_relevant_features` goes through an analysis with three
 classes, where a round uses more than one direction.
 
+:doc:`/tutorials/irma_time_series` runs IRMA on time series, draws every
+round over time, and shows how far to trust the later rounds.
+
 **Classify with one round.** ``round_model(r)`` returns the classifier of round
 :math:`r`, a :class:`GMLVQ` that was trained with the earlier directions
 blocked. It is useful when the features of a later round are easier to

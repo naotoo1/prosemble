@@ -3675,11 +3675,6 @@ def _check_model_exportable(model):
     from prosemble.models.soft_dtw_rslvq import SoftDTWRSLVQ
     if isinstance(model, SoftDTWRSLVQ):
         return
-    from prosemble.models.soft_dtw_gmlvq import SoftDTWGMLVQ
-    if isinstance(model, SoftDTWGMLVQ):
-        raise NotImplementedError(
-            "SoftDTWGMLVQ cannot be exported to ONNX yet; use predict, or save "
-            "the model with save()")
 
     # Soft models classify by the class posterior, summed over the
     # prototypes of a class; the exported graphs use the closest prototype.

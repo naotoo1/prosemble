@@ -13,7 +13,7 @@ from prosemble.core.soft_dtw import (
     soft_dtw_matrix,
 )
 from prosemble.models import (
-    _MODEL_REGISTRY, SoftDTWGMLVQ, SoftDTWMRSLVQ, SoftDTWRSLVQ,
+    _MODEL_REGISTRY, SoftDTWMRSLVQ, SoftDTWRSLVQ,
 )
 from prosemble.models.soft_mixin import SoftAssignmentMixin
 
@@ -277,76 +277,6 @@ class TestSoftDTWMatrix:
         np.testing.assert_allclose(np.asarray(loaded.lambda_matrix),
                                    np.asarray(model.lambda_matrix), rtol=1e-6)
         assert (loaded.latent_dim, loaded.n_channels) == (3, 4)
-
-
-class TestSoftDTWGMLVQ:
-
-    def test_registered(self):
-        assert _MODEL_REGISTRY['SoftDTWGMLVQ'] is SoftDTWGMLVQ
-
-    def test_distance_is_soft_dtw_of_the_mapped_series(self):
-        X, _ = _channels(n_per_class=2)
-        model = SoftDTWGMLVQ(gamma=0.5, n_channels=4)
-        series = X.reshape(len(X), -1, 4)
-        np.testing.assert_allclose(
-            np.asarray(model._divergence_matrix(X[:2], jnp.eye(4), X)),
-            np.asarray(soft_dtw_divergence_matrix(series, series[:2], 0.5)), rtol=1e-5)
-        # All weight on channel 0, normalised to trace 4.
-        omega = jnp.zeros((4, 4)).at[0, 0].set(1.0)
-        expected = soft_dtw_divergence_matrix(2.0 * series[..., :1], 2.0 * series[:2, :, :1], 0.5)
-        np.testing.assert_allclose(np.asarray(model._divergence_matrix(X[:2], omega, X)),
-                                   np.asarray(expected), rtol=1e-5, atol=1e-4)
-
-    def test_noise_channels_lose_their_weight(self):
-        # Channel 0 carries the classes, the others are noise. The GLVQ cost
-        # moves the weight of Lambda to channel 0; the likelihood cost of
-        # SoftDTWMRSLVQ leaves more on the noise, which every prototype
-        # matches alike.
-        X, y = _channels()
-        X_test, y_test = _channels(n_per_class=20, seed=1)
-        kw = dict(gamma=1.0, n_channels=4, max_iter=150, lr=0.05, random_seed=0)
-        model = SoftDTWGMLVQ(**kw).fit(X, y)
-        relevances = np.asarray(model.channel_relevances)
-        assert relevances[0] > 0.9
-        np.testing.assert_allclose(relevances.sum(), 1.0, rtol=1e-5)
-        np.testing.assert_allclose(float(jnp.trace(model.lambda_matrix)), 4.0, rtol=1e-5)
-        likelihood = SoftDTWMRSLVQ(**kw).fit(X, y)
-        assert relevances[1:].sum() < np.asarray(likelihood.channel_relevances)[1:].sum()
-        assert float(jnp.mean(model.predict(X_test) == y_test)) > 0.9
-
-    def test_predicts_the_class_of_the_closest_prototype(self):
-        X, y = _channels(n_per_class=5)
-        model = SoftDTWGMLVQ(gamma=1.0, n_channels=4, max_iter=20, lr=0.05).fit(X, y)
-        D = np.asarray(model.divergences(X))
-        np.testing.assert_array_equal(
-            np.asarray(model.predict(X)),
-            np.asarray(model.prototype_labels_)[np.argmin(D, axis=1)])
-
-    @pytest.mark.parametrize('kwargs, match', [
-        (dict(gamma=0), 'gamma'), (dict(band=1.5), 'band'), (dict(n_channels=0), 'n_channels'),
-    ])
-    def test_invalid_parameters(self, kwargs, match):
-        with pytest.raises(ValueError, match=match):
-            SoftDTWGMLVQ(**kwargs)
-
-    def test_save_load(self):
-        X, y = _channels(n_per_class=5)
-        model = SoftDTWGMLVQ(gamma=1.0, n_channels=4, latent_dim=3, max_iter=10, lr=0.05).fit(X, y)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, 'model.npz')
-            model.save(path)
-            loaded = SoftDTWGMLVQ.load(path)
-        np.testing.assert_allclose(np.asarray(loaded.divergences(X)),
-                                   np.asarray(model.divergences(X)), rtol=1e-5)
-        assert (loaded.gamma, loaded.latent_dim, loaded.n_channels) == (1.0, 3, 4)
-
-    def test_onnx_export_is_refused(self):
-        pytest.importorskip('onnx')
-        from prosemble.core.onnx_export import export_onnx
-        X, y = _channels(n_per_class=5)
-        model = SoftDTWGMLVQ(gamma=1.0, n_channels=4, max_iter=5, lr=0.05).fit(X, y)
-        with pytest.raises(NotImplementedError, match='SoftDTWGMLVQ'):
-            export_onnx(model)
 
 
 class TestSoftDTWOnnx:

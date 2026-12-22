@@ -329,7 +329,7 @@ class TestSoftDTWGMLVQ:
         with pytest.raises(ValueError, match=match):
             SoftDTWGMLVQ(**kwargs)
 
-    def test_save_load_and_no_onnx(self):
+    def test_save_load(self):
         X, y = _channels(n_per_class=5)
         model = SoftDTWGMLVQ(gamma=1.0, n_channels=4, latent_dim=3, max_iter=10, lr=0.05).fit(X, y)
         with tempfile.TemporaryDirectory() as tmp:
@@ -339,7 +339,12 @@ class TestSoftDTWGMLVQ:
         np.testing.assert_allclose(np.asarray(loaded.divergences(X)),
                                    np.asarray(model.divergences(X)), rtol=1e-5)
         assert (loaded.gamma, loaded.latent_dim, loaded.n_channels) == (1.0, 3, 4)
+
+    def test_onnx_export_is_refused(self):
+        pytest.importorskip('onnx')
         from prosemble.core.onnx_export import export_onnx
+        X, y = _channels(n_per_class=5)
+        model = SoftDTWGMLVQ(gamma=1.0, n_channels=4, max_iter=5, lr=0.05).fit(X, y)
         with pytest.raises(NotImplementedError, match='SoftDTWGMLVQ'):
             export_onnx(model)
 

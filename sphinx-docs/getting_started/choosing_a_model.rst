@@ -482,6 +482,12 @@ Time series
    * - :class:`SoftDTWMRSLVQ`
      - Your series have several channels and you want to know which
        channels matter (``channel_relevances``).
+   * - :class:`SoftDTWGMLVQ`
+     - Your series have several channels and you want relevances that
+       settle on the channels the classes differ in, as in
+       :class:`GMLVQ`. It is the model :class:`IRMA` runs with for time
+       series (``IRMA(estimator=SoftDTWGMLVQ(...))``). It predicts the
+       class of the closest prototype; it has no ONNX export yet.
 
 For one class of series, see :class:`OCAlignmentDensity` below.
 Details: :doc:`/user_guide/time_series`.

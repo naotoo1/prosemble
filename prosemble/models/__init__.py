@@ -135,6 +135,7 @@ try:
     from .oc_riemannian_rslvq import OCRiemannianRSLVQ
     from .soft_dtw_rslvq import SoftDTWRSLVQ
     from .soft_dtw_matrix_rslvq import SoftDTWMRSLVQ
+    from .soft_dtw_gmlvq import SoftDTWGMLVQ
     from .oc_alignment_density import OCAlignmentDensity
 
 
@@ -216,6 +217,7 @@ try:
         # Time series
         'SoftDTWRSLVQ': SoftDTWRSLVQ,
         'SoftDTWMRSLVQ': SoftDTWMRSLVQ,
+        'SoftDTWGMLVQ': SoftDTWGMLVQ,
         'OCAlignmentDensity': OCAlignmentDensity,
         'DKGLVQ_NG': DKGLVQ_NG, 'DKGRLVQ_NG': DKGRLVQ_NG,
         'DKGMLVQ_NG': DKGMLVQ_NG,
@@ -298,6 +300,7 @@ __all__ = [
     # Time series
     'SoftDTWRSLVQ',
     'SoftDTWMRSLVQ',
+    'SoftDTWGMLVQ',
     'OCAlignmentDensity',
     # Status
     'JAX_AVAILABLE',

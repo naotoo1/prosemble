@@ -118,8 +118,62 @@ that the channels start on an equal footing.
 
 The learned metric need not raise accuracy; what it adds is the channel
 relevances, which show the channels the classes differ in.
-``benchmarks/time_series/run_multivariate.py`` compares the two soft-DTW
+``benchmarks/time_series/run_multivariate.py`` compares the soft-DTW
 models with nearest-neighbour baselines on the UEA multivariate archive.
+
+The GLVQ cost, and IRMA over the channels
+-----------------------------------------
+
+:class:`SoftDTWGMLVQ` uses the same mapped soft-DTW divergence
+:math:`D(x, w)` as :class:`SoftDTWMRSLVQ`, but trains on the cost of
+:class:`GMLVQ`,
+
+.. math::
+
+   \mu(x) = \frac{D^+ - D^-}{D^+ + D^-},
+
+where :math:`D^+` is the divergence to the closest prototype of the
+sample's class and :math:`D^-` to the closest prototype of another class.
+The two costs treat a channel on which all prototypes agree differently.
+In the class posteriors of :class:`SoftDTWMRSLVQ` such a channel adds the
+same amount to every score and cancels, so nothing moves weight away
+from it. In :math:`\mu` it still enlarges the denominator, so training
+moves the weight of :math:`\Lambda` to the channels that tell the
+classes apart, and :math:`\Lambda` tends to low rank, as in
+:class:`GMLVQ`. Use it when the relevances themselves are the result.
+It predicts the class of the closest prototype and gives no calibrated
+posteriors.
+
+.. code-block:: python
+
+   from prosemble.models import SoftDTWGMLVQ
+
+   model = SoftDTWGMLVQ(n_channels=C, gamma=float(C), max_iter=300, lr=0.05)
+   model.fit(X_train, y_train)
+   model.channel_relevances          # (C,), non-negative, sums to 1
+
+A single model shows the channels of its main direction. When several
+channels each tell the classes apart, it can rely on one and leave the
+others at almost no weight. :class:`IRMA` finds them all, one direction
+over the channels per round, each round blocking the directions of the
+earlier ones:
+
+.. code-block:: python
+
+   from prosemble.models import IRMA, SoftDTWGMLVQ
+
+   irma = IRMA(estimator=SoftDTWGMLVQ(n_channels=C, gamma=float(C),
+                                      max_iter=300, lr=0.05))
+   irma.fit(X, y)
+   irma.round_accuracies_            # falls towards chance
+   irma.directions_                  # (n_directions, C): channel combinations
+   irma.relevances_                  # (C,), over all rounds
+   irma.transform(X)                 # (n, T, n_directions): the series on them
+
+The directions combine channels, not time steps; the alignment in time is
+left to soft-DTW. At most :math:`C` directions can be found, and the data
+need at least two channels. Each round trains several models, so expect
+it to take many times as long as one fit.
 
 One class of series
 -------------------

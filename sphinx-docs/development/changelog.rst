@@ -28,12 +28,6 @@ Unreleased
   a normal class, and the fitted model is an OCGMLVQ with the combined
   metric (``predict``, saving and ONNX export as there);
   ``plot_irma_directions`` shows such a model as normal against outlier.
-* :class:`SoftDTWGMLVQ`: time-series prototypes and a map over the
-  channels, trained on the GLVQ cost with the soft-DTW divergence of the
-  mapped series. Its relevances settle on the channels the classes differ
-  in, which the likelihood cost of :class:`SoftDTWMRSLVQ` does not ensure.
-  ``IRMA(estimator=SoftDTWGMLVQ(...))`` finds directions over the channels
-  of multivariate time series, one per round. No ONNX export yet.
   ``IRMA(estimator=GMLVQ(...))`` equals IRMA with the same settings, whose
   results are unchanged. The rounds of all models share one
   implementation.

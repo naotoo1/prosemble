@@ -10,7 +10,7 @@ import pytest
 from prosemble.core import plot_irma_directions
 from prosemble.core.model_selection import GridSearchCV, clone, cross_val_score
 from prosemble.core.utils import balanced_accuracy_score_jax
-from prosemble.models import GMLVQ, GRLVQ, IRMA, OCGMLVQ, SoftDTWGMLVQ
+from prosemble.models import GMLVQ, GRLVQ, IRMA, OCGMLVQ
 from prosemble.models.irma import balanced_accuracy_chance_test
 
 matplotlib.use('Agg')
@@ -779,59 +779,3 @@ class TestOneClass:
         # a direction points to neither group: the relevance cells are grey
         cells = [p.get_facecolor()[:3] for p in fig.axes[1].patches]
         assert all(max(c) - min(c) < 0.02 for c in cells)
-
-
-def _channel_series(n=60, length=30, seed=1):
-    """Two classes, four channels: a bump up or down at a random time in
-    channel 0 (strong) and, with its own timing, in channel 2 (weaker).
-    Channels 1 and 3 are noise."""
-    rng = np.random.default_rng(seed)
-    y = np.repeat([0, 1], n // 2)
-    X = rng.normal(0, 0.3, (n, length, 4))
-    t = np.arange(length)
-    for i in range(n):
-        sign = 1 if y[i] else -1
-        X[i, :, 0] += sign * 2.0 * np.exp(-0.5 * ((t - rng.uniform(8, 22)) / 2.0) ** 2)
-        X[i, :, 2] += sign * 0.8 * np.exp(-0.5 * ((t - rng.uniform(8, 22)) / 3.0) ** 2)
-    return X.reshape(n, -1).astype(np.float32), y
-
-
-_SOFT_DTW = dict(n_channels=4, gamma=1.0, lr=0.05, max_iter=300)
-
-
-@pytest.fixture(scope='module')
-def time_series():
-    X, y = _channel_series()
-    return X, y, IRMA(estimator=SoftDTWGMLVQ(**_SOFT_DTW), max_rounds=4).fit(X, y)
-
-
-class TestSoftDTW:
-    """IRMA(estimator=SoftDTWGMLVQ(...)): directions over the channels of time series."""
-
-    def test_finds_the_channels_then_stops(self, time_series):
-        X, y, model = time_series
-        assert isinstance(model, IRMA) and isinstance(model, SoftDTWGMLVQ)
-        V = np.asarray(model.directions_)
-        assert V.shape == (2, 4)                                        # channels, not time steps
-        np.testing.assert_allclose(V @ V.T, np.eye(2), atol=1e-5)
-        assert [int(np.argmax(np.abs(v))) for v in V] == [0, 2]         # the stronger channel first
-        assert float(model.round_p_values_[-1]) >= model.alpha          # the third round was at chance
-        relevances = np.asarray(model.relevances_)
-        assert relevances[[0, 2]].sum() > 0.9
-        np.testing.assert_allclose(relevances, np.asarray(model.channel_relevances), rtol=1e-5)
-        assert model.transform(X).shape == (len(X), 30, 2)
-        assert type(model.round_model(1)) is SoftDTWGMLVQ
-
-    def test_nothing_is_left_when_the_channels_are_blocked(self):
-        X, y = _channel_series()
-        blocked = np.eye(4)[[0, 2]]
-        with pytest.warns(RuntimeWarning, match='not significantly better than chance'):
-            model = IRMA(estimator=SoftDTWGMLVQ(**_SOFT_DTW), max_rounds=1).fit(
-                X, y, initial_directions=blocked)
-        assert np.abs(np.asarray(model.directions_)[:, [0, 2]]).max() < 1e-5
-
-    def test_needs_two_channels(self):
-        with pytest.raises(ValueError, match='n_channels >= 2'):
-            IRMA(estimator=SoftDTWGMLVQ(n_channels=1))
-        with pytest.raises(ValueError, match='latent_dim'):
-            IRMA(estimator=SoftDTWGMLVQ(n_channels=4, latent_dim=2))

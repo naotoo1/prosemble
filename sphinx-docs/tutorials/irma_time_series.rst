@@ -93,10 +93,10 @@ all rounds, then the accuracy of every round. Each round has these panels:
   their pooled standard deviation, and partly from once.
 
 .. figure:: /_static/figures/tutorial-irma-timeseries-light.png
-   :class: only-light pr-figure
+   :class: only-light pr-figure pr-zoom
 
 .. figure:: /_static/figures/tutorial-irma-timeseries-dark.png
-   :class: only-dark pr-figure
+   :class: only-dark pr-figure pr-zoom
 
    The first four IRMA rounds on Trace, the classifier that combines all
    rounds, and the balanced accuracy of every round.

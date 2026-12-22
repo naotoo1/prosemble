@@ -186,3 +186,28 @@ table.autosummary td:first-child {
   object-fit: contain;
   margin-bottom: 0.6rem;
 }
+
+/* Figures that enlarge on click (zoom.js). */
+img.pr-zoom {
+  cursor: zoom-in;
+}
+
+.pr-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  overflow: auto;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.85);
+  cursor: zoom-out;
+}
+
+.pr-zoom-overlay img {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 0.5rem;
+  background: var(--pst-color-background);
+}

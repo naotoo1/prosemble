@@ -72,6 +72,7 @@ html_theme = 'pydata_sphinx_theme'
 html_title = 'Prosemble'
 html_static_path = ['_static']
 html_css_files = ['custom.css']
+html_js_files = ['zoom.js']
 html_favicon = '_static/favicon.svg'
 html_show_sourcelink = False
 html_last_updated_fmt = '%d %b %Y'

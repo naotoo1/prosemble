@@ -324,10 +324,12 @@ the rounds at the first one whose balanced accuracy is not above 0.6.
 
 **Another model in the rounds.** ``estimator`` sets the model the rounds
 run with: ``IRMA(estimator=GMLVQ(max_iter=300))`` is the same as
-``IRMA(max_iter=300)``, and ``IRMA(estimator=OCGMLVQ(...))`` finds the
+``IRMA(max_iter=300)``, ``IRMA(estimator=OCGMLVQ(...))`` finds the
 directions that tell labelled outliers from a normal class
-(:ref:`oc-irma`). A setting given to both IRMA and the estimator must
-agree.
+(:ref:`oc-irma`), and ``IRMA(estimator=SoftDTWGMLVQ(...))`` finds
+directions over the channels of multivariate time series
+(:doc:`/user_guide/time_series`). A setting given to both IRMA and the
+estimator must agree.
 
 **Use GMLVQ to classify.** ``IRMA`` also has a ``predict``: it combines the
 directions into one metric, weighted by how far the accuracy of their round

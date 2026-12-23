@@ -282,6 +282,28 @@ Unreleased
   ``cross_val_score`` and ``GridSearchCV`` of
   :mod:`prosemble.core.model_selection` refused it. It now has both, as
   every other model.
+* ``partial_fit`` of the one-class models OCDKRSLVQ, OCWRSLVQ and
+  OCRiemannianRSLVQ read the labels 0, 1 and 2 as target, outlier and
+  reference, whatever ``target_label`` was, so with ``target_label=1`` the
+  loss was infinite. It now uses the target label of ``fit``, completes the
+  batch with samples of the reference distribution, as ``fit`` does, and
+  accepts a batch without ``y``.
+* ``export_predict`` of the one-class models returned wrong labels unless
+  the two labels were 0 and 1.
+* The neighbourhood range of the SVQOCC models with ``batch_size`` shrank
+  in every update by the factor meant for an epoch and was at
+  ``lambda_final`` after a few epochs. It now gets there after
+  ``max_iter`` epochs, as without ``batch_size``.
+* Labels that did not occur in ``fit`` were accepted in
+  ``validation_data`` and ``partial_fit`` when the classes were
+  0, 1, ..., C-1. They now raise an error, as for other classes.
+* ``predict_proba`` of :class:`KNN` returned wrong columns for labels other
+  than 0, 1, ..., C-1. The columns now follow the new attribute
+  ``classes_``.
+* :class:`NPC` could predict a class without training samples, for example
+  class 2 when ``NPC()``, whose default is three classes, was fitted on two.
+  It is no longer predicted. Labels outside 0, ..., ``n_classes`` - 1 raise
+  an error; their samples were left out without a notice.
 * SVQOCC, SVQOCC_R, SVQOCC_M, SVQOCC_LM and SVQOCC_T with
   ``cost_function='cross_entropy'`` did not train. In float32 the
   acceptance of a sample well inside its threshold rounds to 1, so

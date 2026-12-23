@@ -55,11 +55,11 @@ def _sorted_distances(X, X_train):
     return jnp.sort(jnp.sqrt(jnp.maximum(D_sq, 1e-10)), axis=1)
 
 
-@partial(jit, static_argnums=(3, 4))
-def _class_shares(X, X_train, y_train, n_neighbors, n_classes):
-    """Share of the neighbours in each class 0..n_classes-1, (n, n_classes)."""
+@partial(jit, static_argnums=(3,))
+def _class_shares(X, X_train, y_train, n_neighbors, classes):
+    """Share of the neighbours in each of the ``classes``, (n, n_classes)."""
     labels = _nearest_labels(X, X_train, y_train, n_neighbors)
-    votes = labels[:, :, None] == jnp.arange(n_classes)[None, None, :]
+    votes = labels[:, :, None] == classes[None, None, :]
     return jnp.sum(votes, axis=1) / n_neighbors
 
 
@@ -89,6 +89,7 @@ class KNN(InputCheckMixin):
         # Fitted attributes
         self.X_train_ = None
         self.y_train_ = None
+        self.classes_ = None
         self.n_classes_ = None
 
     def fit(self, X: chex.Array, y: chex.Array) -> Self:
@@ -111,7 +112,8 @@ class KNN(InputCheckMixin):
 
         self.X_train_ = X
         self.y_train_ = y
-        self.n_classes_ = len(jnp.unique(y))
+        self.classes_ = jnp.unique(y)
+        self.n_classes_ = len(self.classes_)
 
         return self
 
@@ -187,11 +189,12 @@ class KNN(InputCheckMixin):
         Returns
         -------
         probabilities : array of shape (n_samples, n_classes)
-            Class probability distributions
+            Class probability distributions, one column per class in the
+            order of ``classes_`` (the labels in ascending order)
         """
         if self.X_train_ is None:
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
         return _class_shares(X, self.X_train_, self.y_train_,
-                             self.n_neighbors, self.n_classes_)
+                             self.n_neighbors, self.classes_)

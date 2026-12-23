@@ -344,9 +344,15 @@ class SVQOCC(SupervisedPrototypeModel):
         if self.lambda_decay is not None:
             self._lambda_decay = self.lambda_decay
         else:
+            # one factor per update: lambda_final is reached after max_iter
+            # epochs, also when an epoch has several mini-batches
+            steps_per_epoch = (
+                1 if self.batch_size is None
+                else -(-X.shape[0] // self.batch_size)
+            )
             self._lambda_decay = (
                 self.lambda_final / lambda_init
-            ) ** (1.0 / self.max_iter)
+            ) ** (1.0 / (self.max_iter * steps_per_epoch))
 
         params = {
             'prototypes': prototypes,

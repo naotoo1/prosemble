@@ -252,9 +252,10 @@ cross-platform deployment. The exported model runs anywhere ONNX Runtime
 is available, without JAX or prosemble.
 
 Of the 133 model classes, 107 can be exported, and for all of them the
-ONNX model reproduces ``predict()``. For ``IPCM`` and ``IPCM2`` the graph
-computes the typicalities and memberships of the fitted centroids and
-takes the cluster of the largest membership, as ``predict`` does.
+ONNX model reproduces ``predict()``. The graph of ``IPCM`` computes the
+typicalities and memberships of the fitted centroids and takes the
+cluster of the largest membership; that of ``IPCM2`` takes the cluster of
+the largest typicality.
 
 Installation
 ~~~~~~~~~~~~

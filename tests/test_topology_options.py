@@ -144,8 +144,10 @@ def test_kohonen_restore_best_pairs_prototypes_with_their_loss(X):
 
 @pytest.mark.parametrize('cls', [KIPCM, KIPCM2])
 def test_kipcm_patience_stops_a_phase(cls, X):
-    full = cls(n_clusters=3, max_iter=50).fit(X)
-    stopped = cls(n_clusters=3, max_iter=50, patience=3).fit(X)
+    # with two clusters the objective stops falling long before the centroids
+    # settle; with three KIPCM lowers it until the end
+    full = cls(n_clusters=2, max_iter=50).fit(X)
+    stopped = cls(n_clusters=2, max_iter=50, patience=3).fit(X)
     assert len(stopped.objective_history_) < len(full.objective_history_)
 
 

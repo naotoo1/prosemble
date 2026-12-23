@@ -333,14 +333,14 @@ class IPCM(FuzzyClusteringBase):
 
         .. math::
 
-            u_{ij} = \\frac{\\left(t_{ij}^{m_p-1} d_{ij}^2\\right)^{-1/(m_f-1)}}{\\sum_k \\left(t_{ik}^{m_p-1} d_{ik}^2\\right)^{-1/(m_f-1)}}
+            u_{ij} = \\frac{\\left(\\frac{1}{d_{ij}^2} \\cdot t_{ij}^{m_p-1}\\right)^{1/(m_f-1)}}{\\sum_k \\left(\\frac{1}{d_{ik}^2} \\cdot t_{ik}^{m_p-1}\\right)^{1/(m_f-1)}}
 
-        With the typicalities of the current centroids, the cost of sample
-        :math:`i` in cluster :math:`j`,
-        :math:`t_{ij}^{m_p} d_{ij}^2 + \\gamma_j (1 - t_{ij})^{m_p}`, equals
-        :math:`t_{ij}^{m_p-1} d_{ij}^2`, and the memberships that minimise
-        the objective under :math:`\\sum_j u_{ij} = 1` are proportional to
-        that cost to the power :math:`-1/(m_f-1)`.
+        These memberships minimise :math:`\\sum_{ij} u_{ij}^{m_f}\\,
+        d_{ij}^2 / t_{ij}^{m_p-1}` under :math:`\\sum_j u_{ij} = 1`: an
+        atypical sample costs more than its distance, which keeps the
+        clusters apart. They are not the minimiser of the objective
+        :math:`J` for fixed typicalities. There the cost of a far sample
+        levels off at :math:`\\gamma_j`, and the clusters can merge.
 
         Args:
             X: Input data, shape (n_samples, n_features)
@@ -357,8 +357,8 @@ class IPCM(FuzzyClusteringBase):
         # Compute T^(m_p-1)
         T_pow = jnp.power(T, self.tipifier - 1.0)  # (n_samples, n_clusters)
 
-        # Inverse cost of a sample in a cluster: 1 / (t_ij^(m_p-1) * d^2_ij)
-        base_values = 1.0 / jnp.maximum(D_sq * T_pow, 1e-10)  # (n_samples, n_clusters)
+        # Compute base values: (1/d^2_ij * t_ij^(m_p-1))
+        base_values = (1.0 / D_sq) * T_pow  # (n_samples, n_clusters)
 
         # Compute power
         power = 1.0 / (self.fuzzifier - 1.0)

@@ -1698,12 +1698,34 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
     def _fit_scan(self, X, y, params, opt_state, proto_labels):
         """Scan-based training loop (JIT-compiled, no callbacks)."""
+        if self._compile_every_fit:
+            loop = jit(lambda *args: self._scan_epochs(*args))
+            return loop(X, y, params, opt_state, proto_labels)
         return self._fit_scan_compiled(
-            self._settings_token, X, y, params, opt_state, proto_labels)
+            self._fit_constants(), X, y, params, opt_state, proto_labels)
+
+    #: Numbers a fit takes from the training data and the loss or the update
+    #: rule reads. They become constants of the compiled loop.
+    _fit_constant_names = ('_target_label', '_gamma_decay', '_lambda_decay',
+                           'n_classes_', '_n_classes', '_n_features')
+
+    #: True for a model whose loss reads arrays taken from the training data.
+    #: Its loop is compiled in every fit and released afterwards.
+    _compile_every_fit = False
+
+    def _fit_constants(self):
+        """The settings and data-dependent numbers the loop is compiled with."""
+        values = (getattr(self, name, None) for name in self._fit_constant_names)
+        return (self._settings_token,
+                *(v.item() if hasattr(v, 'item') else v for v in values))
 
     @partial(jit, static_argnums=(0, 1))
-    def _fit_scan_compiled(self, settings_token, X, y, params, opt_state, proto_labels):
-        """The loop itself; compiled once per model object and set of settings."""
+    def _fit_scan_compiled(self, constants, X, y, params, opt_state, proto_labels):
+        """The loop, compiled once per model object and set of constants."""
+        return self._scan_epochs(X, y, params, opt_state, proto_labels)
+
+    def _scan_epochs(self, X, y, params, opt_state, proto_labels):
+        """All epochs of a fit as one ``lax.scan``."""
         initial_state = ScanTrainState(
             params=params,
             opt_state=opt_state,

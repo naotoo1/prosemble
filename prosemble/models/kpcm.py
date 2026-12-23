@@ -6,15 +6,13 @@ with JIT compilation for high performance.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import chex
-from jax import jit
 
 from prosemble.core.kernel import batch_gaussian_kernel
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 from prosemble.models.kfcm import KFCM
 
 
@@ -209,7 +207,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U, centroids, gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma(
         self, X: chex.Array, U: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -236,7 +234,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_T(
         self, X: chex.Array, centroids: chex.Array, gamma: chex.Array
     ) -> chex.Array:
@@ -260,7 +258,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(
         self, X: chex.Array, T: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -288,7 +286,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids_new
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self, X: chex.Array, T: chex.Array, centroids: chex.Array, gamma: chex.Array
     ) -> chex.Array:
@@ -318,7 +316,7 @@ class KPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: KPCMState, X: chex.Array) -> tuple[KPCMState, dict]:
         """Single KPCM iteration step."""
         # Update T

@@ -50,12 +50,11 @@ License: MIT
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit, vmap
-from functools import partial
+from jax import vmap
 from typing import NamedTuple, Self
 import chex
 
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 
 
 class FCMState(NamedTuple):
@@ -235,7 +234,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
         self.U_ = None
         self.history_ = None
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _initialize_U(self, X: chex.Array, key: chex.PRNGKey) -> chex.Array:
         """
         Initialize fuzzy membership matrix U.
@@ -267,7 +266,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(self, X: chex.Array, U: chex.Array) -> chex.Array:
         """
         Compute cluster centroids from fuzzy membership matrix.
@@ -336,7 +335,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(
         self,
         X: chex.Array,
@@ -419,7 +418,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self,
         X: chex.Array,
@@ -483,7 +482,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _check_convergence(
         self,
         centroids_old: chex.Array,
@@ -506,7 +505,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
         diff = jnp.linalg.norm(centroids_new - centroids_old, ord='fro')
         return diff < self.epsilon
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(
         self,
         state: FCMState,

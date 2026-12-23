@@ -414,6 +414,18 @@ Unreleased
 * ``confusion_matrix_jax`` raises an error for labels that are not integers
   in ``[0, n_classes)``. It used to return a matrix of zeros for such
   labels, for example for the classes 5, 7 and 9, without any notice.
+* The fuzzy and possibilistic clustering models (FCM, PCM, FPCM, PFCM,
+  AFCM, HCM, IPCM, IPCM2 and their kernel forms) ignored settings changed
+  with ``set_params`` after a first ``fit``, too, and trained with those of
+  the first.
+* A second ``fit`` of the same model on other data with the same shape
+  kept values of the first data in the compiled loop: the target class
+  the one-class models find when ``target_label`` is not given, the
+  reference distribution of OCDKRSLVQ, OCWRSLVQ and OCRiemannianRSLVQ
+  (the last for SPD matrices and points of the Poincaré ball), and the prior of RiemannianRSLVQ and
+  RiemannianMRSLVQ with ``prototype_prior=True`` and ``use_scan=True``. A
+  second ``fit`` now gives the result of a new model. Models fitted once
+  were not affected.
 * ``predict_proba`` of :class:`RSLVQ`, :class:`SLVQ`, :class:`MRSLVQ`,
   :class:`LMRSLVQ`, :class:`RSLVQ_NG`, :class:`MRSLVQ_NG` and
   :class:`LMRSLVQ_NG` returns the class posteriors of the trained mixture.

@@ -3,15 +3,13 @@ JAX-based Kernel Improved Possibilistic C-Means (KIPCM) clustering implementatio
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
 import chex
-from jax import jit
 from prosemble.core.kernel import batch_gaussian_kernel
 from prosemble.models.kfcm import KFCM
-from prosemble.models.base import FuzzyClusteringBase
+from prosemble.models.base import FuzzyClusteringBase, compiled_per_settings
 
 
 class KIPCMState(NamedTuple):
@@ -130,7 +128,7 @@ class KIPCM(FuzzyClusteringBase):
         T = jnp.zeros((n_samples, self.n_clusters))
         return U, T, centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma_phase0(self, X: chex.Array, U: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 2.0 * (1.0 - K)
@@ -139,7 +137,7 @@ class KIPCM(FuzzyClusteringBase):
         denominator = jnp.maximum(jnp.sum(U_fuzz, axis=0), 1e-10)
         return numerator / denominator
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma_phase1(self, X: chex.Array, U: chex.Array, T: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 2.0 * (1.0 - K)
@@ -150,7 +148,7 @@ class KIPCM(FuzzyClusteringBase):
         denominator = jnp.maximum(jnp.sum(prod, axis=0), 1e-10)
         return self.k * numerator / denominator
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_T(self, X: chex.Array, centroids: chex.Array, gamma: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 2.0 * (1.0 - K)
@@ -159,7 +157,7 @@ class KIPCM(FuzzyClusteringBase):
         ratio = kernel_dist / gamma[None, :]
         return 1.0 / (1.0 + jnp.power(ratio, power))
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(self, X: chex.Array, T: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 2.0 * (1.0 - K)
@@ -171,7 +169,7 @@ class KIPCM(FuzzyClusteringBase):
         denominators = jnp.sum(powered_values, axis=1, keepdims=True)
         return powered_values / denominators
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(self, X: chex.Array, U: chex.Array, T: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         U_fuzz = jnp.power(U, self.fuzzifier)
@@ -181,7 +179,7 @@ class KIPCM(FuzzyClusteringBase):
         denominator = jnp.sum(weights, axis=0, keepdims=True).T
         return numerator / jnp.maximum(denominator, 1e-10)
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(self, X: chex.Array, U: chex.Array, T: chex.Array,
                           centroids: chex.Array, gamma: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
@@ -195,7 +193,7 @@ class KIPCM(FuzzyClusteringBase):
         term2 = jnp.sum(gamma * inner_sum)
         return term1 + term2
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: KIPCMState, X: chex.Array) -> KIPCMState:
         T_new = self._update_T(X, state.centroids, state.gamma)
         U_new = self._update_U(X, T_new, state.centroids)

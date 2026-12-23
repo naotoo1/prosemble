@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import InputCheckMixin
-from functools import partial
+from functools import lru_cache, partial, wraps
 from typing import Self
 
 import jax
@@ -22,6 +22,38 @@ class NotFittedError(ValueError, RuntimeError):
     compatibility with existing code that catches either type.
     """
     pass
+
+
+# Parameters that only choose what is shown or recorded during training.
+_DISPLAY_SETTINGS = frozenset((
+    'callbacks', 'plot_steps', 'show_confidence', 'show_pca_variance',
+    'save_plot_path'))
+
+
+@lru_cache(maxsize=None)
+def _setting_names(cls):
+    """Constructor parameters of a class that its computations can read."""
+    return tuple(name for name in cls._constructor_parameters()
+                 if name not in _DISPLAY_SETTINGS)
+
+
+def compiled_per_settings(method):
+    """Compile a method once per object and set of settings.
+
+    The settings of the model are read while the method is traced and become
+    constants of the compiled function. They are part of the cache key here,
+    so after ``set_params`` the method is compiled anew instead of running
+    with the settings of the first fit.
+    """
+    @partial(jit, static_argnums=(0, 1))
+    def compiled(self, settings, *args, **kwargs):
+        return method(self, *args, **kwargs)
+
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        return compiled(self, self._settings_key(), *args, **kwargs)
+
+    return call
 
 
 class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheckMixin,
@@ -135,6 +167,11 @@ class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheck
         extra = ', '.join(f'{k}={getattr(self, k)!r}' for k in self._all_hyperparams)
         parts = f'{base}, {extra}' if extra else base
         return f'{cls}({parts})'
+
+    def _settings_key(self):
+        """The current settings as a hashable value."""
+        values = (getattr(self, name) for name in _setting_names(type(self)))
+        return tuple(v.item() if hasattr(v, 'item') else v for v in values)
 
     def _validate_input(self, X):
         """Validate and convert input data to JAX array.
@@ -387,7 +424,7 @@ class ScanFitMixin:
     - _build_info(state, iteration) -> dict
     """
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _fit_with_scan(self, X, initial_state):
         """JIT-compiled training loop using jax.lax.scan."""
         def scan_fn(state, _):

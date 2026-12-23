@@ -265,7 +265,8 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
         n_samples, n_features = X.shape
 
         # Random centroids from data points
-        key1, key2, self.key = jax.random.split(self.key, 3)
+        # self.key stays as it is: a second fit starts as the first did
+        key1, key2, _ = jax.random.split(self.key, 3)
         indices = jax.random.choice(key1, n_samples, shape=(self.n_clusters,), replace=False)
         centroids = X[indices]
 

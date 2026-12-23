@@ -7,17 +7,16 @@ This is a GPU-accelerated implementation using JAX.
 # Author: Nana Abeka Otoo <abekaotoo@gmail.com>
 # License: MIT
 
-from functools import partial
 from typing import NamedTuple, Self
 
 import chex
 import jax
 import jax.numpy as jnp
-from jax import jit
 from jax import lax
 
 from prosemble.core.distance import batch_squared_euclidean, batch_euclidean
 from prosemble.core.input_checks import InputCheckMixin
+from prosemble.models.base import compiled_per_settings
 
 
 class BGPCState(NamedTuple):
@@ -93,7 +92,13 @@ class BGPC(InputCheckMixin):
         self.alpha_ = None
         self.beta_ = None
 
-    @partial(jit, static_argnums=(0,))
+    def _settings_key(self):
+        """The settings that the compiled methods read, see
+        :func:`~prosemble.models.base.compiled_per_settings`."""
+        return (self.n_clusters, self.max_iter, self.tol, self.alpha_init,
+                self.beta_init, self.beta_final)
+
+    @compiled_per_settings
     def _compute_beta_decay(self, iteration: int) -> float:
         """
         Compute beta decay: :math:`\\beta(t) = 0.1 \\cdot (\\beta_f / 0.1)^{t/T}`.
@@ -104,7 +109,7 @@ class BGPC(InputCheckMixin):
         beta = self.beta_init * jnp.power(self.beta_final / self.beta_init, ratio)
         return beta
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_alpha_decay(self, iteration: int) -> float:
         """
         Compute alpha decay: :math:`\\alpha(t) = (1 - \\beta_f)(1 + \\exp(t - T) + \\alpha_0)`.
@@ -114,7 +119,7 @@ class BGPC(InputCheckMixin):
         alpha = (1 - self.beta_final) * (1 + jnp.exp(iteration - self.max_iter) + self.alpha_init)
         return alpha
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_V_matrix(self, X: chex.Array, centroids: chex.Array, beta: float) -> chex.Array:
         """
         Compute V matrix: :math:`V_{ij} = \\exp(-d(x_i, v_j) / \\beta)`.
@@ -126,7 +131,7 @@ class BGPC(InputCheckMixin):
         V = jnp.exp(-D / beta)
         return V
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_z_value(self, v_i: chex.Array, alpha: float) -> float:
         """
         Compute :math:`Z_i` for a single data point based on :math:`V_i` values.
@@ -155,7 +160,7 @@ class BGPC(InputCheckMixin):
         )
         return z
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_Z_list(self, V: chex.Array, alpha: float) -> chex.Array:
         """Compute Z values for all data points"""
         # Vectorized version using vmap
@@ -163,7 +168,7 @@ class BGPC(InputCheckMixin):
         Z = compute_z_vmap(V)
         return Z
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U_matrix(self, V: chex.Array, Z: chex.Array) -> chex.Array:
         """
         Update U matrix: :math:`U_{ij} = V_{ij} / Z_i`.
@@ -171,7 +176,7 @@ class BGPC(InputCheckMixin):
         U = V / (Z[:, None] + 1e-10)
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(self, X: chex.Array, U: chex.Array) -> chex.Array:
         """
         Compute centroids: :math:`v_j = \\sum_i u_{ij} x_i / \\sum_i u_{ij}`.
@@ -181,7 +186,7 @@ class BGPC(InputCheckMixin):
         centroids = numerator / jnp.maximum(denominator, 1e-10)
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _initialize_centroids_random(self, X: chex.Array, key: chex.PRNGKey) -> chex.Array:
         """Random initialization"""
         n_samples = X.shape[0]
@@ -217,13 +222,13 @@ class BGPC(InputCheckMixin):
         else:
             raise ValueError(f"Unknown init method: {self.init}")
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _check_convergence(self, centroids_old: chex.Array, centroids_new: chex.Array) -> bool:
         """Check if centroids have converged"""
         diff = jnp.linalg.norm(centroids_new - centroids_old)
         return diff <= self.tol
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: BGPCState, X: chex.Array) -> BGPCState:
         """Single iteration of BGPC"""
         # Compute beta and alpha for this iteration
@@ -255,7 +260,7 @@ class BGPC(InputCheckMixin):
             beta=beta
         )
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _optimize(self, X: chex.Array, initial_centroids: chex.Array) -> BGPCState:
         """Run BGPC optimization loop"""
         # Initialize state
@@ -323,10 +328,10 @@ class BGPC(InputCheckMixin):
 
         return self
 
-    @partial(jit, static_argnums=(0,))
-    def _predict_labels(self, X: chex.Array) -> chex.Array:
+    @compiled_per_settings
+    def _predict_labels(self, X: chex.Array, centroids: chex.Array) -> chex.Array:
         """Predict cluster labels (hard assignment)"""
-        D_sq = batch_squared_euclidean(X, self.centroids_)
+        D_sq = batch_squared_euclidean(X, centroids)
         labels = jnp.argmin(D_sq, axis=1)
         return labels
 
@@ -348,16 +353,17 @@ class BGPC(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._predict_labels(X)
+        return self._predict_labels(X, self.centroids_)
 
-    @partial(jit, static_argnums=(0,))
-    def _predict_proba(self, X: chex.Array) -> chex.Array:
+    @compiled_per_settings
+    def _predict_proba(self, X: chex.Array, centroids: chex.Array,
+                       alpha: float, beta: float) -> chex.Array:
         """Compute U matrix (membership probabilities) for new data"""
         # Compute V matrix
-        V = self._compute_V_matrix(X, self.centroids_, self.beta_)
+        V = self._compute_V_matrix(X, centroids, beta)
 
         # Compute Z values
-        Z = self._compute_Z_list(V, self.alpha_)
+        Z = self._compute_Z_list(V, alpha)
 
         # Compute U matrix
         U = self._update_U_matrix(V, Z)
@@ -381,12 +387,14 @@ class BGPC(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._predict_proba(X)
+        return self._predict_proba(
+            X, self.centroids_, self.alpha_, self.beta_)
 
-    @partial(jit, static_argnums=(0,))
-    def _get_typicality(self, X: chex.Array) -> chex.Array:
+    @compiled_per_settings
+    def _get_typicality(self, X: chex.Array, centroids: chex.Array,
+                        beta: float) -> chex.Array:
         """Compute V matrix (typicality values) for new data"""
-        V = self._compute_V_matrix(X, self.centroids_, self.beta_)
+        V = self._compute_V_matrix(X, centroids, beta)
         return V
 
     def get_typicality(self, X: chex.Array) -> chex.Array:
@@ -407,4 +415,4 @@ class BGPC(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._get_typicality(X)
+        return self._get_typicality(X, self.centroids_, self.beta_)

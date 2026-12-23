@@ -54,7 +54,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
     max_iter : int
         Maximum training iterations.
     lr : float
-        Initial learning rate.
+        Not used. The step size is set by ``lr_init`` and ``lr_final``.
     epsilon : float
         Convergence threshold.
     random_seed : int

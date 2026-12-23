@@ -40,11 +40,12 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
     error_decay : float
         Error decay factor applied to all nodes.
     n_prototypes : int
-        Number of prototypes/nodes.
+        Not used: the network starts with two nodes and grows up to
+        ``max_nodes``.
     max_iter : int
         Maximum training iterations.
     lr : float
-        Initial learning rate.
+        Not used. The step sizes are ``lr_winner`` and ``lr_neighbor``.
     epsilon : float
         Convergence threshold.
     random_seed : int

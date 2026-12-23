@@ -213,6 +213,12 @@ class SVQOCC_R(SVQOCC):
         n_features = X.shape[1]
         # Initialize uniform relevances (softmax of zeros = uniform)
         params['relevances'] = jnp.ones(n_features) / n_features
+        # Thresholds in the distance they are compared with. The weights
+        # sum to 1, so the Euclidean distance is n_features times as large;
+        # thresholds of that size accept every sample and get no gradient.
+        diff = X[y == self._target_label][:, None, :] - params['prototypes'][None, :, :]
+        lam = jax.nn.softmax(params['relevances'])
+        params['thetas'] = jnp.mean(jnp.sum(lam * diff ** 2, axis=2), axis=0)
         # Reinitialize optimizer with the added parameter
         opt_state = self._optimizer.init(params)
         from prosemble.models.prototype_base import SupervisedState

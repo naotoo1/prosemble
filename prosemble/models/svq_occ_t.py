@@ -237,6 +237,11 @@ class SVQOCC_T(SVQOCC):
         params['omegas'] = jnp.stack([
             random_omega_init(n_features, self.subspace_dim, k) for k in keys
         ])
+        # Thresholds in the distance they are compared with: the tangent
+        # distance is smaller than the Euclidean one.
+        diff = X[y == self._target_label][:, None, :] - params['prototypes'][None, :, :]
+        residual = tangent_residual(diff, params['omegas'], self.subspace_bound)
+        params['thetas'] = jnp.mean(jnp.sum(residual ** 2, axis=2), axis=0)
         opt_state = self._optimizer.init(params)
         from prosemble.models.prototype_base import SupervisedState
         state = SupervisedState(

@@ -24,7 +24,9 @@ References
 
 from prosemble.models.oc_glvq_ng_mixin import NGCooperationMixin
 from prosemble.models.oc_dk_matrix_lvq import OCDKGMLVQ
-from prosemble.core.kernel import exponential_kernel_distance_squared
+from prosemble.core.kernel import (
+    exponential_kernel_distance_squared, exponential_kernel_winner_score,
+)
 
 
 class OCDKGMLVQ_NG(NGCooperationMixin, OCDKGMLVQ):
@@ -136,3 +138,10 @@ class OCDKGMLVQ_NG(NGCooperationMixin, OCDKGMLVQ):
         return exponential_kernel_distance_squared(
             X, params['prototypes'], params['omega_hat']
         )
+
+    def _ranking_scores(self, params, X, distances):
+        """Rank the prototypes on a score that has the order of the
+        distances and does not round to a constant far from the
+        prototypes."""
+        return exponential_kernel_winner_score(
+            X, params['prototypes'], params['omega_hat'])

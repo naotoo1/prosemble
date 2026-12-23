@@ -23,17 +23,19 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from prosemble.models.kernel_winner_mixin import (
+    TangentExponentialKernelWinnerMixin,
+)
 from prosemble.models.riemannian_srng import RiemannianSRNG
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.manifolds import HyperbolicPoincare, SPD
 from prosemble.core.initializers import identity_omega_init
-from prosemble.core.competitions import wtac
 from prosemble.models.riemannian_srng import _check_log_map, _check_tangent_norm, _tangent
 from prosemble.core.losses import glvq_mu
 from prosemble.core.utils import scale_gradient
 
 
-class RiemannianDKGMLVQ(RiemannianSRNG):
+class RiemannianDKGMLVQ(TangentExponentialKernelWinnerMixin, RiemannianSRNG):
     """Riemannian Differentiating Kernel GMLVQ.
 
     Extends RiemannianSRNG with exponential kernel distance applied in
@@ -354,10 +356,9 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.omega_hat_ @ self.omega_hat_.T
 
-    def _compute_distances_for_rejection(self, X):
-        """Distances between ``X`` and the prototypes under the trained
-        model. ``predict``, ``predict_proba``, the win ratios, the
-        confidence and the exported function all use them."""
+    def _tangent_exponent(self, X):
+        """Exponents :math:`q_k(x)` of the distances :math:`e^{q_k} - 1`
+        of the trained model."""
         n = X.shape[0]
         p = self.prototypes_.shape[0]
         X_m = self._reshape_to_manifold(X, n)
@@ -366,27 +367,7 @@ class RiemannianDKGMLVQ(RiemannianSRNG):
         tangent_flat = self._compute_tangent_vectors(X_m, W_m)
         lambda_hat = jnp.dot(self.omega_hat_, self.omega_hat_.T)
         Lv = jnp.einsum('npd,de->npe', tangent_flat, lambda_hat)
-        vLv = jnp.sum(tangent_flat * Lv, axis=2)
-        vLv = jnp.clip(vLv, None, 20.0)
-        distances = jnp.maximum(jnp.exp(vLv) - 1.0, 0.0)
-
-        return distances
-
-    def predict(self, X):
-        """Predict using exponential kernel distance in tangent space.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features_flat)
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-        """
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        distances = self._compute_distances_for_rejection(X)
-        return wtac(distances, self.prototype_labels_)
+        return jnp.sum(tangent_flat * Lv, axis=2)
 
     def _get_quantizable_attrs(self):
         attrs = {'prototypes_': self.prototypes_}

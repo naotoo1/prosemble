@@ -25,16 +25,18 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from prosemble.models.kernel_winner_mixin import (
+    TangentExponentialKernelWinnerMixin,
+)
 from prosemble.models.riemannian_smng import RiemannianSMNG
 from prosemble.core.utils import scale_gradient
 from prosemble.models.prototype_base import SupervisedState
 from prosemble.core.manifolds import SPD, HyperbolicPoincare
 from prosemble.core.initializers import identity_omega_init
-from prosemble.core.competitions import wtac
 from prosemble.core.losses import glvq_mu
 
 
-class RiemannianDKMSMNG(RiemannianSMNG):
+class RiemannianDKMSMNG(TangentExponentialKernelWinnerMixin, RiemannianSMNG):
     """Riemannian Differentiating Kernel Matrix SMNG.
 
     Extends RiemannianSMNG with an exponential kernel in the omega-projected
@@ -317,10 +319,9 @@ class RiemannianDKMSMNG(RiemannianSMNG):
             raise ValueError("Model not fitted. Call fit() first.")
         return self.omega_hat_ @ self.omega_hat_.T
 
-    def _compute_distances_for_rejection(self, X):
-        """Distances between ``X`` and the prototypes under the trained
-        model. ``predict``, ``predict_proba``, the win ratios, the
-        confidence and the exported function all use them."""
+    def _tangent_exponent(self, X):
+        """Exponents :math:`q_k(x)` of the distances :math:`e^{q_k} - 1`
+        of the trained model."""
         n = X.shape[0]
         p = self.prototypes_.shape[0]
         X_m = self._reshape_to_manifold(X, n)
@@ -330,27 +331,7 @@ class RiemannianDKMSMNG(RiemannianSMNG):
         projected = jnp.einsum('npd,dl->npl', tangent_flat, self.omega_)
         lambda_hat = jnp.dot(self.omega_hat_, self.omega_hat_.T)
         Lp = jnp.einsum('npl,lm->npm', projected, lambda_hat)
-        pLp = jnp.sum(projected * Lp, axis=2)
-        pLp = jnp.clip(pLp, None, 20.0)
-        distances = jnp.maximum(jnp.exp(pLp) - 1.0, 0.0)
-
-        return distances
-
-    def predict(self, X):
-        """Predict using exponential kernel in omega-projected space.
-
-        Parameters
-        ----------
-        X : array-like of shape (n_samples, n_features_flat)
-
-        Returns
-        -------
-        labels : array of shape (n_samples,)
-        """
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        distances = self._compute_distances_for_rejection(X)
-        return wtac(distances, self.prototype_labels_)
+        return jnp.sum(projected * Lp, axis=2)
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

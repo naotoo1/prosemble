@@ -165,6 +165,26 @@ def kernel_distance_squared_relevance(
         gaussian_kernel_exponent_relevance(X, W, sigmas, relevances))
 
 
+def _exponential_kernel_terms(X, W, omega_hat):
+    """The exponents :math:`x^T \\hat\\Lambda x`, :math:`w^T \\hat\\Lambda w`
+    and :math:`x^T \\hat\\Lambda w` of the exponential kernel distance,
+    shapes (n,), (p,) and (n, p)."""
+    # Λ̂ = Ω̂ Ω̂^T  (d, d)
+    lambda_hat = jnp.dot(omega_hat, omega_hat.T)
+
+    # x^T Λ̂ x for all samples: (n,)
+    Lx = jnp.dot(X, lambda_hat)              # (n, d)
+    xLx = jnp.sum(X * Lx, axis=1)            # (n,)
+
+    # w^T Λ̂ w for all prototypes: (p,)
+    Lw = jnp.dot(W, lambda_hat)              # (p, d)
+    wLw = jnp.sum(W * Lw, axis=1)            # (p,)
+
+    # x^T Λ̂ w for all (n, p) pairs: (n, p)
+    xLw = jnp.dot(Lx, W.T)                   # (n, p)
+    return xLx, wLw, xLw
+
+
 @jit
 def exponential_kernel_distance_squared(
     X: chex.Array, W: chex.Array, omega_hat: chex.Array
@@ -198,19 +218,7 @@ def exponential_kernel_distance_squared(
     .. [1] Villmann, T., Haase, S., & Kaden, M. (2015). Kernelized vector
            quantization in gradient-descent learning. Neurocomputing.
     """
-    # Λ̂ = Ω̂ Ω̂^T  (d, d)
-    lambda_hat = jnp.dot(omega_hat, omega_hat.T)
-
-    # x^T Λ̂ x for all samples: (n,)
-    Lx = jnp.dot(X, lambda_hat)              # (n, d)
-    xLx = jnp.sum(X * Lx, axis=1)            # (n,)
-
-    # w^T Λ̂ w for all prototypes: (p,)
-    Lw = jnp.dot(W, lambda_hat)              # (p, d)
-    wLw = jnp.sum(W * Lw, axis=1)            # (p,)
-
-    # x^T Λ̂ w for all (n, p) pairs: (n, p)
-    xLw = jnp.dot(Lx, W.T)                   # (n, p)
+    xLx, wLw, xLw = _exponential_kernel_terms(X, W, omega_hat)
 
     # d_κ²(x, w) = exp(x^T Λ̂ x) + exp(w^T Λ̂ w) - 2·exp(x^T Λ̂ w)
     distances = (jnp.exp(xLx[:, None])
@@ -218,6 +226,49 @@ def exponential_kernel_distance_squared(
                  - 2.0 * jnp.exp(xLw))
 
     return jnp.maximum(distances, 0.0)
+
+
+@jit
+def exponential_kernel_winner_score(
+    X: chex.Array, W: chex.Array, omega_hat: chex.Array
+) -> chex.Array:
+    """Score that orders the prototypes as the exponential kernel distance.
+
+    In :math:`d_\\kappa^2(x, w_k) = e^{x^T \\hat\\Lambda x} +
+    e^{w_k^T \\hat\\Lambda w_k} - 2 e^{x^T \\hat\\Lambda w_k}` the first
+    term is the same for every prototype. For a sample far from all of
+    them it is so large that the other two are lost in float32: the
+    distances are equal, or overflow. The nearest prototype is the one with
+    the smallest
+
+    .. math::
+
+        g_k = e^{w_k^T \\hat\\Lambda w_k} - 2 e^{x^T \\hat\\Lambda w_k} + 1,
+
+    and :math:`\\operatorname{arsinh}(g_k)`, which increases with
+    :math:`g_k`, can be computed from the exponents without overflow.
+
+    Args:
+        X: Data matrix, shape (n_samples, n_features).
+        W: Prototype matrix, shape (n_prototypes, n_features).
+        omega_hat: Transformation matrix, shape (n_features, latent_dim).
+
+    Returns:
+        Scores :math:`\\operatorname{arsinh}(g_k)`, shape
+        (n_samples, n_prototypes). Only their order in a row has a meaning.
+    """
+    _, wLw, xLw = _exponential_kernel_terms(X, W, omega_hat)
+    a, b = jnp.broadcast_arrays(wLw[None, :], xLw)
+    small = jnp.maximum(a, b) < 40.0
+    a_s, b_s = jnp.where(small, a, 0.0), jnp.where(small, b, 0.0)
+    near = jnp.arcsinh(jnp.expm1(a_s) - 2.0 * jnp.expm1(b_s))
+    # above, the 1 is lost in g, and arsinh(g) = sign(g) log(2|g|) with
+    # log|e^a - e^c| = max(a, c) + log(1 - e^-|a - c|), c = b + log 2
+    c = b + jnp.log(2.0)
+    gap = jnp.maximum(jnp.abs(a - c), jnp.finfo(a.dtype).eps)
+    log_g = jnp.maximum(a, c) + jnp.log(-jnp.expm1(-gap))
+    far = jnp.where(a > c, 1.0, -1.0) * (log_g + jnp.log(2.0))
+    return jnp.where(small, near, far)
 
 
 @jit

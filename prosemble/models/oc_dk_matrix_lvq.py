@@ -29,7 +29,9 @@ import numpy as np
 
 from prosemble.models.oc_glvq import OCGLVQ, _voronoi_mean_distances, _init_radii
 from prosemble.core.initializers import identity_omega_init
-from prosemble.core.kernel import exponential_kernel_distance_squared
+from prosemble.core.kernel import (
+    exponential_kernel_distance_squared, exponential_kernel_winner_score,
+)
 from prosemble.core.losses import glvq_mu
 
 
@@ -214,20 +216,24 @@ class OCDKGMLVQ(OCGLVQ):
         )
         return state, params, proto_labels
 
+    def _nearest_kernel_distance(self, prototypes, omega_hat, X):
+        """Index of the nearest prototype and its kernel distance. The
+        prototype is found on a score that orders the prototypes as the
+        distance does and does not round to a constant far from them."""
+        distances = exponential_kernel_distance_squared(
+            X, prototypes, omega_hat)
+        nearest_idx = jnp.argmin(exponential_kernel_winner_score(
+            X, prototypes, omega_hat), axis=1)
+        return nearest_idx, distances[jnp.arange(X.shape[0]), nearest_idx]
+
     def _compute_loss(self, params, X, y, proto_labels):
         prototypes = params['prototypes']
         thetas = self._recover_thetas(params)
         omega_hat = params['omega_hat']
 
-        # Exponential kernel distances: (n, K)
-        distances = exponential_kernel_distance_squared(
-            X, prototypes, omega_hat
-        )
-
-        # OC-GLVQ mu with kernel distance
-        n = X.shape[0]
-        nearest_idx = jnp.argmin(distances, axis=1)
-        d_nearest = distances[jnp.arange(n), nearest_idx]
+        # OC-GLVQ mu with the kernel distance of the nearest prototype
+        nearest_idx, d_nearest = self._nearest_kernel_distance(
+            prototypes, omega_hat, X)
         theta_nearest = thetas[nearest_idx]
 
         s = jnp.where(y == self._target_label, 1.0, -1.0)
@@ -259,12 +265,13 @@ class OCDKGMLVQ(OCGLVQ):
         self._check_fitted()
         X = jnp.asarray(X, dtype=jnp.float32)
 
-        distances = exponential_kernel_distance_squared(
-            X, self.prototypes_, self.omega_hat_
-        )
-        n = X.shape[0]
-        nearest_idx = jnp.argmin(distances, axis=1)
-        d_nearest = distances[jnp.arange(n), nearest_idx]
+        nearest_idx, d_nearest = self._nearest_kernel_distance(
+            self.prototypes_, self.omega_hat_, X)
+        # far outside, the distance overflows: mu is then 1
+        largest = jnp.finfo(d_nearest.dtype).max
+        d_nearest = jnp.where(
+            jnp.isnan(X).any(axis=1), jnp.nan,
+            jnp.nan_to_num(d_nearest, nan=largest, posinf=largest))
         theta_nearest = self.thetas_[nearest_idx]
 
         mu = glvq_mu(d_nearest, theta_nearest)

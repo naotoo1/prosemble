@@ -917,8 +917,10 @@ def _kernel_exponential_onnx(builder, X_name, proto_name, omega_hat_name):
 
     Returns
     -------
-    nodes, initializers, output_name
-        Output shape: (batch, n_proto).
+    nodes, initializers, output_name, winner_name
+        Output shapes: (batch, n_proto). ``winner_name`` orders the
+        prototypes as the distance does, see
+        ``exponential_kernel_winner_score``.
     """
     import onnx.helper as oh
     from onnx import TensorProto
@@ -989,11 +991,38 @@ def _kernel_exponential_onnx(builder, X_name, proto_name, omega_hat_name):
     # Clip negatives (numerical stability)
     nodes.append(oh.make_node('Relu', ['_ke_dist_raw'], ['distances_ke']))
 
+    # The score of exponential_kernel_winner_score, with a = wLw, b = xLw
+    # and expm1(z) = 2 exp(z/2) sinh(z/2)
+    g = _ExprGraph('_kw')
+    half, two, log2 = g.const(0.5), g.const(2.0), g.const(np.log(2.0))
+    a, b = '_ke_wLw_T', '_ke_xLw'
+    larger = g.op('Max', a, b)
+    small = g.op('Less', larger, g.const(40.0))
+
+    def expm1(z):
+        h = g.mul(z, half)
+        return g.mul(two, g.op('Exp', h), g.op('Sinh', h))
+
+    limit = g.const(40.0)
+    near = g.op('Asinh', g.sub(
+        expm1(g.op('Min', a, limit)),
+        g.mul(two, expm1(g.op('Min', b, limit)))))
+    c = g.add(b, log2)
+    gap = g.op('Max', g.op('Abs', g.sub(a, c)),
+               g.const(np.finfo(np.float32).eps))
+    log_g = g.add(g.op('Max', a, c), g.op('Log', g.neg(expm1(g.neg(gap)))))
+    far = g.mul(
+        g.op('Where', g.op('Greater', a, c), g.const(1.0), g.const(-1.0)),
+        g.add(log_g, log2))
+    winner = g.op('Where', small, near, far)
+    nodes += g.nodes
+
     extra_initializers = [
         oh.make_tensor('_ke_axis1', TensorProto.INT64, [1], [1]),
         oh.make_tensor('_ke_two', TensorProto.FLOAT, [], [2.0]),
+        *g.inits,
     ]
-    return nodes, extra_initializers, 'distances_ke'
+    return nodes, extra_initializers, 'distances_ke', winner
 
 
 # ---------------------------------------------------------------------------
@@ -4012,7 +4041,7 @@ def export_onnx(
                 list(omega_hat.shape), omega_hat.flatten().tolist(),
             ),
         )
-        nodes, extra_inits, dist_out = _kernel_exponential_onnx(
+        nodes, extra_inits, dist_out, winner_out = _kernel_exponential_onnx(
             None, X_for_distance, 'prototypes', 'omega_hat',
         )
     else:

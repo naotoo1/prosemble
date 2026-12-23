@@ -57,7 +57,7 @@ def test_ipcm2_assigns_by_typicality(cls):
     # two clear groups: the largest membership sent samples of one group
     # to the cluster of the other, whose gamma is smaller
     rng = np.random.default_rng(0)
-    X = np.r_[rng.normal(0, 0.3, (60, 2)), rng.normal(3, 0.3, (60, 2))]
+    X = np.r_[rng.normal(0, 0.3, (60, 2)), rng.normal(2, 0.3, (60, 2))]
     X = X.astype(np.float32)
     model = cls(n_clusters=2, random_seed=0).fit(X)
     labels = np.asarray(model.predict(X))

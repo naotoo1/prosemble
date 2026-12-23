@@ -318,6 +318,37 @@ class TestKNN:
             y_pred = model.predict(X)
             assert y_pred.shape == y.shape
 
+    def test_fitting_again_uses_the_new_data(self, iris_data):
+        """A KNN fitted a second time predicts as a new KNN fitted once on
+        the new data; it went on using the first training data."""
+        X, y = iris_data
+        X2, y2 = X[::-1] * 3.0 + 5.0, 2 - y[::-1]
+        methods = ("predict", "get_proba", "predict_proba", "distance_space")
+        model = KNN(n_neighbors=3).fit(X, y)
+        for name in methods:
+            getattr(model, name)(X2)
+        model.fit(X2, y2)
+        fresh = KNN(n_neighbors=3).fit(X2, y2)
+        for name in methods:
+            np.testing.assert_array_equal(
+                np.asarray(getattr(model, name)(X2)),
+                np.asarray(getattr(fresh, name)(X2)))
+        assert np.mean(np.asarray(model.predict(X2)) == y2) > 0.9
+
+    def test_a_changed_n_neighbors_takes_effect(self, iris_data):
+        """After a call, setting n_neighbors gives what a new KNN with that
+        value gives (the first value stayed in use)."""
+        X, y = iris_data
+        model = KNN(n_neighbors=1).fit(X, y)
+        model.predict_proba(X)
+        model.get_proba(X)
+        model.n_neighbors = 15
+        fresh = KNN(n_neighbors=15).fit(X, y)
+        for name in ("predict_proba", "get_proba"):
+            np.testing.assert_array_equal(
+                np.asarray(getattr(model, name)(X)),
+                np.asarray(getattr(fresh, name)(X)))
+
 
 class TestFCMExtended:
     """Extended FCM tests."""

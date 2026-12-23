@@ -837,6 +837,12 @@ Unreleased
 * :class:`NPC` fitted a second time went on using its first prototypes in
   ``predict_proba`` and ``get_distance_space``; ``predict`` was right.
   Both now use the new prototypes.
+* :class:`KNN` fitted a second time went on predicting from its first
+  training data, in ``predict``, ``get_proba``, ``predict_proba`` and
+  ``distance_space``, and a changed ``n_neighbors`` had no effect once
+  one of them had run. On iris, refitted on other data, it scored 0.33
+  on that data, a new KNN 0.96. Both now take effect; a new KNN gives
+  the same results as before.
 
 **Documentation**
 

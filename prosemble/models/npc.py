@@ -13,10 +13,11 @@ from functools import partial
 import chex
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import jit
 
 from prosemble.core.distance import batch_squared_euclidean
-from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.input_checks import InputCheckMixin, class_labels
 
 
 class NPC(InputCheckMixin):
@@ -77,8 +78,6 @@ class NPC(InputCheckMixin):
         -------
         prototypes : array of shape (n_classes, n_features)
         """
-        # Cannot JIT this due to boolean indexing
-        # Use vectorized approach instead
         prototypes = []
 
         for class_idx in range(self.n_classes):
@@ -86,12 +85,11 @@ class NPC(InputCheckMixin):
             mask = (y == class_idx)
             class_samples = X[mask]
 
-            # Compute mean
+            # Compute mean; a class without samples has no prototype
             if jnp.sum(mask) > 0:
                 prototype = jnp.mean(class_samples, axis=0)
             else:
-                # If no samples, use random initialization
-                prototype = jnp.zeros(X.shape[1])
+                prototype = jnp.full(X.shape[1], jnp.nan)
 
             prototypes.append(prototype)
 
@@ -100,9 +98,15 @@ class NPC(InputCheckMixin):
     @partial(jit, static_argnums=(0,))
     def _predict_labels(self, X: chex.Array, prototypes: chex.Array) -> chex.Array:
         """Predict class labels using nearest prototype"""
+        return jnp.argmin(self._squared_distances(X, prototypes), axis=1)
+
+    @staticmethod
+    def _squared_distances(X: chex.Array, prototypes: chex.Array) -> chex.Array:
+        """Squared distances; infinite for a class without samples in ``fit``,
+        whose prototype is NaN, so it is never predicted."""
         D_sq = batch_squared_euclidean(X, prototypes)
-        labels = jnp.argmin(D_sq, axis=1)
-        return labels
+        empty = jnp.any(jnp.isnan(prototypes), axis=1)
+        return jnp.where(empty[None, :], jnp.inf, D_sq)
 
     @partial(jit, static_argnums=(0,))
     def _compute_accuracy(self, y_true: chex.Array, y_pred: chex.Array) -> float:
@@ -118,14 +122,21 @@ class NPC(InputCheckMixin):
         X : array-like of shape (n_samples, n_features)
             Training data
         y : array-like of shape (n_samples,)
-            Target labels (integers from 0 to n_classes-1)
+            Target labels (integers from 0 to n_classes-1). A class that
+            does not occur has a prototype of NaN in ``prototypes_`` and is
+            never predicted.
 
         Returns
         -------
         self
         """
         X = jnp.asarray(X)
-        y = jnp.asarray(y)
+        y = class_labels(y, 'y', X.shape[0])
+        outside = np.unique(np.asarray(y)[(np.asarray(y) < 0) | (np.asarray(y) >= self.n_classes)])
+        if outside.size:
+            raise ValueError(
+                f"NPC(n_classes={self.n_classes}) takes the labels "
+                f"0..{self.n_classes - 1}; y also holds {outside.tolist()}")
 
         # Initialize prototypes
         prototypes = self._compute_prototypes(X, y)
@@ -211,7 +222,7 @@ class NPC(InputCheckMixin):
         distances : array of shape (n_samples, n_classes)
             Euclidean distances to each prototype
         """
-        D_sq = batch_squared_euclidean(X, prototypes)
+        D_sq = self._squared_distances(X, prototypes)
         D = jnp.sqrt(jnp.maximum(D_sq, 1e-10))
         return D
 

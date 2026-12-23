@@ -45,6 +45,7 @@ import numpy as np
 import optax
 from jax.scipy.special import logsumexp
 
+from prosemble.core.input_checks import class_labels
 from prosemble.core.manifolds import SO, SPD, Grassmannian, HyperbolicPoincare
 from prosemble.models.soft_mixin import _scale_updates
 
@@ -290,6 +291,64 @@ class OneClassSoftMixin:
         self.threshold_ = self._calibrated_threshold(X_target)
         return self
 
+    def partial_fit(self, X, y=None):
+        """Perform a single gradient update on the given data.
+
+        The target label, the reference distribution and ``threshold_``
+        stay those of ``fit``. The batch is completed with new samples of
+        the reference.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples, n_features)
+            Training data batch.
+        y : array-like of shape (n_samples,), optional
+            Labels. Samples with the target label are targets, all others
+            labelled outliers. Default: every sample is a target.
+
+        Returns
+        -------
+        self
+        """
+        self._check_fitted()
+        X = jnp.asarray(X, dtype=jnp.float32)
+        if y is None:
+            codes = jnp.full(X.shape[0], TARGET, dtype=jnp.int32)
+        else:
+            codes = jnp.where(class_labels(y, 'y', X.shape[0]) == self._target_label,
+                              TARGET, OUTLIER).astype(jnp.int32)
+        n_target = int(jnp.sum(codes == TARGET))
+        n_outliers = X.shape[0] - n_target
+        if n_outliers and not bool(jnp.any(self.prototype_labels_ == OUTLIER)):
+            raise ValueError(
+                "The batch holds labelled outliers, but the model was fitted "
+                "without any and has no prototypes for them. Fit it with "
+                "labelled outliers first.")
+        if self.outlier_weight != 'balanced':
+            self._outlier_weight = float(self.outlier_weight)
+        elif n_target and n_outliers:
+            self._outlier_weight = n_target / n_outliers
+        else:
+            self._outlier_weight = 1.0
+        n_reference = max(1, int(round(self.noise_ratio * n_target)))
+        # fit draws with the number 1; every update draws new samples
+        key = jax.random.fold_in(self.key, 2 + int(self.n_iter_))
+        optimizer = self._optimizer
+        if getattr(self, '_active_optimizer', None) in (None, optimizer):
+            # a loaded model, or one with changed settings, has no optimizer
+            # of a fit; the unit of its steps is known from the reference
+            scale = self._step_scale_of_reference()
+            if scale is not None:
+                self._active_optimizer = None
+                self._optimizer = optax.chain(
+                    optimizer, _scale_updates(self._data_unit_params, scale))
+        try:
+            return super().partial_fit(
+                jnp.concatenate([X, self._sample_reference(key, n_reference)]),
+                jnp.concatenate([codes, jnp.full(n_reference, REFERENCE, dtype=jnp.int32)]))
+        finally:
+            self._optimizer = optimizer
+
     def _calibrated_threshold(self, X_target):
         """The level :math:`c` at which ``predict`` rejects a fraction ``nu``
         of the training targets.
@@ -326,6 +385,10 @@ class OneClassSoftMixin:
         """Typical spread of a feature over the targets: the unit of the prototype steps."""
         typical = float(jnp.mean(jnp.std(X_target, axis=0)))
         return typical if typical > 0 else None
+
+    def _step_scale_of_reference(self):
+        """:meth:`_step_scale` of the training targets, from the reference."""
+        return float(jnp.mean(self.reference_scale_)) / self.noise_scale
 
     def _label_codes(self, X, y):
         """Record the target label and return target / outlier codes."""
@@ -569,6 +632,9 @@ class RiemannianReferenceMixin:
 
     def _step_scale(self, X_target):
         """Manifold points are not rescaled: their steps stay as they are."""
+        return None
+
+    def _step_scale_of_reference(self):
         return None
 
     def _points(self, X):

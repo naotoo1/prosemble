@@ -902,11 +902,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     def _encode_y(self, y):
         """Encode labels with the classes recorded by ``fit``."""
         y = class_labels(y, 'y')
-        if (
-            not self._encode_labels
-            or self.classes_ is None
-            or getattr(self, '_labels_are_indices', True)
-        ):
+        if not self._encode_labels or self.classes_ is None:
             return y
         idx = jnp.clip(jnp.searchsorted(self.classes_, y), 0, len(self.classes_) - 1)
         unseen = self.classes_[idx] != y
@@ -2305,7 +2301,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 encoded = self.predict(X)
             finally:
                 self._predict_depth = depth
-            return classes[encoded]
+            # a model that keeps the labels as given has no indices to map
+            return classes[encoded] if self._encode_labels else encoded
 
         input_spec = jax.ShapeDtypeStruct(
             (batch_size, n_features), jnp.float32

@@ -230,6 +230,12 @@ class SVQOCC_M(SVQOCC):
         n_features = X.shape[1]
         latent_dim = self.latent_dim if self.latent_dim is not None else n_features
         params['omega'] = identity_omega_init(n_features, latent_dim)
+        if latent_dim < n_features:
+            # Thresholds in the distance they are compared with: that of the
+            # latent space is smaller than the Euclidean one.
+            diff = X[y == self._target_label][:, None, :] - params['prototypes'][None, :, :]
+            projected = jnp.einsum('nkd,dl->nkl', diff, params['omega'])
+            params['thetas'] = jnp.mean(jnp.sum(projected ** 2, axis=2), axis=0)
         # Reinitialize optimizer with omega
         opt_state = self._optimizer.init(params)
         from prosemble.models.prototype_base import SupervisedState

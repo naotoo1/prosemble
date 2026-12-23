@@ -305,6 +305,21 @@ Unreleased
   loss was infinite. It now uses the target label of ``fit``, completes the
   batch with samples of the reference distribution, as ``fit`` does, and
   accepts a batch without ``y``.
+* A parameter setting whose score is NaN could leave the ranking of
+  ``GridSearchCV`` and ``RandomizedSearchCV`` unsorted, so that a worse
+  setting was chosen. Such settings are now ranked last, with a warning,
+  and an error is raised when no setting has a score.
+* Keywords in ``lr_scheduler_kwargs`` that the schedule does not know were
+  ignored without a word, for example ``end_value`` with
+  ``'cosine_decay'``. ``fit`` now refuses them and names the keywords the
+  schedule takes.
+* After a training with ``batch_size`` that diverged in the Python loop,
+  the model kept the optimizer state of the failed epoch, and the next
+  ``partial_fit`` turned the prototypes into NaN; when only the last
+  update of the epoch failed, the prototypes were NaN at once. It now
+  keeps the parameters of the best finite epoch and the state before the
+  failed one. ``partial_fit`` itself no longer applies an update
+  that is not finite: it warns and leaves the model as it was.
 * ``export_predict`` of the one-class models returned wrong labels unless
   the two labels were 0 and 1.
 * The neighbourhood range of the SVQOCC models with ``batch_size`` shrank

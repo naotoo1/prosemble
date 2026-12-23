@@ -430,6 +430,17 @@ Unreleased
   it now returns the prototypes that loss was measured at.
 * ``KNN``, ``NPC``, ``SOM``, ``BGPC`` and ``OCAlignmentDensity`` accepted
   NaN in ``X``; they now refuse it like the other models.
+* ``BGPC`` did not follow its source, the Basic Graded Possibilistic
+  Clustering of Masulli and Rovetta (2006), and its defaults gave
+  memberships far above 1 and centroids that ran together. The possibility
+  level :math:`\alpha` is now fixed at ``alpha_init`` (default 0.7 instead
+  of 1); before, a wrong formula made it negative. The width :math:`\beta`
+  now falls, with ``beta_final=0.005`` instead of 10 as default, for
+  features scaled to [0, 1], and the distance is squared. New options:
+  ``alpha_final`` lets :math:`\alpha` move linearly to another value, a
+  variation in the paper, and ``full_schedule=True`` runs all iterations
+  whatever ``tol`` is. Values of :math:`\alpha` outside (0, 1] are refused,
+  and a growing :math:`\beta` gives a warning. Results of ``BGPC`` change.
 * A ``BGPC`` that was fitted a second time predicted with the centroids of
   the first fit. ``predict``, ``predict_proba`` and ``get_typicality`` now
   use those of the last fit.

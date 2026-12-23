@@ -184,12 +184,12 @@ def test_bgpc_predicts_with_the_last_fit():
     rng = np.random.default_rng(0)
     first = rng.normal(size=(40, 2)).astype('float32')
     second = (first * 4 + 10).astype('float32')
-    model = models.BGPC(n_clusters=2, random_state=0, beta_final=0.5)
+    model = models.BGPC(n_clusters=2, random_state=0, beta_final=0.05)
     model.fit(first)
     for answer in (model.predict, model.predict_proba, model.get_typicality):
         answer(second)
     model.fit(second)
-    fresh = models.BGPC(n_clusters=2, random_state=0, beta_final=0.5)
+    fresh = models.BGPC(n_clusters=2, random_state=0, beta_final=0.05)
     fresh.fit(second)
     for name in ('predict', 'predict_proba', 'get_typicality'):
         np.testing.assert_array_equal(

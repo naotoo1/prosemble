@@ -229,6 +229,35 @@ class TestSOM:
         with pytest.raises(ValueError, match="shape"):
             model.fit_label_map(y[:10], X[:10, :2])
 
+    @pytest.mark.parametrize("sigma, radius", [(0.0, 0), (1.0, 1), (2.5, 3)])
+    def test_sigma_is_the_first_neighbourhood_radius(self, iris_data, sigma, radius):
+        """The first step moves the units within ceil(sigma) grid steps of
+        the best matching unit and no other (sigma was ignored before)."""
+        X, _ = iris_data
+        model = SOM(grid_size=7, max_iter=1, sigma=sigma, random_state=0)
+        start = np.asarray(model._initialize_som(X.shape[1], 7, jax.random.PRNGKey(0)))
+        moved = np.any(np.asarray(model.fit(X).som_) != start, axis=2)
+        rows, cols = np.indices((7, 7))
+        assert any(
+            np.array_equal(moved, np.abs(rows - r) + np.abs(cols - c) <= radius)
+            for r in range(7) for c in range(7)
+        )
+
+    def test_grid_size_is_kept_as_given(self, iris_data):
+        """Without grid_size each fit sizes the grid for its data; the first
+        fit used to overwrite grid_size, so later fits kept its size."""
+        X, _ = iris_data
+        model = SOM(max_iter=20, random_state=0)
+        model.fit(X[:30])
+        assert model.grid_size is None and model.grid_size_ == 5
+        model.fit(X)
+        assert model.grid_size is None and model.grid_size_ == 7
+        assert model.som_.shape[:2] == (7, 7)
+
+    def test_sigma_must_not_be_negative(self, simple_data):
+        with pytest.raises(ValueError, match="sigma"):
+            SOM(grid_size=2, max_iter=5, sigma=-1.0).fit(simple_data)
+
 
 class TestNPC:
     """Test NPC supervised model."""

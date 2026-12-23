@@ -7,6 +7,7 @@ This is a GPU-accelerated implementation using JAX.
 # Author: Nana Abeka Otoo <abekaotoo@gmail.com>
 # License: MIT
 
+import numbers
 from typing import Self
 from functools import partial
 
@@ -46,14 +47,18 @@ class SOM(InputCheckMixin):
     ----------
     grid_size : int, optional
         Size of the SOM grid (grid_size x grid_size).
-        If None, computed as int(sqrt(5 * sqrt(n_samples)))
+        If None, computed as int(sqrt(5 * sqrt(n_samples))) at each fit;
+        the size used is ``grid_size_``.
     max_iter : int, optional
         Number of training iterations.
         If None, set to 500 * grid_size^2
     learning_rate : float, default=0.5
         Initial learning rate
-    sigma : float, default=1.0
-        Initial neighborhood radius
+    sigma : float, default=4.0
+        Initial neighborhood radius, in grid steps: a step moves the best
+        matching unit and every unit within ``ceil(radius)`` of it on the
+        grid (city-block distance) towards the sample. The radius falls
+        linearly from ``sigma`` to 0, as the learning rate does.
     random_state : int, optional
         Random seed for reproducibility
     """
@@ -63,7 +68,7 @@ class SOM(InputCheckMixin):
         grid_size: int | None = None,
         max_iter: int | None = None,
         learning_rate: float = 0.5,
-        sigma: float = 1.0,
+        sigma: float = 4.0,
         random_state: int | None = None
     ):
         self.grid_size = grid_size
@@ -74,6 +79,7 @@ class SOM(InputCheckMixin):
 
         # Fitted attributes
         self.som_ = None
+        self.grid_size_ = None
         self.label_map_ = None
         self.classes_ = None
         self.n_iter_ = 0
@@ -183,14 +189,16 @@ class SOM(InputCheckMixin):
         iteration: int,
         X: chex.Array,
         max_iter: int,
-        initial_lr: float
+        initial_lr: float,
+        initial_radius: float
     ) -> tuple[chex.Array, chex.PRNGKey]:
         """Single training step"""
         som, key = state
 
         # Compute decay parameters
         learning_rate = self._compute_decay(iteration, max_iter, initial_lr)
-        neighborhood_range = jnp.ceil(self._compute_decay(iteration, max_iter, 4.0))
+        neighborhood_range = jnp.ceil(
+            self._compute_decay(iteration, max_iter, initial_radius))
 
         # Select random sample
         key, subkey = jax.random.split(key)
@@ -220,6 +228,8 @@ class SOM(InputCheckMixin):
         """
         X = jnp.asarray(X)
         n_samples, n_features = X.shape
+        if not isinstance(self.sigma, numbers.Real) or not self.sigma >= 0:
+            raise ValueError(f"sigma must be a number >= 0, got {self.sigma!r}")
 
         # Compute grid size if not provided
         grid_size = self.grid_size if self.grid_size is not None else self._compute_grid_size(n_samples)
@@ -239,11 +249,13 @@ class SOM(InputCheckMixin):
         # Training loop - use Python loop since we need random sampling each iteration
         # JIT compilation is applied to individual steps
         for iteration in range(max_iter):
-            (som, key) = self._training_step((som, key), iteration, X, max_iter, self.learning_rate)
+            (som, key) = self._training_step(
+                (som, key), iteration, X, max_iter, self.learning_rate,
+                float(self.sigma))
 
         self.som_ = som
         self.n_iter_ = max_iter
-        self.grid_size = grid_size
+        self.grid_size_ = grid_size
         # A label map belongs to the map it was made for.
         self.label_map_ = None
         self.classes_ = None

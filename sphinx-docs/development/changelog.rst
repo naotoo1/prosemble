@@ -827,6 +827,13 @@ Unreleased
   labels are returned as given. A SOM fitted a second time went on
   using its first map in ``transform`` and ``predict``; it now uses the
   new one, and the label map of the old map is dropped.
+* :class:`SOM` ignored ``sigma``: the neighbourhood radius always started
+  at 4 grid steps. ``sigma`` is now the starting radius, and its default
+  is 4.0 (it was 1.0), so maps trained with the default are unchanged;
+  maps trained with an explicit ``sigma`` change. Without ``grid_size``
+  the first ``fit`` wrote its grid size into ``grid_size``, so later fits
+  on more data kept the first size; ``grid_size`` now stays as given and
+  the size used is ``grid_size_``.
 
 **Documentation**
 

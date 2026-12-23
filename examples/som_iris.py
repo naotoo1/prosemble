@@ -27,7 +27,6 @@ som = SOM(
     grid_size=10,
     max_iter=1000,
     learning_rate=0.5,
-    sigma=1.0,
     random_state=42
 )
 
@@ -36,7 +35,7 @@ print("\nTraining SOM...")
 som.fit(X_train)
 
 # Results
-print(f"\nGrid size: {som.grid_size}x{som.grid_size}")
+print(f"\nGrid size: {som.grid_size_}x{som.grid_size_}")
 print(f"Trained for {som.n_iter_} iterations")
 
 # Transform to grid coordinates

@@ -132,9 +132,8 @@ class HeskesSOM(UnsupervisedPrototypeModel):
             [rows.ravel(), cols.ravel()], axis=1
         ).astype(jnp.float32)
 
-    @partial(jit, static_argnums=(0,))
     def _heskes_step(self, state, X, grid_dist_sq, sigma_init):
-        """Single JIT-compiled Heskes SOM training step."""
+        """Single Heskes SOM training step, compiled with the loop."""
         t = state.iteration
         max_t = jnp.array(max(self.max_iter - 1, 1), dtype=jnp.float32)
         frac = t.astype(jnp.float32) / max_t
@@ -192,8 +191,8 @@ class HeskesSOM(UnsupervisedPrototypeModel):
         )
         return new_state, frozen_energy
 
-    @partial(jit, static_argnums=(0,))
-    def _fit_scan(self, X, prototypes, grid_dist_sq, sigma_init):
+    @partial(jit, static_argnums=(0, 1))
+    def _fit_scan(self, trace_key, X, prototypes, grid_dist_sq, sigma_init):
         """Scan-based training loop."""
         initial_state = HeskesSOMState(
             prototypes=prototypes,
@@ -246,7 +245,7 @@ class HeskesSOM(UnsupervisedPrototypeModel):
         """lax.scan training."""
         sigma_init = jnp.array(sigma_init_val, dtype=jnp.float32)
         final_state, loss_history = self._fit_scan(
-            X, prototypes, grid_dist_sq, sigma_init
+            self._trace_key(), X, prototypes, grid_dist_sq, sigma_init
         )
 
         n_iter = scan_iterations(loss_history, self.max_iter, self.epsilon)

@@ -13,8 +13,8 @@ The cost is the Heskes energy with this distance [1]_, eq. (2.1),
 :math:`E_{SOM} = \\sum_x \\sum_k h(k, c^*(x))\\, d_\\kappa^2(x, w_k)`,
 and the prototypes follow its gradient [1]_, eq. (2.2). Setting the
 batch gradient to zero gives a kernel-weighted mean (see
-:class:`DKHeskesSOM`). The kernel bandwidth :math:`\\sigma` is a fixed
-hyperparameter. Prototypes live in the original data space.
+:class:`DKHeskesSOM`). The kernel bandwidth :math:`\\sigma` is set
+before training and not learned. Prototypes live in the original data space.
 
 References
 ----------
@@ -22,24 +22,22 @@ References
        quantization in gradient-descent learning. Neurocomputing.
 """
 
-from functools import partial
-
 import jax.numpy as jnp
-from jax import jit
 
+from prosemble.models.kernel_bandwidth import KernelBandwidthMixin
 from prosemble.models.heskes_som import HeskesSOM, HeskesSOMState
 from prosemble.core.kernel import (
     gaussian_kernel_exponent_per_proto, kernel_distance_from_exponent,
 )
 
 
-class DKHeskesSOM(HeskesSOM):
+class DKHeskesSOM(KernelBandwidthMixin, HeskesSOM):
     """Differentiating Kernel Heskes SOM.
 
     Heskes SOM whose distance is the Gaussian kernel distance
     :math:`d_\\kappa^2(x, w) = 2(1 - \\kappa(x, w))`,
     :math:`\\kappa(x, w) = \\exp(-\\|x - w\\|^2 / 2\\sigma^2)`. The kernel
-    bandwidth :math:`\\sigma` is a fixed hyperparameter (not learned), and
+    bandwidth :math:`\\sigma` is set before training and not learned, and
     the prototypes live in the original data space.
 
     The cost is the Heskes energy with the kernel distance [1]_,
@@ -79,8 +77,11 @@ class DKHeskesSOM(HeskesSOM):
 
     Parameters
     ----------
-    kernel_sigma : float
-        Gaussian kernel bandwidth for data-space distance. Default: 1.0.
+    kernel_sigma : 'median' or float
+        Gaussian kernel bandwidth for data-space distance. 'median'
+        (default): the median distance between the training samples,
+        measured in ``fit`` (on a fixed random 1000 of them for larger
+        data). The value used is ``kernel_sigma_``.
     grid_height : int
         Height of the 2D grid.
     grid_width : int
@@ -125,7 +126,7 @@ class DKHeskesSOM(HeskesSOM):
     HeskesSOM : Base class with Euclidean distance.
     """
 
-    def __init__(self, grid_height=10, grid_width=10, kernel_sigma=1.0,
+    def __init__(self, grid_height=10, grid_width=10, kernel_sigma='median',
                  sigma_init=None, sigma_final=0.5,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
@@ -138,13 +139,13 @@ class DKHeskesSOM(HeskesSOM):
             callbacks=callbacks, use_scan=use_scan,
             patience=patience, restore_best=restore_best,
         )
-        self.kernel_sigma = kernel_sigma
+        self.kernel_sigma = self._check_kernel_sigma(kernel_sigma)
+        self.kernel_sigma_ = None
 
     def _kernel_exponents(self, X, prototypes):
         """Kernel exponents :math:`\\|x - w_k\\|^2 / 2\\sigma^2`."""
-        sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma,
-                          dtype=prototypes.dtype)
-        return gaussian_kernel_exponent_per_proto(X, prototypes, sigmas)
+        return gaussian_kernel_exponent_per_proto(
+            X, prototypes, self._bandwidths(prototypes))
 
     def _kernel_distances(self, X, prototypes):
         """Compute kernel distances with broadcast sigma."""
@@ -167,9 +168,8 @@ class DKHeskesSOM(HeskesSOM):
             prototypes,
         )
 
-    @partial(jit, static_argnums=(0,))
     def _heskes_step(self, state, X, grid_dist_sq, sigma_init):
-        """Single JIT-compiled DK Heskes SOM training step."""
+        """Single DK Heskes SOM training step."""
         t = state.iteration
         max_t = jnp.array(max(self.max_iter - 1, 1), dtype=jnp.float32)
         frac = t.astype(jnp.float32) / max_t

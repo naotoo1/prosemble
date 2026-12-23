@@ -250,8 +250,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
         )
         return new_state, (frozen_energy, frozen_total)
 
-    @partial(jit, static_argnums=(0,))
-    def _fit_scan(self, X, prototypes, lambda_init, keys):
+    @partial(jit, static_argnums=(0, 1))
+    def _fit_scan(self, trace_key, X, prototypes, lambda_init, keys):
         """Scan-based training loop."""
         initial_state = NGState(
             prototypes=prototypes,
@@ -291,7 +291,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
         final_state, loss_history, totals = self._fit_scan(
-            X, prototypes, lambda_init, keys)
+            self._trace_key(), X, prototypes, lambda_init, keys)
 
         n_iter = scan_iterations(totals, self.max_iter, self.epsilon)
 
@@ -304,7 +304,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
     def _fit_with_python_loop(self, X, prototypes, lambda_init_val, keys):
         """Python for-loop training: true early stopping, no wasted compute."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
-        epoch = jax.jit(self._epoch)
+        # a new function in every fit: the settings are read when it is traced
+        epoch = jax.jit(lambda *args: self._epoch(*args))
         loss_history = []
         # the stopping test keeps the scale it always had: the sum over all
         # samples, without the normalisation of the recorded energy

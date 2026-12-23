@@ -454,8 +454,17 @@ Unsupervised Models
 -------------------
 
 The unsupervised kernel models use the Gaussian kernel distance for prototype
-ranking and BMU selection, but :math:`\sigma` is a **fixed hyperparameter**
-(not learned). Prototypes live in the original data space.
+ranking and BMU selection, but :math:`\sigma` is **set before training**
+and not learned. Prototypes live in the original data space.
+
+``kernel_sigma='median'``, the default, takes the median distance between
+the training samples, and ``kernel_sigma_`` holds the value used. This is
+a rule of the library: the reference of these models does not prescribe a
+bandwidth for them. A number sets :math:`\sigma` directly. It has to be of
+the size of the distances in the data, which grow with the number of
+features: with a much smaller value every sample is far from every
+prototype, and DKNeuralGas and DKHeskesSOM leave most prototypes on the
+samples they started from.
 
 DKNeuralGas
 ~~~~~~~~~~~
@@ -482,9 +491,7 @@ data sets, three bandwidths). The constant
 gives :class:`NeuralGas` back, up to the precision of float32: on iris a
 bandwidth of 100 gave prototypes within 0.01 of those of NeuralGas, while
 at 1000 and above the distances lose their resolution and the ranking
-breaks down. Choose :math:`\sigma` near the typical
-distance between samples: with a much smaller value prototypes that start
-far from the data receive almost no pull. ``update='online'`` (the
+breaks down. ``update='online'`` (the
 default) makes one update per sample and ``update='batch'`` one step per
 epoch along the mean of the updates, as in :class:`NeuralGas`.
 
@@ -498,7 +505,7 @@ epoch along the mean of the updates, as in :class:`NeuralGas`.
 
    model = DKNeuralGas(
        n_prototypes=10,
-       kernel_sigma=1.0,
+       kernel_sigma='median',
        max_iter=100,
        lr_init=0.5,
        lr_final=0.01,
@@ -520,9 +527,11 @@ prototypes the kernel distance is an increasing function of the
 Euclidean one, so the BMU is the same as in KohonenSOM, and the trained
 map does not depend on ``kernel_sigma`` (on iris the prototypes were
 within 0.003 of those of KohonenSOM for bandwidths 1 and 10). The BMU is
-taken on the exponent of the kernel (see above), so this holds for small
-bandwidths too, where the distances reach the bound of 2. The model
-therefore gives the map of KohonenSOM at present.
+taken on the exponent of the kernel (see above), so small bandwidths,
+where the distances reach the bound of 2, choose the same BMU. They can
+still end the training too early, because the loss then hardly changes.
+With the default bandwidth the model gives the map of KohonenSOM at
+present.
 
 .. code-block:: python
 
@@ -531,7 +540,7 @@ therefore gives the map of KohonenSOM at present.
    model = DKKohonenSOM(
        grid_height=5,
        grid_width=5,
-       kernel_sigma=1.0,
+       kernel_sigma='median',
        sigma_init=2.0,
        sigma_final=0.5,
        lr_init=0.5,
@@ -580,7 +589,7 @@ HeskesSOM.
    model = DKHeskesSOM(
        grid_height=5,
        grid_width=5,
-       kernel_sigma=1.0,
+       kernel_sigma='median',
        sigma_init=2.0,
        sigma_final=0.5,
        max_iter=100,

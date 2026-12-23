@@ -14,7 +14,7 @@ The prototypes follow the gradient of this distance [1]_, eq. (2.6),
 \\partial d_\\kappa^2(x, w_k) / \\partial w_k`. For the Gaussian kernel
 this is the neural gas step multiplied by the kernel value, so a sample
 far from a prototype (in units of :math:`\\sigma`) hardly moves it.
-The kernel bandwidth :math:`\\sigma` is a fixed hyperparameter.
+The kernel bandwidth :math:`\\sigma` is set before training and not learned.
 Prototypes live in the original data space.
 
 References
@@ -25,11 +25,12 @@ References
 
 import jax.numpy as jnp
 
+from prosemble.models.kernel_bandwidth import KernelBandwidthMixin
 from prosemble.models.neural_gas import NeuralGas
 from prosemble.core.kernel import kernel_distance_squared_per_proto
 
 
-class DKNeuralGas(NeuralGas):
+class DKNeuralGas(KernelBandwidthMixin, NeuralGas):
     """Differentiating Kernel Neural Gas.
 
     Neural gas whose distance is the Gaussian kernel distance
@@ -51,14 +52,17 @@ class DKNeuralGas(NeuralGas):
     as :math:`\\sigma \\to \\infty`. The factor :math:`\\kappa` makes
     samples far from a prototype, such as outliers, pull it less.
     ``update='batch'`` takes one step per epoch along the mean of the
-    same weighted differences. The kernel bandwidth :math:`\\sigma` is a
-    fixed hyperparameter (not learned), and the prototypes live in the
+    same weighted differences. The kernel bandwidth :math:`\\sigma` is
+    set before training and not learned, and the prototypes live in the
     original data space.
 
     Parameters
     ----------
-    kernel_sigma : float
-        Gaussian kernel bandwidth. Default: 1.0.
+    kernel_sigma : 'median' or float
+        Gaussian kernel bandwidth. 'median' (default): the median distance
+        between the training samples, measured in ``fit`` (on a fixed
+        random 1000 of them for larger data). The value used is
+        ``kernel_sigma_``.
     n_prototypes : int
         Number of prototypes/nodes.
     lr_init : float
@@ -110,7 +114,7 @@ class DKNeuralGas(NeuralGas):
     NeuralGas : Base class with Euclidean distance.
     """
 
-    def __init__(self, n_prototypes, kernel_sigma=1.0, lr_init=0.5,
+    def __init__(self, n_prototypes, kernel_sigma='median', lr_init=0.5,
                  lr_final=0.01, lambda_init=None, lambda_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
@@ -123,12 +127,13 @@ class DKNeuralGas(NeuralGas):
             callbacks=callbacks, use_scan=use_scan,
             patience=patience, restore_best=restore_best, update=update,
         )
-        self.kernel_sigma = kernel_sigma
+        self.kernel_sigma = self._check_kernel_sigma(kernel_sigma)
+        self.kernel_sigma_ = None
 
     def _kernel_distances(self, X, prototypes):
         """Compute kernel distances with broadcast sigma."""
-        sigmas = jnp.full(prototypes.shape[0], self.kernel_sigma)
-        return kernel_distance_squared_per_proto(X, prototypes, sigmas)
+        return kernel_distance_squared_per_proto(
+            X, prototypes, self._bandwidths(prototypes))
 
     def _distances(self, X, prototypes):
         """Kernel distances rank the prototypes."""

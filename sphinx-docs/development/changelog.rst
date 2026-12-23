@@ -818,6 +818,22 @@ Unreleased
   (plain Euclidean distance). ``predict`` and ``predict_proba`` now weigh
   the features by the learned relevances, as the training does;
   predictions of fitted models of these two classes can change.
+* :class:`SOM` predicted 0 for every sample: ``fit_label_map`` left all
+  units with label 0. Each unit now takes the label most of its samples
+  carry, as the calibration of SOM_PAK does, and ``predict`` gives a
+  sample the label of the nearest labelled unit; units without samples
+  stay unlabelled. ``fit_label_map(y)`` labels with the samples given to
+  ``fit``, ``fit_label_map(y, X)`` with other labelled samples, and the
+  labels are returned as given. A SOM fitted a second time went on
+  using its first map in ``transform`` and ``predict``; it now uses the
+  new one, and the label map of the old map is dropped.
+* :class:`SOM` ignored ``sigma``: the neighbourhood radius always started
+  at 4 grid steps. ``sigma`` is now the starting radius, and its default
+  is 4.0 (it was 1.0), so maps trained with the default are unchanged;
+  maps trained with an explicit ``sigma`` change. Without ``grid_size``
+  the first ``fit`` wrote its grid size into ``grid_size``, so later fits
+  on more data kept the first size; ``grid_size`` now stays as given and
+  the size used is ``grid_size_``.
 
 **Documentation**
 

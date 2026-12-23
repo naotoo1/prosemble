@@ -772,7 +772,9 @@ Simple reference methods. KNN, NPC, KMeansPlusPlus, SOM and BGPC have no
      - Another name for KMeansPlusPlus; the two are the same class.
    * - :class:`SOM`
      - A minimal self-organizing map on a square grid, trained one random
-       sample at a time. For a map to inspect, save or export, use
+       sample at a time. After ``fit_label_map(y)`` each unit carries the
+       label most of its samples have, and ``predict`` gives the label of
+       the nearest labelled unit. For a map to inspect, save or export, use
        KohonenSOM.
    * - :class:`BGPC`
      - You want graded possibilistic clustering: exponential memberships

@@ -144,6 +144,121 @@ class TestSOM:
         assert model.som_.shape == (grid_size, grid_size, simple_data.shape[1])
 
 
+    @staticmethod
+    def _votes(model, X, y):
+        """Majority label of each unit, computed apart from the model:
+        dict (row, col) -> label; a tie goes to the smaller label."""
+        votes = {}
+        for (r, c), label in zip(np.asarray(model.transform(X)).tolist(), y):
+            votes.setdefault((r, c), []).append(label)
+        return {unit: min(set(v), key=lambda l: (-v.count(l), l))
+                for unit, v in votes.items()}
+
+    def test_units_take_the_majority_label(self, iris_data):
+        """fit_label_map gives each unit the label most of its samples carry
+        and leaves the units without samples unlabelled (it gave 0 for all)."""
+        X, y = iris_data
+        model = SOM(grid_size=5, max_iter=500, random_state=0).fit(X)
+        model.fit_label_map(y)
+        votes = self._votes(model, X, y)
+        label_map = np.asarray(model.label_map_)
+        for r in range(5):
+            for c in range(5):
+                assert label_map[r, c] == votes.get((r, c), -1)
+        assert len(np.unique(np.asarray(model.predict(X)))) == 3
+        assert np.mean(np.asarray(model.predict(X)) == y) > 0.9
+
+    def test_predict_uses_the_nearest_labelled_unit(self, iris_data):
+        """A sample whose own unit is unlabelled gets the label of the
+        nearest labelled unit."""
+        X, y = iris_data
+        model = SOM(grid_size=10, max_iter=500, random_state=0).fit(X)
+        model.fit_label_map(y)
+        label_map = np.asarray(model.label_map_).ravel()
+        units = np.asarray(model.som_).reshape(100, -1)
+        assert (label_map == -1).any()
+        labelled = np.flatnonzero(label_map >= 0)
+        d = ((np.asarray(X)[:, None, :] - units[labelled][None]) ** 2).sum(-1)
+        expected = label_map[labelled][d.argmin(1)]
+        np.testing.assert_array_equal(np.asarray(model.predict(X)), expected)
+
+    def test_labels_from_other_samples_and_original_values(self, iris_data):
+        """fit_label_map(y, X) labels the units with other samples, and
+        predict returns the labels as given."""
+        X, y = iris_data
+        names = np.array(['setosa', 'versicolor', 'virginica'])[y]
+        model = SOM(grid_size=4, max_iter=300, random_state=0).fit(X[::2])
+        model.fit_label_map(names[1::2], X[1::2])
+        votes = self._votes(model, X[1::2], names[1::2])
+        label_map = np.asarray(model.label_map_)
+        for (r, c), name in votes.items():
+            assert model.classes_[label_map[r, c]] == name
+        predicted = model.predict(X)
+        assert predicted.dtype == names.dtype
+        assert set(predicted.tolist()) <= set(names.tolist())
+
+    def test_fitting_again_uses_the_new_map(self, iris_data):
+        """transform and predict of a model fitted twice agree with a new
+        model fitted once (they used the first map), and the old label map
+        is dropped."""
+        X, y = iris_data
+        other = X[::-1] * 3.0 + 5.0
+        model = SOM(grid_size=4, max_iter=200, random_state=0).fit(X)
+        model.fit_label_map(y)
+        model.predict(X)
+        model.transform(X)
+        model.fit(other)
+        with pytest.raises(ValueError, match="fit_label_map"):
+            model.predict(other)
+        fresh = SOM(grid_size=4, max_iter=200, random_state=0).fit(other)
+        np.testing.assert_array_equal(
+            np.asarray(model.transform(X)), np.asarray(fresh.transform(X)))
+        model.fit_label_map(y[::-1])
+        fresh.fit_label_map(y[::-1])
+        np.testing.assert_array_equal(
+            np.asarray(model.predict(X)), np.asarray(fresh.predict(X)))
+
+    def test_label_map_needs_one_label_per_sample(self, iris_data):
+        X, y = iris_data
+        model = SOM(grid_size=3, max_iter=50, random_state=0)
+        with pytest.raises(ValueError, match="fit"):
+            model.fit_label_map(y)
+        model.fit(X)
+        with pytest.raises(ValueError, match="150 samples"):
+            model.fit_label_map(y[:-1])
+        with pytest.raises(ValueError, match="shape"):
+            model.fit_label_map(y[:10], X[:10, :2])
+
+    @pytest.mark.parametrize("sigma, radius", [(0.0, 0), (1.0, 1), (2.5, 3)])
+    def test_sigma_is_the_first_neighbourhood_radius(self, iris_data, sigma, radius):
+        """The first step moves the units within ceil(sigma) grid steps of
+        the best matching unit and no other (sigma was ignored before)."""
+        X, _ = iris_data
+        model = SOM(grid_size=7, max_iter=1, sigma=sigma, random_state=0)
+        start = np.asarray(model._initialize_som(X.shape[1], 7, jax.random.PRNGKey(0)))
+        moved = np.any(np.asarray(model.fit(X).som_) != start, axis=2)
+        rows, cols = np.indices((7, 7))
+        assert any(
+            np.array_equal(moved, np.abs(rows - r) + np.abs(cols - c) <= radius)
+            for r in range(7) for c in range(7)
+        )
+
+    def test_grid_size_is_kept_as_given(self, iris_data):
+        """Without grid_size each fit sizes the grid for its data; the first
+        fit used to overwrite grid_size, so later fits kept its size."""
+        X, _ = iris_data
+        model = SOM(max_iter=20, random_state=0)
+        model.fit(X[:30])
+        assert model.grid_size is None and model.grid_size_ == 5
+        model.fit(X)
+        assert model.grid_size is None and model.grid_size_ == 7
+        assert model.som_.shape[:2] == (7, 7)
+
+    def test_sigma_must_not_be_negative(self, simple_data):
+        with pytest.raises(ValueError, match="sigma"):
+            SOM(grid_size=2, max_iter=5, sigma=-1.0).fit(simple_data)
+
+
 class TestNPC:
     """Test NPC supervised model."""
 

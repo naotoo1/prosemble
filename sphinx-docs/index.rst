@@ -8,9 +8,9 @@
      <h1>Prosemble</h1>
      <p class="pr-tagline">Interpretable prototype-based machine learning in JAX</p>
      <p class="pr-lead">
-       Classifiers, anomaly detectors and clustering models whose decisions
-       you can inspect: each one compares a sample with a few learned
-       prototypes. Over 130 models, compiled with JAX for CPU, GPU and TPU.
+       Python toolbox for research and application of prototype-based
+       machine learning methods and other interpretable models. Over 130
+       models, compiled with JAX for CPU, GPU and TPU.
      </p>
      <div class="pr-buttons">
        <a class="pr-primary" href="getting_started/index.html">Get started</a>

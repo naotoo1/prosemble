@@ -275,6 +275,21 @@ class TestNPC:
         accuracy = jnp.mean(y_pred == y)
         assert accuracy > 0.5
 
+    def test_fitting_again_uses_the_new_prototypes(self, iris_data):
+        """predict_proba and get_distance_space of an NPC fitted a second
+        time equal those of a new NPC (they used the first prototypes)."""
+        X, y = iris_data
+        X2 = X * 3.0 + 5.0
+        model = NPC(n_classes=3).fit(X, y)
+        model.predict_proba(X2)
+        model.get_distance_space(X2)
+        model.fit(X2, y)
+        fresh = NPC(n_classes=3).fit(X2, y)
+        for name in ("predict", "predict_proba", "get_distance_space"):
+            np.testing.assert_array_equal(
+                np.asarray(getattr(model, name)(X2)),
+                np.asarray(getattr(fresh, name)(X2)))
+
 
 class TestKNN:
     """Test KNN supervised model."""

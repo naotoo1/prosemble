@@ -6,16 +6,15 @@ with JIT compilation for high performance.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import chex
-from jax import jit, lax
+from jax import lax
 
 from prosemble.models.fcm import FCM
-from prosemble.models.base import FuzzyClusteringBase
+from prosemble.models.base import FuzzyClusteringBase, compiled_per_settings
 
 
 class IPCM2State(NamedTuple):
@@ -209,7 +208,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return U, T, centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma_phase0(
         self, X: chex.Array, U: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -229,7 +228,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma_phase1(
         self, X: chex.Array, U: chex.Array, T: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -252,7 +251,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_T(
         self, X: chex.Array, centroids: chex.Array, gamma: chex.Array
     ) -> chex.Array:
@@ -271,7 +270,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(
         self, X: chex.Array, centroids: chex.Array, gamma: chex.Array
     ) -> chex.Array:
@@ -305,7 +304,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(
         self, X: chex.Array, U: chex.Array, T: chex.Array
     ) -> chex.Array:
@@ -331,7 +330,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self, X: chex.Array, U: chex.Array, T: chex.Array,
         centroids: chex.Array, gamma: chex.Array
@@ -359,7 +358,7 @@ class IPCM2(FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: IPCM2State, X: chex.Array) -> IPCM2State:
         """Single IPCM2 iteration step."""
         # Update T

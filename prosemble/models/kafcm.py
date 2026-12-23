@@ -6,15 +6,13 @@ with JIT compilation for high performance.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import chex
-from jax import jit
 
 from prosemble.core.kernel import batch_gaussian_kernel
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 from prosemble.models.kfcm import KFCM
 
 
@@ -178,7 +176,7 @@ class KAFCM(ScanFitMixin, FuzzyClusteringBase):
         T = jnp.zeros((n_samples, self.n_clusters))
         return U, T, centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma(
         self, X: chex.Array, U: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -191,7 +189,7 @@ class KAFCM(ScanFitMixin, FuzzyClusteringBase):
         gamma = self.k * numerator / denominator
         return gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_T(
         self, X: chex.Array, centroids: chex.Array, gamma: chex.Array
     ) -> chex.Array:
@@ -203,7 +201,7 @@ class KAFCM(ScanFitMixin, FuzzyClusteringBase):
         T = jnp.exp(-ratio)
         return T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(self, X: chex.Array, centroids: chex.Array) -> chex.Array:
         """Update :math:`U` using kernel distance."""
         K = batch_gaussian_kernel(X, centroids, self.sigma)
@@ -222,7 +220,7 @@ class KAFCM(ScanFitMixin, FuzzyClusteringBase):
         U = U / jnp.sum(U, axis=1, keepdims=True)
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(
         self, X: chex.Array, U: chex.Array, T: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -236,7 +234,7 @@ class KAFCM(ScanFitMixin, FuzzyClusteringBase):
         centroids_new = numerator / denominator
         return centroids_new
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self, X: chex.Array, U: chex.Array, T: chex.Array,
         centroids: chex.Array, gamma: chex.Array
@@ -254,7 +252,7 @@ class KAFCM(ScanFitMixin, FuzzyClusteringBase):
         objective = term1 + term2
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: KAFCMState, X: chex.Array) -> tuple[KAFCMState, dict]:
         """Single iteration."""
         T_new = self._update_T(X, state.centroids, state.gamma)

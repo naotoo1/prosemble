@@ -242,6 +242,11 @@ class RiemannianRSLVQ(SoftAssignmentMixin, RiemannianSRNG):
         self.prototype_prior = bool(prototype_prior)
         self._prior = None
 
+    @property
+    def _compile_every_fit(self):
+        """The loss reads the prior, which is taken from the training data."""
+        return self._prior is not None
+
     def _squared_distances(self, params, X):
         prototypes = params['prototypes']
         X_m = self._reshape_to_manifold(X, X.shape[0])

@@ -6,15 +6,14 @@ using JAX with JIT compilation for high performance.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import chex
-from jax import jit, lax
+from jax import lax
 
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 
 
 class HCMState(NamedTuple):
@@ -208,7 +207,7 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _assign_labels(self, X: chex.Array, centroids: chex.Array) -> chex.Array:
         """Assign each data point to nearest centroid (hard assignment).
 
@@ -227,7 +226,7 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
 
         return labels
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_centroids(self, X: chex.Array, labels: chex.Array,
                           centroids: chex.Array) -> chex.Array:
         """Update centroids as mean of assigned points.
@@ -262,7 +261,7 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self, X: chex.Array, labels: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -292,7 +291,7 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(
         self, state: HCMState, X: chex.Array
     ) -> tuple[HCMState, dict]:

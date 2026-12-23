@@ -8,7 +8,7 @@
      <h1>Prosemble</h1>
      <p class="pr-tagline">Interpretable prototype-based machine learning in JAX</p>
      <p class="pr-lead">
-       Python toolbox for research and application of prototype-based
+       A Python toolbox for research and application of prototype-based
        machine learning methods and other interpretable models. Over 130
        models, compiled with JAX for CPU, GPU and TPU.
      </p>

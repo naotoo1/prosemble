@@ -834,6 +834,9 @@ Unreleased
   the first ``fit`` wrote its grid size into ``grid_size``, so later fits
   on more data kept the first size; ``grid_size`` now stays as given and
   the size used is ``grid_size_``.
+* :class:`NPC` fitted a second time went on using its first prototypes in
+  ``predict_proba`` and ``get_distance_space``; ``predict`` was right.
+  Both now use the new prototypes.
 
 **Documentation**
 

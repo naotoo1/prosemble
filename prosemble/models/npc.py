@@ -193,27 +193,32 @@ class NPC(InputCheckMixin):
         return exp_neg_x / jnp.sum(exp_neg_x)
 
     @partial(jit, static_argnums=(0,))
-    def _compute_distance_space(self, X: chex.Array) -> chex.Array:
+    def _compute_distance_space(self, X: chex.Array, prototypes: chex.Array) -> chex.Array:
         """
         Compute distance matrix to all prototypes
+
+        The prototypes are an argument, not read from ``self``: a compiled
+        function keeps what it reads from ``self``, so a model fitted again
+        would otherwise go on using its first prototypes.
 
         Parameters
         ----------
         X : array of shape (n_samples, n_features)
+        prototypes : array of shape (n_classes, n_features)
 
         Returns
         -------
         distances : array of shape (n_samples, n_classes)
             Euclidean distances to each prototype
         """
-        D_sq = batch_squared_euclidean(X, self.prototypes_)
+        D_sq = batch_squared_euclidean(X, prototypes)
         D = jnp.sqrt(jnp.maximum(D_sq, 1e-10))
         return D
 
     @partial(jit, static_argnums=(0,))
-    def _predict_proba(self, X: chex.Array) -> chex.Array:
+    def _predict_proba(self, X: chex.Array, prototypes: chex.Array) -> chex.Array:
         """Compute class probabilities using softmin"""
-        distances = self._compute_distance_space(X)
+        distances = self._compute_distance_space(X, prototypes)
 
         # Apply softmin to each sample
         probs = jax.vmap(self._softmin)(distances)
@@ -237,7 +242,7 @@ class NPC(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._predict_proba(X)
+        return self._predict_proba(X, self.prototypes_)
 
     def get_distance_space(self, X: chex.Array) -> chex.Array:
         """
@@ -257,4 +262,4 @@ class NPC(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._compute_distance_space(X)
+        return self._compute_distance_space(X, self.prototypes_)

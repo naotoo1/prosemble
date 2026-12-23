@@ -19,6 +19,50 @@ from prosemble.core.distance import batch_squared_euclidean
 from prosemble.core.input_checks import InputCheckMixin
 
 
+# The compiled functions take the training data and the settings as
+# arguments. Read from ``self`` inside a compiled function, they would be
+# kept from its first call, and a model fitted again, or given another
+# ``n_neighbors``, would go on predicting from the old ones.
+
+@partial(jit, static_argnums=(3,))
+def _nearest_labels(X, X_train, y_train, n_neighbors):
+    """Labels of the ``n_neighbors`` nearest training samples, (n, k)."""
+    def one(x):
+        D_sq = batch_squared_euclidean(x[None, :], X_train).squeeze(0)
+        return y_train[jnp.argsort(D_sq)[:n_neighbors]]
+    return jax.vmap(one)(X)
+
+
+def _mode(labels, n_neighbors):
+    """Most common label of one row and its share; a tie goes to the
+    smallest label."""
+    unique_labels, counts = jnp.unique(labels, return_counts=True, size=n_neighbors)
+    i = jnp.argmax(counts)
+    return unique_labels[i], counts[i] / labels.shape[0]
+
+
+@partial(jit, static_argnums=(3,))
+def _vote(X, X_train, y_train, n_neighbors):
+    """Predicted label and its share of the votes, for each sample."""
+    labels = _nearest_labels(X, X_train, y_train, n_neighbors)
+    return jax.vmap(lambda row: _mode(row, n_neighbors))(labels)
+
+
+@jit
+def _sorted_distances(X, X_train):
+    """Euclidean distances to all training samples, sorted per sample."""
+    D_sq = batch_squared_euclidean(X, X_train)
+    return jnp.sort(jnp.sqrt(jnp.maximum(D_sq, 1e-10)), axis=1)
+
+
+@partial(jit, static_argnums=(3, 4))
+def _class_shares(X, X_train, y_train, n_neighbors, n_classes):
+    """Share of the neighbours in each class 0..n_classes-1, (n, n_classes)."""
+    labels = _nearest_labels(X, X_train, y_train, n_neighbors)
+    votes = labels[:, :, None] == jnp.arange(n_classes)[None, None, :]
+    return jnp.sum(votes, axis=1) / n_neighbors
+
+
 class KNN(InputCheckMixin):
     """
     K-Nearest Neighbors (KNN) with JAX
@@ -71,80 +115,6 @@ class KNN(InputCheckMixin):
 
         return self
 
-    @partial(jit, static_argnums=(0,))
-    def _get_mode(self, labels: chex.Array) -> tuple[int, float]:
-        """
-        Get mode (most common label) and its probability
-
-        Parameters
-        ----------
-        labels : array of shape (k,)
-            Labels of k nearest neighbors
-
-        Returns
-        -------
-        mode_label : int
-            Most common label
-        probability : float
-            Frequency of mode label (count / k)
-        """
-        # Count occurrences of each label
-        # Since we don't know n_classes at JIT time, we'll use a different approach
-
-        # Get unique labels and their counts
-        unique_labels, counts = jnp.unique(labels, return_counts=True, size=self.n_neighbors)
-
-        # Find label with maximum count
-        max_count_idx = jnp.argmax(counts)
-        mode_label = unique_labels[max_count_idx]
-        max_count = counts[max_count_idx]
-
-        # Compute probability
-        probability = max_count / labels.shape[0]
-
-        return mode_label, probability
-
-    @partial(jit, static_argnums=(0,))
-    def _predict_one(self, x: chex.Array) -> tuple[int, float]:
-        """
-        Predict label and probability for a single sample
-
-        Parameters
-        ----------
-        x : array of shape (n_features,)
-            Test sample
-
-        Returns
-        -------
-        label : int
-            Predicted label
-        probability : float
-            Confidence of prediction
-        """
-        # Compute distances to all training samples
-        x_expanded = x[None, :]  # (1, n_features)
-        D_sq = batch_squared_euclidean(x_expanded, self.X_train_)  # (1, n_train)
-        D_sq = D_sq.squeeze(0)  # (n_train,)
-
-        # Find k nearest neighbors
-        k_nearest_indices = jnp.argsort(D_sq)[:self.n_neighbors]
-
-        # Get labels of k nearest neighbors
-        k_nearest_labels = self.y_train_[k_nearest_indices]
-
-        # Get mode and probability
-        label, probability = self._get_mode(k_nearest_labels)
-
-        return label, probability
-
-    @partial(jit, static_argnums=(0,))
-    def _predict_labels(self, X: chex.Array) -> chex.Array:
-        """Predict labels for multiple samples"""
-        # Vectorize over samples
-        predict_fn = lambda x: self._predict_one(x)[0]
-        labels = jax.vmap(predict_fn)(X)
-        return labels
-
     def predict(self, X: chex.Array) -> chex.Array:
         """
         Predict class labels for samples
@@ -163,15 +133,7 @@ class KNN(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._predict_labels(X)
-
-    @partial(jit, static_argnums=(0,))
-    def _get_probabilities(self, X: chex.Array) -> chex.Array:
-        """Get prediction probabilities for multiple samples"""
-        # Vectorize over samples
-        predict_fn = lambda x: self._predict_one(x)[1]
-        probabilities = jax.vmap(predict_fn)(X)
-        return probabilities
+        return _vote(X, self.X_train_, self.y_train_, self.n_neighbors)[0]
 
     def get_proba(self, X: chex.Array) -> chex.Array:
         """
@@ -191,23 +153,7 @@ class KNN(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._get_probabilities(X)
-
-    @partial(jit, static_argnums=(0,))
-    def _get_distance_space(self, X: chex.Array) -> chex.Array:
-        """
-        Get sorted distances to training samples
-
-        For each test sample, return sorted distances to all training samples
-        """
-        # Compute all distances
-        D_sq = batch_squared_euclidean(X, self.X_train_)  # (n_test, n_train)
-        D = jnp.sqrt(jnp.maximum(D_sq, 1e-10))
-
-        # Sort distances for each sample
-        D_sorted = jnp.sort(D, axis=1)
-
-        return D_sorted
+        return _vote(X, self.X_train_, self.y_train_, self.n_neighbors)[1]
 
     def distance_space(self, X: chex.Array) -> chex.Array:
         """
@@ -227,37 +173,7 @@ class KNN(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._get_distance_space(X)
-
-    @partial(jit, static_argnums=(0,))
-    def _predict_proba_full(self, X: chex.Array) -> chex.Array:
-        """
-        Predict class probabilities for all classes
-
-        For each sample, return probability distribution over all classes
-        based on k nearest neighbors.
-        """
-        def compute_proba_one(x):
-            # Compute distances
-            x_expanded = x[None, :]
-            D_sq = batch_squared_euclidean(x_expanded, self.X_train_)
-            D_sq = D_sq.squeeze(0)
-
-            # Find k nearest neighbors
-            k_nearest_indices = jnp.argsort(D_sq)[:self.n_neighbors]
-            k_nearest_labels = self.y_train_[k_nearest_indices]
-
-            # Count votes for each class
-            proba = jnp.zeros(self.n_classes_)
-
-            for class_idx in range(self.n_classes_):
-                count = jnp.sum(k_nearest_labels == class_idx)
-                proba = proba.at[class_idx].set(count / self.n_neighbors)
-
-            return proba
-
-        probas = jax.vmap(compute_proba_one)(X)
-        return probas
+        return _sorted_distances(X, self.X_train_)
 
     def predict_proba(self, X: chex.Array) -> chex.Array:
         """
@@ -277,4 +193,5 @@ class KNN(InputCheckMixin):
             raise ValueError("Model not fitted. Call fit() first.")
 
         X = jnp.asarray(X)
-        return self._predict_proba_full(X)
+        return _class_shares(X, self.X_train_, self.y_train_,
+                             self.n_neighbors, self.n_classes_)

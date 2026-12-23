@@ -60,7 +60,7 @@ jobs:
           uv pip install --system pytest pytest-xdist
           uv pip list --system
       - name: Run tests
-        run: pytest tests/ -n auto -x -q --tb=short
+        run: pytest tests/ -n auto -q --tb=short
 
   docs:
     name: Build documentation

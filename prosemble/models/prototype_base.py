@@ -2669,6 +2669,29 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         recent = objective_history[-patience:]
         return all(r >= best for r in recent)
 
+    #: The distance of the training step, as named in the message below
+    _training_distance = 'the squared Euclidean distance'
+
+    def _check_distance_fn(self):
+        """Report a ``distance_fn`` that the training does not use.
+
+        A warning, or a ValueError with ``strict_distance=True``.
+        """
+        if self.distance_fn is squared_euclidean_distance_matrix:
+            return
+        name = getattr(self.distance_fn, '__name__', None) or repr(self.distance_fn)
+        message = (
+            f"{type(self).__name__} trains with {self._training_distance}; "
+            f"distance_fn={name} is used only to assign samples afterwards "
+            "(predict, transform and export), so a sample can go to another "
+            "prototype than in training.")
+        if self.strict_distance:
+            raise ValueError(
+                message + " Leave distance_fn out, or set strict_distance=False.")
+        warnings.warn(
+            message + " strict_distance=True makes this an error.",
+            UserWarning, stacklevel=caller_stacklevel())
+
     def _get_quantizable_attrs(self) -> list[str]:
         """Return list of attr names for quantizable parameters."""
         attrs = []
@@ -2746,6 +2769,8 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
             'epsilon': self.epsilon,
             'random_seed': self.random_seed,
         }
+        if getattr(self, 'strict_distance', False):
+            params['strict_distance'] = True
         for name in self._all_hyperparams:
             val = getattr(self, name)
             params[name] = float(val) if hasattr(val, 'item') else val

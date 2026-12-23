@@ -161,6 +161,13 @@ Unreleased
 * ``plot_confusion_matrix``, ``plot_training_curves`` (training and
   validation loss per epoch) and ``plot_relevances`` (feature relevances as
   sorted bars for every model with a relevance vector or matrix).
+* ``strict_distance`` in KohonenSOM, HeskesSOM, NeuralGas and
+  GrowingNeuralGas, and in their kernel forms DKKohonenSOM, DKHeskesSOM and
+  DKNeuralGas. These models train with the squared Euclidean distance (the
+  kernel forms with the kernel distance) and use ``distance_fn`` only to
+  assign samples afterwards. ``fit`` now gives a warning when ``distance_fn``
+  is another function; with ``strict_distance=True`` it raises a ValueError.
+  Off by default; results are unchanged.
 * Restricted tangent distance (Saralajew and Villmann, 2016):
   ``subspace_bound`` on every model with a tangent subspace:
   :class:`GTLVQ`, :class:`STNG`, :class:`TCELVQ_NG`, :class:`OCGTLVQ`,

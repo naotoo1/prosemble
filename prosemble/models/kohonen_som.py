@@ -60,7 +60,11 @@ class KohonenSOM(UnsupervisedPrototypeModel):
     random_seed : int
         Random seed.
     distance_fn : callable, optional
-        Distance function.
+        Distance that ``predict``, ``transform`` and the exported model
+        assign samples with. Default: squared Euclidean, the distance of the
+        training. The training does not use another one: its update moves
+        the prototypes towards a mean, which belongs to the squared Euclidean
+        distance. ``fit`` gives a warning for another function.
     callbacks : list, optional
         Callback objects. Each is called with ``on_fit_start(model, X)``,
         with ``on_iteration_end(model, info)`` after every epoch and with
@@ -80,6 +84,9 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         If True, end with the prototypes of the lowest loss in
         ``loss_history_``, the prototypes the epoch started from, and keep
         that loss in ``best_loss_``. Default: False.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of the warning. Default: False.
     """
 
     def __init__(self, grid_height=10, grid_width=10,
@@ -87,7 +94,8 @@ class KohonenSOM(UnsupervisedPrototypeModel):
                  lr_init=0.5, lr_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False):
+                 patience=None, restore_best=False,
+                 strict_distance=False):
         n_prototypes = grid_height * grid_width
         super().__init__(
             n_prototypes=n_prototypes, max_iter=max_iter, lr=lr,
@@ -95,6 +103,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
             callbacks=callbacks, use_scan=use_scan, patience=patience,
             restore_best=restore_best,
         )
+        self.strict_distance = strict_distance
         self.grid_height = grid_height
         self.grid_width = grid_width
         self.sigma_init = sigma_init  # default: max(h, w) / 2
@@ -178,6 +187,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
 
     def fit(self, X):
         """Fit KohonenSOM."""
+        self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples = X.shape[0]
 

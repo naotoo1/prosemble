@@ -71,7 +71,11 @@ class NeuralGas(UnsupervisedPrototypeModel):
     random_seed : int
         Random seed.
     distance_fn : callable, optional
-        Distance function.
+        Distance that ``predict``, ``transform`` and the exported model
+        assign samples with. Default: squared Euclidean, the distance of the
+        training. The training does not use another one: its update moves
+        the prototypes towards a mean, which belongs to the squared Euclidean
+        distance. ``fit`` gives a warning for another function.
     callbacks : list, optional
         Callback objects. Each is called with ``on_fit_start(model, X)``,
         with ``on_iteration_end(model, info)`` after every epoch and with
@@ -100,6 +104,9 @@ class NeuralGas(UnsupervisedPrototypeModel):
         random order, each once. ``'batch'`` takes one step per epoch
         along the mean of the weighted differences of all samples, with
         the step size and the range decaying per epoch.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of the warning. Default: False.
 
     Attributes
     ----------
@@ -125,7 +132,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
                  lambda_init=None, lambda_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False, update='online'):
+                 patience=None, restore_best=False, update='online',
+                 strict_distance=False):
         if update not in ('batch', 'online'):
             raise ValueError(
                 f"update must be 'batch' or 'online', got {update!r}."
@@ -136,6 +144,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
             callbacks=callbacks, use_scan=use_scan, patience=patience,
             restore_best=restore_best,
         )
+        self.strict_distance = strict_distance
         self.lr_init = lr_init
         self.lr_final = lr_final
         self.lambda_init = lambda_init  # defaults to n_prototypes/2
@@ -271,6 +280,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
 
     def fit(self, X):
         """Fit Neural Gas."""
+        self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples = X.shape[0]
 

@@ -79,6 +79,11 @@ class DKKohonenSOM(KernelBandwidthMixin, KohonenSOM):
         If True, end with the prototypes of the lowest loss in
         ``loss_history_``, the prototypes the epoch started from, and keep
         that loss in ``best_loss_``. Default: False.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of a warning. The training uses
+        the kernel distance; ``distance_fn`` only assigns samples afterwards.
+        Default: False.
 
     References
     ----------
@@ -95,7 +100,8 @@ class DKKohonenSOM(KernelBandwidthMixin, KohonenSOM):
                  lr_init=0.5, lr_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False):
+                 patience=None, restore_best=False,
+                 strict_distance=False):
         super().__init__(
             grid_height=grid_height, grid_width=grid_width,
             sigma_init=sigma_init, sigma_final=sigma_final,
@@ -104,6 +110,7 @@ class DKKohonenSOM(KernelBandwidthMixin, KohonenSOM):
             random_seed=random_seed, distance_fn=distance_fn,
             callbacks=callbacks, use_scan=use_scan,
             patience=patience, restore_best=restore_best,
+            strict_distance=strict_distance,
         )
         self.kernel_sigma = self._check_kernel_sigma(kernel_sigma)
         self.kernel_sigma_ = None

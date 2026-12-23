@@ -178,10 +178,18 @@ class SO:
         return ortho & det_pos
 
     def project(self, R):
-        """Project to nearest rotation matrix via polar decomposition."""
-        U, P = jsl.polar(R)
-        U = U * jnp.sign(jnp.linalg.det(U))
-        return U
+        """Project to the nearest rotation matrix.
+
+        With the singular value decomposition :math:`R = U \\Sigma V^T`
+        the nearest orthogonal matrix in the Frobenius norm is
+        :math:`U V^T`. Where its determinant is -1, the nearest rotation is
+        :math:`U \\operatorname{diag}(1, \\dots, 1, -1) V^T`: the sign is
+        changed along the smallest singular value, where it costs least.
+        """
+        U, _, Vt = jnp.linalg.svd(R)
+        # the determinant is +-1; det and not its sign, which could be 0
+        sign = jnp.where(jnp.linalg.det(U @ Vt) < 0, -1.0, 1.0)
+        return U.at[:, -1].multiply(sign.astype(U.dtype)) @ Vt
 
     def injectivity_radius(self, R):
         """Injectivity radius of SO(n) is :math:`\\pi`."""
@@ -439,7 +447,7 @@ class Grassmannian:
 # HyperbolicPoincare(d) — Poincaré Ball Model of Hyperbolic Space
 # ---------------------------------------------------------------------------
 
-def _mobius_add(x, y, eps=1e-7):
+def _mobius_add(x, y):
     """Möbius addition in the Poincaré ball.
 
     .. math::
@@ -447,6 +455,11 @@ def _mobius_add(x, y, eps=1e-7):
         x \\oplus y = \\frac{(1 + 2\\langle x, y\\rangle + \\|y\\|^2) x
                            + (1 - \\|x\\|^2) y}
                           {1 + 2\\langle x, y\\rangle + \\|x\\|^2 \\|y\\|^2}
+
+    With :math:`s = x + y` the numerator is :math:`\\|s\\|^2 x +
+    (1 - \\|x\\|^2) s` and the denominator :math:`(1 - \\|x\\|^2)
+    (1 - \\|y\\|^2) + \\|s\\|^2`. In this form no large terms cancel when
+    :math:`y` is close to :math:`-x` near the boundary.
 
     Parameters
     ----------
@@ -458,15 +471,16 @@ def _mobius_add(x, y, eps=1e-7):
     """
     x_sq = jnp.sum(x ** 2)
     y_sq = jnp.sum(y ** 2)
-    xy = jnp.sum(x * y)
-    num = (1.0 + 2.0 * xy + y_sq) * x + (1.0 - x_sq) * y
-    denom = 1.0 + 2.0 * xy + x_sq * y_sq
-    # denom >= (1 - |x||y|)^2 > 0 inside the ball. Guard only against
-    # underflow: adding eps instead would give x (+) 0 = x / (1 + eps).
-    return num / jnp.maximum(denom, eps)
+    s = x + y
+    s_sq = jnp.sum(s ** 2)
+    num = s_sq * x + (1.0 - x_sq) * s
+    denom = (1.0 - x_sq) * (1.0 - y_sq) + s_sq
+    # positive inside the ball; the bound only keeps two opposite points
+    # on the boundary from dividing by zero
+    return num / jnp.maximum(denom, jnp.finfo(denom.dtype).tiny)
 
 
-def _conformal_factor(x, eps=1e-7):
+def _conformal_factor(x):
     """Conformal factor :math:`\\lambda_x = 2 / (1 - \\|x\\|^2)`.
 
     Parameters
@@ -477,7 +491,9 @@ def _conformal_factor(x, eps=1e-7):
     -------
     scalar
     """
-    return 2.0 / jnp.maximum(1.0 - jnp.sum(x ** 2), eps)
+    gap = 1.0 - jnp.sum(x ** 2)
+    # the bound is the resolution of the numbers next to 1
+    return 2.0 / jnp.maximum(gap, jnp.finfo(gap.dtype).eps)
 
 
 class HyperbolicPoincare:
@@ -496,7 +512,7 @@ class HyperbolicPoincare:
     d : int
         Dimension of the hyperbolic space.
     eps : float
-        Numerical safety margin for boundary clamping.
+        Distance to the boundary that ``project`` and ``random_point`` keep.
     """
 
     def __init__(self, d: int, eps: float = 1e-5):
@@ -541,16 +557,27 @@ class HyperbolicPoincare:
             \\text{Log}_x(y) = \\frac{2}{\\lambda_x}
             \\operatorname{arctanh}(\\|-x \\oplus y\\|)
             \\frac{-x \\oplus y}{\\|-x \\oplus y\\|}
+
+        For :math:`r = \\|-x \\oplus y\\|` close to 1, that is for points
+        far apart, :math:`r` rounds to 1. There the arctanh is computed as
+        :math:`\\log(1 + r) - \\tfrac12 \\log(1 - r^2)` with
+        :math:`1 - r^2 = (1 - \\|x\\|^2)(1 - \\|y\\|^2) / D`, where
+        :math:`D` is the denominator of :math:`-x \\oplus y`. The gradient
+        is finite everywhere inside the ball.
         """
-        neg_x = -x
-        add_result = _mobius_add(neg_x, y, eps=self.eps)
-        norm = jnp.linalg.norm(add_result)
-        norm_safe = jnp.maximum(norm, 1e-10)
-        # arctanh is only defined for |z| < 1, clamp
-        norm_clamped = jnp.minimum(norm, 1.0 - 1e-7)
-        lam_x = _conformal_factor(x, eps=self.eps)
-        scale = (2.0 / lam_x) * jnp.arctanh(norm_clamped)
-        return scale * add_result / norm_safe
+        tiny = jnp.finfo(jnp.result_type(x, y)).tiny
+        m = _mobius_add(-x, y)
+        # a plain norm has the gradient 0/0 at zero
+        r = jnp.sqrt(jnp.sum(m ** 2) + 1e-16)
+        gaps = (1.0 - jnp.sum(x ** 2)) * (1.0 - jnp.sum(y ** 2))
+        one_minus_r_sq = jnp.maximum(
+            gaps / jnp.maximum(gaps + jnp.sum((y - x) ** 2), tiny), tiny)
+        arctanh = jnp.where(
+            r < 0.5, jnp.arctanh(jnp.minimum(r, 0.5)),
+            jnp.log1p(r) - 0.5 * jnp.log(one_minus_r_sq))
+        # arctanh(r) / r -> 1 as r -> 0
+        ratio = jnp.where(r > 1e-7, arctanh / r, 1.0)
+        return 2.0 / _conformal_factor(x) * ratio * m
 
     def exp_map(self, x, v):
         """Exponential map: move from x along tangent vector v.
@@ -563,10 +590,10 @@ class HyperbolicPoincare:
         """
         v_norm = jnp.linalg.norm(v)
         v_norm_safe = jnp.maximum(v_norm, 1e-10)
-        lam_x = _conformal_factor(x, eps=self.eps)
+        lam_x = _conformal_factor(x)
         direction = v / v_norm_safe
         t = jnp.tanh(lam_x * v_norm / 2.0) * direction
-        return _mobius_add(x, t, eps=self.eps)
+        return _mobius_add(x, t)
 
     def random_point(self, key):
         """Generate a random point uniformly in the Poincaré ball.
@@ -612,12 +639,12 @@ class HyperbolicPoincare:
         in the orthonormal frame :math:`c \\mapsto c / \\lambda_x` are
         :math:`G / \\lambda_x`.
         """
-        return egrad / _conformal_factor(x, eps=self.eps)
+        return egrad / _conformal_factor(x)
 
     def frame_to_tangent(self, x, coords):
         """Tangent vector at x with the given orthonormal coordinates."""
-        return coords / _conformal_factor(x, eps=self.eps)
+        return coords / _conformal_factor(x)
 
     def tangent_norm(self, x, v):
         """Riemannian norm :math:`\\lambda_x \\|v\\|` of a tangent vector."""
-        return _conformal_factor(x, eps=self.eps) * jnp.sqrt(jnp.sum(v ** 2))
+        return _conformal_factor(x) * jnp.sqrt(jnp.sum(v ** 2))

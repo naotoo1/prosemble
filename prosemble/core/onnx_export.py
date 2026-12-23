@@ -1357,13 +1357,13 @@ def _riemannian_gr_tangent_onnx(X_name, proto_name, n, k):
     return nodes, extra_initializers, 'tangent_gr'
 
 
-def _poincare_constants(prototypes, eps):
+def _poincare_constants(prototypes):
     """Squared norms and conformal factors of the prototypes, in float32
     as the model computes them."""
     w = np.asarray(prototypes, dtype=np.float32)
     w_sq = np.sum(w ** 2, axis=1, dtype=np.float32)
     lam = (np.float32(2.0)
-           / np.maximum(np.float32(1.0) - w_sq, np.float32(eps))).astype(np.float32)
+           / np.maximum(np.float32(1.0) - w_sq, np.finfo(np.float32).eps)).astype(np.float32)
     return w_sq.astype(np.float32), lam
 
 
@@ -1433,15 +1433,19 @@ def _poincare_distance_onnx(X_name, proto_name, prototypes):
     return nodes, inits, 'distances_pd'
 
 
-def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
+def _poincare_tangent_onnx(X_name, prototypes, frame=False):
     r"""Tangent vectors at the prototypes in the Poincare ball.
 
-    As ``_hyperbolic_log_map_diff``::
+    As ``HyperbolicPoincare.log_map``::
 
-        m     = (-w) (+) x                         Mobius addition
+        s     = x - w
+        gaps  = (1 - ||w||^2) (1 - ||x||^2)
+        D     = gaps + ||s||^2
+        m     = (-w) (+) x = ((1 - ||w||^2) s - ||s||^2 w) / D
         r     = sqrt(||m||^2 + 1e-16)
-        Log_w(x) = (2 / lambda_w) c m,   c = arctanh(min(r, 1 - 1e-7)) / r
-                                         (c = 1 where r <= 1e-7)
+        a     = arctanh(r)                          r < 1/2
+                log(1 + r) - log(gaps / D) / 2      otherwise
+        Log_w(x) = (2 / lambda_w) c m,   c = a / r  (1 where r <= 1e-7)
 
     With ``frame=True`` the output is multiplied by ``lambda_w``, the
     coordinates in the orthonormal frame (``_tangent_coordinates``).
@@ -1452,37 +1456,48 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
 
     w = np.asarray(prototypes, dtype=np.float32)
     p, d = w.shape
-    w_sq, lam = _poincare_constants(w, eps)
+    w_sq, lam = _poincare_constants(w)
     two_over_lam = (np.float32(2.0) / lam).astype(np.float32)
     nodes = [
-        # <-w, x> -> (batch, p)
-        oh.make_node('MatMul', [X_name, '_pt_neg_wt'], ['_pt_xy']),
         oh.make_node('Mul', [X_name, X_name], ['_pt_x2']),
         oh.make_node('ReduceSum', ['_pt_x2', '_pt_axis1'], ['_pt_x_sq'],
                      keepdims=1),
-        oh.make_node('Mul', ['_pt_xy', '_pt_two'], ['_pt_2xy']),
-        oh.make_node('Add', ['_pt_one', '_pt_2xy'], ['_pt_1_2xy']),
-        # numerator: (1 + 2<a,x> + |x|^2) a + (1 - |a|^2) x, with a = -w
-        oh.make_node('Add', ['_pt_1_2xy', '_pt_x_sq'], ['_pt_coef_a']),
-        oh.make_node('Unsqueeze', ['_pt_coef_a', '_pt_axis2'], ['_pt_coef_a3']),
-        oh.make_node('Mul', ['_pt_coef_a3', '_pt_neg_w3'], ['_pt_term_a']),
+        oh.make_node('Sub', ['_pt_one', '_pt_x_sq'], ['_pt_x_gap']),
+        # s = x - w: (batch, p, d)
         oh.make_node('Unsqueeze', [X_name, '_pt_axis1'], ['_pt_x3']),
-        oh.make_node('Mul', ['_pt_x3', '_pt_w_gap3'], ['_pt_term_x']),
-        oh.make_node('Add', ['_pt_term_a', '_pt_term_x'], ['_pt_num']),
-        # denominator: max(1 + 2<a,x> + |a|^2 |x|^2, eps)
-        oh.make_node('Mul', ['_pt_x_sq', '_pt_w_sq'], ['_pt_sq_prod']),
-        oh.make_node('Add', ['_pt_1_2xy', '_pt_sq_prod'], ['_pt_den_raw']),
-        oh.make_node('Max', ['_pt_den_raw', '_pt_eps'], ['_pt_den']),
+        oh.make_node('Add', ['_pt_x3', '_pt_neg_w3'], ['_pt_s']),
+        oh.make_node('Mul', ['_pt_s', '_pt_s'], ['_pt_s2']),
+        oh.make_node('ReduceSum', ['_pt_s2', '_pt_axis2'], ['_pt_s_sq3'],
+                     keepdims=1),
+        # numerator: |s|^2 (-w) + (1 - |w|^2) s
+        oh.make_node('Mul', ['_pt_s_sq3', '_pt_neg_w3'], ['_pt_term_a']),
+        oh.make_node('Mul', ['_pt_s', '_pt_w_gap3'], ['_pt_term_s']),
+        oh.make_node('Add', ['_pt_term_a', '_pt_term_s'], ['_pt_num']),
+        # denominator: gaps + |s|^2, and 1 - r^2 = gaps / denominator
+        oh.make_node('Mul', ['_pt_x_gap', '_pt_w_gap'], ['_pt_gaps']),
+        oh.make_node('Squeeze', ['_pt_s_sq3', '_pt_axis2'], ['_pt_s_sq']),
+        oh.make_node('Add', ['_pt_gaps', '_pt_s_sq'], ['_pt_den_raw']),
+        oh.make_node('Max', ['_pt_den_raw', '_pt_tiny'], ['_pt_den']),
         oh.make_node('Unsqueeze', ['_pt_den', '_pt_axis2'], ['_pt_den3']),
         oh.make_node('Div', ['_pt_num', '_pt_den3'], ['_pt_m']),
+        oh.make_node('Div', ['_pt_gaps', '_pt_den'], ['_pt_1_r2_raw']),
+        oh.make_node('Max', ['_pt_1_r2_raw', '_pt_tiny'], ['_pt_1_r2']),
         # r and the arctanh factor
         oh.make_node('Mul', ['_pt_m', '_pt_m'], ['_pt_m2']),
         oh.make_node('ReduceSum', ['_pt_m2', '_pt_axis2'], ['_pt_m_sq'],
                      keepdims=0),
         oh.make_node('Add', ['_pt_m_sq', '_pt_tiny_sq'], ['_pt_r_sq']),
         oh.make_node('Sqrt', ['_pt_r_sq'], ['_pt_r']),
-        oh.make_node('Min', ['_pt_r', '_pt_r_max'], ['_pt_r_clamped']),
-        oh.make_node('Atanh', ['_pt_r_clamped'], ['_pt_atanh']),
+        oh.make_node('Min', ['_pt_r', '_pt_half'], ['_pt_r_clamped']),
+        oh.make_node('Atanh', ['_pt_r_clamped'], ['_pt_atanh_near']),
+        oh.make_node('Add', ['_pt_one', '_pt_r'], ['_pt_1_r']),
+        oh.make_node('Log', ['_pt_1_r'], ['_pt_log_1_r']),
+        oh.make_node('Log', ['_pt_1_r2'], ['_pt_log_1_r2']),
+        oh.make_node('Mul', ['_pt_log_1_r2', '_pt_half'], ['_pt_half_log']),
+        oh.make_node('Sub', ['_pt_log_1_r', '_pt_half_log'], ['_pt_atanh_far']),
+        oh.make_node('Less', ['_pt_r', '_pt_half'], ['_pt_near']),
+        oh.make_node('Where', ['_pt_near', '_pt_atanh_near', '_pt_atanh_far'],
+                     ['_pt_atanh']),
         oh.make_node('Div', ['_pt_atanh', '_pt_r'], ['_pt_ratio']),
         oh.make_node('Greater', ['_pt_r', '_pt_r_min'], ['_pt_r_big']),
         oh.make_node('Where', ['_pt_r_big', '_pt_ratio', '_pt_one'],
@@ -1497,11 +1512,10 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
         out = '_pt_coords'
     nodes.append(oh.make_node('Transpose', [out], ['tangent_pc'], perm=[1, 0, 2]))
     inits = [
-        oh.make_tensor('_pt_neg_wt', TensorProto.FLOAT, [d, p],
-                       (-w).T.flatten().tolist()),
         oh.make_tensor('_pt_neg_w3', TensorProto.FLOAT, [1, p, d],
                        (-w).flatten().tolist()),
-        oh.make_tensor('_pt_w_sq', TensorProto.FLOAT, [p], w_sq.tolist()),
+        oh.make_tensor('_pt_w_gap', TensorProto.FLOAT, [p],
+                       (np.float32(1.0) - w_sq).astype(np.float32).tolist()),
         oh.make_tensor('_pt_w_gap3', TensorProto.FLOAT, [1, p, 1],
                        (np.float32(1.0) - w_sq).astype(np.float32).tolist()),
         oh.make_tensor('_pt_two_over_lam', TensorProto.FLOAT, [p],
@@ -1510,11 +1524,10 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
         oh.make_tensor('_pt_axis1', TensorProto.INT64, [1], [1]),
         oh.make_tensor('_pt_axis2', TensorProto.INT64, [1], [2]),
         oh.make_tensor('_pt_one', TensorProto.FLOAT, [], [1.0]),
-        oh.make_tensor('_pt_two', TensorProto.FLOAT, [], [2.0]),
-        oh.make_tensor('_pt_eps', TensorProto.FLOAT, [], [float(np.float32(eps))]),
+        oh.make_tensor('_pt_half', TensorProto.FLOAT, [], [0.5]),
+        oh.make_tensor('_pt_tiny', TensorProto.FLOAT, [],
+                       [float(np.finfo(np.float32).tiny)]),
         oh.make_tensor('_pt_tiny_sq', TensorProto.FLOAT, [], [1e-16]),
-        oh.make_tensor('_pt_r_max', TensorProto.FLOAT, [],
-                       [float(np.float32(1.0 - 1e-7))]),
         oh.make_tensor('_pt_r_min', TensorProto.FLOAT, [], [1e-7]),
     ]
     return nodes, inits, 'tangent_pc'
@@ -1952,7 +1965,7 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path,
             )
         else:  # Poincare ball, where the log map is exact either way
             tang_nodes, tang_inits, tangent_out = _poincare_tangent_onnx(
-                'X', prototypes, manifold.eps, frame=frame,
+                'X', prototypes, frame=frame,
             )
         all_nodes.extend(tang_nodes)
         initializers.extend(tang_inits)

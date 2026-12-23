@@ -16,7 +16,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel, SupervisedState
-from prosemble.core.manifolds import SO, SPD, Grassmannian, HyperbolicPoincare
+from prosemble.core.manifolds import (
+    SO, SPD, Grassmannian, HyperbolicPoincare, _conformal_factor,
+)
 from prosemble.core.protocols import Manifold
 from prosemble.core.losses import glvq_mu
 from prosemble.core.riemannian_optim import (
@@ -346,6 +348,8 @@ def _hyperbolic_log_map_diff(x, y, eps=1e-5):
     where :math:`\\lambda_x = 2 / (1 - \\|x\\|^2)` is the conformal factor
     and :math:`\\oplus` is Mobius addition.
 
+    This is :meth:`HyperbolicPoincare.log_map`.
+
     Parameters
     ----------
     x : array of shape (d,)
@@ -353,25 +357,14 @@ def _hyperbolic_log_map_diff(x, y, eps=1e-5):
     y : array of shape (d,)
         Target point in the Poincare ball.
     eps : float
-        Numerical stability constant.
+        Not used; kept so that earlier calls keep working.
 
     Returns
     -------
     array of shape (d,)
         Tangent vector at x pointing toward y.
     """
-    from prosemble.core.manifolds import _mobius_add, _conformal_factor
-    neg_x = -x
-    add_result = _mobius_add(neg_x, y, eps=eps)
-    # Gradient-safe norm: jnp.linalg.norm has 0/0 gradient at zero
-    norm_sq = jnp.sum(add_result ** 2)
-    norm = jnp.sqrt(norm_sq + 1e-16)
-    # Clamp norm for arctanh domain (-1, 1)
-    norm_clamped = jnp.minimum(norm, 1.0 - 1e-7)
-    lam_x = _conformal_factor(x, eps=eps)
-    # arctanh(t)/t → 1 as t → 0; use this limit to avoid 0/0 gradient
-    coeff = jnp.where(norm > 1e-7, jnp.arctanh(norm_clamped) / norm, 1.0)
-    return (2.0 / lam_x) * coeff * add_result
+    return HyperbolicPoincare(x.shape[-1]).log_map(x, y)
 
 
 #: Accepted values of the ``log_map`` option of the tangent-space models.
@@ -411,7 +404,7 @@ def _tangent_vector(manifold, w, x, log_map='exact'):
             return _grassmannian_log_map_exact(w, x)
         return _grassmannian_log_map_diff(w, x)
     elif isinstance(manifold, HyperbolicPoincare):
-        return _hyperbolic_log_map_diff(w, x, eps=manifold.eps)
+        return _hyperbolic_log_map_diff(w, x)
     return manifold.log_map(w, x)
 
 
@@ -434,8 +427,7 @@ def _tangent_coordinates(manifold, w, x, log_map='exact'):
     if isinstance(manifold, SO):
         return (w.T @ xi) / jnp.sqrt(2.0)
     if isinstance(manifold, HyperbolicPoincare):
-        from prosemble.core.manifolds import _conformal_factor
-        return _conformal_factor(w, eps=manifold.eps) * xi
+        return _conformal_factor(w) * xi
     return xi
 
 

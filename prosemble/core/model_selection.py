@@ -787,10 +787,24 @@ class GridSearchCV:
                     f"{params} -> {mean_score:.4f} +/- {std_score:.4f}"
                 )
 
-        # Rank by mean score (descending)
+        # Rank by mean score (descending). NaN compares as neither larger
+        # nor smaller and would leave the list unsorted: such settings
+        # come last.
+        without_score = [r['params'] for r in all_results
+                         if math.isnan(r['mean_score'])]
+        if len(without_score) == len(all_results):
+            raise ValueError(
+                "The score of every parameter setting is NaN, so none can be "
+                "chosen. Check the scoring function.")
+        if without_score:
+            warnings.warn(
+                f"The score of {len(without_score)} of {len(all_results)} "
+                f"parameter settings is NaN; they are ranked last. The first "
+                f"is {without_score[0]}.", RuntimeWarning, stacklevel=2)
         sorted_indices = sorted(
             range(len(all_results)),
-            key=lambda i: all_results[i]['mean_score'],
+            key=lambda i: (not math.isnan(all_results[i]['mean_score']),
+                           all_results[i]['mean_score']),
             reverse=True,
         )
         ranks = [0] * len(all_results)

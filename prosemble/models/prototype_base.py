@@ -189,6 +189,24 @@ def _noisy_sgd(optax, lr, seed):
         return optax.noisy_sgd(lr, seed=seed)
 
 
+#: The named learning rate schedules and the keywords each takes in
+#: ``lr_scheduler_kwargs``. ``gamma`` is another name of ``decay_rate``.
+_SCHEDULE_KEYWORDS = {
+    'exponential_decay': ('decay_rate', 'gamma', 'transition_steps'),
+    'cosine_decay': ('decay_steps',),
+    'warmup_cosine_decay': (
+        'init_value', 'peak_value', 'warmup_steps', 'decay_steps', 'end_value'),
+    'warmup_exponential_decay': (
+        'init_value', 'peak_value', 'warmup_steps', 'transition_steps',
+        'decay_rate', 'gamma'),
+    'warmup_constant': ('init_value', 'peak_value', 'warmup_steps'),
+    'polynomial': ('end_value', 'power', 'transition_steps'),
+    'linear': ('end_value', 'transition_steps'),
+    'piecewise_constant': ('boundaries_and_scales',),
+    'sgdr': ('cosine_kwargs',),
+}
+
+
 # --- Divergence guard for the training loops ---
 
 def _all_finite(tree):
@@ -218,9 +236,13 @@ class _DivergenceGuard:
 
     def check(self, loss, params, new_params):
         loss = float(loss)
-        if math.isfinite(loss) and loss < self.best_loss:
+        update_ok = bool(_all_finite_jit(new_params))
+        # In mini-batch training ``params`` are the parameters after the
+        # epoch, whose mean loss can be finite when they are not.
+        params_ok = update_ok or params is not new_params
+        if math.isfinite(loss) and loss < self.best_loss and params_ok:
             self.best_loss, self.best_params = loss, params
-        self.diverged = not (math.isfinite(loss) and bool(_all_finite_jit(new_params)))
+        self.diverged = not (math.isfinite(loss) and update_ok)
         return self.diverged
 
 
@@ -750,6 +772,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         import optax
         lr = self.lr
         steps = self.max_iter if steps is None else steps
+        accepted = _SCHEDULE_KEYWORDS.get(name, tuple(kw))
+        unknown = sorted(set(kw) - set(accepted))
+        if unknown:
+            raise ValueError(
+                f"lr_scheduler_kwargs of '{name}' does not take "
+                f"{', '.join(map(repr, unknown))}. It takes: "
+                f"{', '.join(accepted)}.")
         if name == 'exponential_decay':
             return optax.exponential_decay(
                 init_value=lr,
@@ -810,13 +839,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 ]),
             )
         else:
-            valid = [
-                'exponential_decay', 'cosine_decay', 'warmup_cosine_decay',
-                'warmup_exponential_decay', 'warmup_constant', 'polynomial',
-                'linear', 'piecewise_constant', 'sgdr',
-            ]
             raise ValueError(
-                f"Unknown scheduler '{name}'. Options: {', '.join(valid)}, "
+                f"Unknown scheduler '{name}'. Options: "
+                f"{', '.join(_SCHEDULE_KEYWORDS)}, "
                 "or pass a custom optax.Schedule."
             )
 
@@ -1524,7 +1549,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """Perform a single gradient update on the given data.
 
         For incremental/online learning. The model must already be fitted
-        via ``fit()``. Optimizer state is preserved across calls.
+        via ``fit()``. Optimizer state is preserved across calls. An update
+        that is not finite is not applied: the model stays as it was and a
+        ``RuntimeWarning`` is given.
 
         Parameters
         ----------
@@ -1567,11 +1594,19 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         # Single gradient step
         loss, grads = self._value_and_grad_fn(params, X, y, proto_labels)
-        updates, self._opt_state = self._opt_update(
+        updates, opt_state = self._opt_update(
             grads, self._opt_state, params, loss, X, y, proto_labels)
+        new_params = self._settled(optax.apply_updates(params, updates))
         self._saved_opt_leaves = None
-        params = optax.apply_updates(params, updates)
-        params = self._settled(params)
+        if math.isfinite(float(loss)) and bool(_all_finite_jit(new_params)):
+            params, self._opt_state = new_params, opt_state
+        else:
+            warnings.warn(
+                f'{type(self).__name__}: the loss or the update of this '
+                'partial_fit is not finite; the model is unchanged. A '
+                'smaller lr usually avoids this.',
+                RuntimeWarning, stacklevel=2)
+            return self
 
         # Store updated params
         self._store_results(
@@ -2044,6 +2079,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 y_shuffled = y[perm]
 
             epoch_losses = []
+            state_before = opt_state
             for start in range(0, n_samples, batch_size):
                 end = min(start + batch_size, n_samples)
                 X_batch = X_shuffled[start:end]
@@ -2066,6 +2102,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
             avg_loss = sum(epoch_losses) / len(epoch_losses)
             if guard.check(avg_loss, params, params):
+                # the moments of a non-finite gradient are not finite either
+                opt_state = state_before
                 break
             loss_history.append(avg_loss)
 

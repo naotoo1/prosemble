@@ -51,7 +51,11 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
     random_seed : int
         Random seed.
     distance_fn : callable, optional
-        Distance function.
+        Distance that ``predict``, ``transform`` and the exported model
+        assign samples with. Default: squared Euclidean, the distance of the
+        training. The training does not use another one: its update moves
+        the prototypes towards a mean, which belongs to the squared Euclidean
+        distance. ``fit`` gives a warning for another function.
     callbacks : list, optional
         Callback objects. Each is called with ``on_fit_start(model, X)``,
         with ``on_iteration_end(model, info)`` after every epoch and with
@@ -70,19 +74,24 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
         nodes) as it was after the epoch of the lowest mean error in
         ``loss_history_``, and keep that error in ``best_loss_``.
         Default: False.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of the warning. Default: False.
     """
 
     def __init__(self, max_nodes=100, lr_winner=0.1, lr_neighbor=0.01,
                  max_age=50, insert_interval=100, error_decay=0.995,
                  n_prototypes=2, max_iter=100, lr=0.01, epsilon=1e-6,
                  random_seed=42, distance_fn=None, callbacks=None,
-                 use_scan=True, patience=None, restore_best=False):
+                 use_scan=True, patience=None, restore_best=False,
+                 strict_distance=False):
         super().__init__(
             n_prototypes=n_prototypes, max_iter=max_iter, lr=lr,
             epsilon=epsilon, random_seed=random_seed, distance_fn=distance_fn,
             callbacks=callbacks, use_scan=use_scan, patience=patience,
             restore_best=restore_best,
         )
+        self.strict_distance = strict_distance
         self.max_nodes = max_nodes
         self.lr_winner = lr_winner
         self.lr_neighbor = lr_neighbor
@@ -96,6 +105,7 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
 
     def fit(self, X):
         """Fit Growing Neural Gas."""
+        self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples, n_features = X.shape
 

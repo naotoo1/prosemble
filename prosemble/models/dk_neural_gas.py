@@ -103,6 +103,11 @@ class DKNeuralGas(KernelBandwidthMixin, NeuralGas):
     update : {'online', 'batch'}
         One prototype update per sample (default) or one step per epoch,
         see :class:`NeuralGas`.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of a warning. The training uses
+        the kernel distance; ``distance_fn`` only assigns samples afterwards.
+        Default: False.
 
     References
     ----------
@@ -118,7 +123,8 @@ class DKNeuralGas(KernelBandwidthMixin, NeuralGas):
                  lr_final=0.01, lambda_init=None, lambda_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False, update='online'):
+                 patience=None, restore_best=False, update='online',
+                 strict_distance=False):
         super().__init__(
             n_prototypes=n_prototypes, lr_init=lr_init, lr_final=lr_final,
             lambda_init=lambda_init, lambda_final=lambda_final,
@@ -126,6 +132,7 @@ class DKNeuralGas(KernelBandwidthMixin, NeuralGas):
             random_seed=random_seed, distance_fn=distance_fn,
             callbacks=callbacks, use_scan=use_scan,
             patience=patience, restore_best=restore_best, update=update,
+            strict_distance=strict_distance,
         )
         self.kernel_sigma = self._check_kernel_sigma(kernel_sigma)
         self.kernel_sigma_ = None

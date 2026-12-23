@@ -22,6 +22,7 @@ class KernelBandwidthMixin:
     """The setting ``kernel_sigma`` and the bandwidth it gives in ``fit``."""
 
     _fitted_array_names = ('kernel_sigma_',)
+    _training_distance = 'the Gaussian kernel distance'
 
     @staticmethod
     def _check_kernel_sigma(kernel_sigma):

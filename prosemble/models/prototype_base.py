@@ -2707,6 +2707,18 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         for cb in self._callbacks:
             cb.on_fit_end(self, info)
 
+    def _trace_key(self):
+        """The settings a compiled training loop was built with.
+
+        The loops are compiled per object and read the settings while they
+        are traced. They take this key as a static argument, so a setting
+        changed with ``set_params`` compiles the loop again.
+        """
+        return tuple(
+            (name, value.item() if hasattr(value, 'item') else value)
+            for name, value in sorted(self._get_hyperparams().items())
+        )
+
     def _python_loop_needed(self):
         """True when training has to run one epoch at a time in Python.
 

@@ -409,6 +409,8 @@ Unreleased
   went on with the learning rate, ``epsilon``, ``max_iter`` and margin of
   the first fit. Cross-validation and grid search were not affected,
   because they train copies.
+* The same held for NeuralGas, KohonenSOM, HeskesSOM and their kernel
+  forms, which went on with every setting of the first fit.
 * ``confusion_matrix_jax`` raises an error for labels that are not integers
   in ``[0, n_classes)``. It used to return a matrix of zeros for such
   labels, for example for the classes 5, 7 and 9, without any notice.
@@ -756,6 +758,13 @@ Unreleased
   distortion changed by less than 3 % in all nine settings tried; with
   points far outside the data added to the training set, a tenth of its
   size, it was lower in all nine.
+* The default ``kernel_sigma`` of DKNeuralGas, DKHeskesSOM and
+  DKKohonenSOM is ``'median'``, the median distance between the training
+  samples; it was 1.0 whatever the data. For 20 standardised features a
+  sample then weighs about :math:`e^{-20}` in the step of a prototype,
+  and most prototypes of DKNeuralGas and DKHeskesSOM stayed on the samples
+  they started from. ``kernel_sigma=1.0`` gives the former bandwidth;
+  ``kernel_sigma_`` holds the value used.
 * ``ema_decay``: the running average started at the initial parameters,
   so the fitted model kept the weight ``ema_decay ** t`` on the untrained
   start after ``t`` updates (0.905 at a decay of 0.999 and 100 epochs).

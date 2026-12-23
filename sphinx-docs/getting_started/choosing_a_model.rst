@@ -727,7 +727,7 @@ prototypes stay related.
      - As NeuralGas, for points of a manifold. Takes the points
        unflattened; ``adjacency_`` holds the learned graph.
    * - :class:`DKNeuralGas`
-     - As NeuralGas, with a Gaussian kernel of fixed width
+     - As NeuralGas, with a Gaussian kernel of one width
        ``kernel_sigma``, so samples far from a prototype hardly move it.
    * - :class:`DKKohonenSOM`
      - KohonenSOM with a Gaussian kernel distance. Its one kernel width

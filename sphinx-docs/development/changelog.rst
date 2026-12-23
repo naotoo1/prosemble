@@ -281,6 +281,16 @@ Unreleased
 
 **Fixes**
 
+* The package now declares the versions it needs. It allowed Optax from
+  0.2.0, but training by gradient steps stopped with an error below
+  0.2.7; that version needs JAX 0.5.3 or later. SciPy was imported but not
+  declared. The lower limits are now NumPy 1.25, SciPy 1.11.1,
+  scikit-learn 1.3, Matplotlib 3.7, JAX 0.5.3, Chex 0.1.87 and Optax
+  0.2.7, and the tests are run with exactly these versions as well.
+* A wheel built from a source tree without its git history left out
+  ``prosemble.core``, ``prosemble.models`` and ``prosemble.datasets``.
+  The wheels on PyPI (checked from 0.8.0 on) were complete. The wheel is no
+  longer marked as compatible with Python 2.
 * ``log_map`` of ``HyperbolicPoincare`` was too short near the boundary of
   the ball: for two points of radius 0.999 at distance 0.96 its length was
   0.46, and at radius 0.9999 it was 0.004. The Möbius addition is now

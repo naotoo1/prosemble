@@ -1223,7 +1223,27 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         if self._val_data is None:
             return None
         X_val, y_val = self._val_data
-        return float(self._compute_loss(params, X_val, y_val, proto_labels))
+        return float(self._compute_loss(
+            self._at_compared_range(params), X_val, y_val, proto_labels))
+
+    #: True for a model whose loss changes its scale with the neighbourhood
+    #: range, so that the losses of two epochs do not say which one is better.
+    _compare_at_final_range = False
+
+    def _at_compared_range(self, params):
+        """The parameters with the range at which epochs are compared."""
+        if not self._compare_at_final_range:
+            return params
+        return {**params, 'gamma': jnp.asarray(self.gamma_final, params['gamma'].dtype)}
+
+    def _epoch_comparison(self, proto_labels):
+        """The training loss by which ``patience`` and ``restore_best``
+        compare epochs, or None when the loss of the training step serves."""
+        if (not self._compare_at_final_range or self._val_data is not None
+                or not (self.restore_best or self.patience is not None)):
+            return None
+        return jit(lambda params, X, y: self._compute_loss(
+            self._at_compared_range(params), X, y, proto_labels))
 
     def _constrained(self, params, last):
         """Bring combined parameters back to what the model can use.
@@ -1817,6 +1837,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         best_params = None
         best_loss = float('inf')
         patience = self.patience
+        compared = self._epoch_comparison(proto_labels)
+        monitor_history = []
         key = self.key
         ema_params = self._init_ema(params)
         slow_params = self._init_lookahead(params)
@@ -1856,7 +1878,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             # Track best model (use val loss if available, else train loss).
             # The validation loss is that of the parameters after the step,
             # the training loss that of the parameters before it.
-            monitor_loss = val_loss if val_loss is not None else float(loss_val)
+            if val_loss is not None:
+                monitor_loss = val_loss
+            elif compared is not None:
+                monitor_loss = float(compared(loss_params, X_step, y_step))
+            else:
+                monitor_loss = float(loss_val)
+            monitor_history.append(monitor_loss)
             if monitor_loss < best_loss:
                 best_loss = monitor_loss
                 if self.restore_best:
@@ -1867,7 +1895,6 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             self._notify_epoch(params, proto_labels, i, loss_val, val_loss)
 
             # Early stopping
-            monitor_history = val_loss_history if val_loss_history else loss_history
             if patience is not None and self._check_patience(monitor_history, patience):
                 break
             if self._check_converged(loss_history):
@@ -2023,6 +2050,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         best_params = None
         best_loss = float('inf')
         patience = self.patience
+        compared = self._epoch_comparison(proto_labels)
+        monitor_history = []
         sw = self._sample_weight
         ema_params = self._init_ema(params)
         slow_params = self._init_lookahead(params)
@@ -2075,7 +2104,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 val_loss_history.append(val_loss)
 
             # Track best model
-            monitor_loss = val_loss if val_loss is not None else avg_loss
+            if val_loss is not None:
+                monitor_loss = val_loss
+            elif compared is not None:
+                monitor_loss = float(compared(params, X_shuffled, y_shuffled))
+            else:
+                monitor_loss = avg_loss
+            monitor_history.append(monitor_loss)
             if monitor_loss < best_loss:
                 best_loss = monitor_loss
                 if self.restore_best:
@@ -2084,7 +2119,6 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             self._notify_epoch(params, proto_labels, epoch, avg_loss, val_loss)
 
             # Early stopping
-            monitor_history = val_loss_history if val_loss_history else loss_history
             if patience is not None and self._check_patience(monitor_history, patience):
                 break
             if self._check_converged(loss_history):

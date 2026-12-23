@@ -53,6 +53,8 @@ class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         Default: max prototypes per class / 2.
     gamma_final : float
         Final neighborhood range. Default: 0.01.
+        ``patience`` and ``restore_best`` compare the epochs, and
+        ``validation_data`` is evaluated, at this range.
     gamma_decay : float, optional
         Per-step multiplicative decay factor for gamma.
         Default: computed from max_iter so gamma reaches gamma_final.
@@ -256,6 +258,10 @@ class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         distances = self.distance_fn(X, prototypes)
         return ng_rslvq_loss(distances, y, proto_labels,
                              sigma=self.sigma, gamma=gamma)
+
+    # a smaller range raises the loss of the samples that are still
+    # misclassified, whatever the prototypes do
+    _compare_at_final_range = True
 
     def _post_update(self, params):
         new_gamma = params['gamma'] * self._gamma_decay

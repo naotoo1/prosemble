@@ -426,6 +426,13 @@ Unreleased
   default. It now ends training when the monitored loss has not fallen
   more than ``epsilon`` below its best earlier value for that many epochs
   in a row.
+* ``restore_best`` and ``patience`` of :class:`RSLVQ_NG`,
+  :class:`MRSLVQ_NG` and :class:`LMRSLVQ_NG` compared losses that cannot
+  be compared: the neighbourhood range shrinks in every step, and the loss
+  of a misclassified sample grows with it. On overlapping classes they
+  returned one of the first epochs. The epochs are now compared by the loss
+  at ``gamma_final``; ``best_loss_`` and the validation loss are that loss,
+  and ``loss_history_`` is unchanged.
 * A setting changed with ``set_params`` on a model that had been fitted
   was ignored by the next ``fit`` in the compiled full-batch loop, which
   went on with the learning rate, ``epsilon``, ``max_iter`` and margin of

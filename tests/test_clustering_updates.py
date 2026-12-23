@@ -4,11 +4,14 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 import pytest
+from sklearn.datasets import load_breast_cancer
+from sklearn.metrics import adjusted_rand_score
+from sklearn.preprocessing import scale
 
 from prosemble.core.kernel import batch_gaussian_kernel
 from prosemble.models import (
-    AFCM, BGPC, FCM, FPCM, HCM, IPCM, KAFCM, KFCM, KFPCM, KIPCM,
-    KMeansPlusPlus, KPCM, KPFCM, PCM, PFCM,
+    AFCM, BGPC, FCM, FPCM, HCM, IPCM, IPCM2, KAFCM, KFCM, KFPCM, KIPCM,
+    KIPCM2, KMeansPlusPlus, KPCM, KPFCM, PCM, PFCM,
 )
 
 
@@ -25,31 +28,53 @@ def squared_distances(X, centroids):
 
 
 @pytest.mark.parametrize('cls', [IPCM, KIPCM])
-def test_memberships_minimise_the_objective(cls, blobs):
-    """For fixed centroids and typicalities, with rows summing to one, the
-    objective sum_ij u_ij^m h_ij is smallest at u_ij ~ h_ij^(-1/(m-1)),
-    where h_ij is the cost of sample i in cluster j."""
-    model = cls(n_clusters=2).fit(blobs)
-    centroids, gamma = model.centroids_, np.asarray(model.gamma_)
-    m = model.fuzzifier
-
+def test_an_atypical_sample_costs_more_than_its_distance(cls, blobs):
+    """The memberships minimise sum_ij u_ij^m c_ij with rows summing to
+    one, for the cost c_ij = d_ij^2 / t_ij^(p-1)."""
+    model = cls(n_clusters=2, tipifier=3.0, fuzzifier=1.5).fit(blobs)
+    centroids = model.centroids_
     if cls is KIPCM:
         d2 = 2.0 * (1.0 - np.asarray(batch_gaussian_kernel(blobs, centroids, model.sigma)))
     else:
         d2 = squared_distances(blobs, centroids)
     T = np.asarray(model._update_T(blobs, centroids, model.gamma_), dtype=np.float64)
+    U = np.asarray(model._update_U(blobs, jnp.asarray(T, dtype=jnp.float32), centroids))
 
-    p = model.tipifier
-    cost = T ** p * d2 + gamma * (1 - T) ** p
-    U = model._update_U(blobs, jnp.asarray(T, dtype=jnp.float32), centroids)
-    U = np.asarray(U, dtype=np.float64)
+    best = (d2 / T ** 2) ** -2.0            # exponents p - 1 and -1/(m - 1)
+    np.testing.assert_allclose(U, best / best.sum(1, keepdims=True), atol=2e-3)
 
-    best = cost ** (-1.0 / (m - 1))
-    best = best / best.sum(1, keepdims=True)
 
-    np.testing.assert_allclose(U.sum(1), 1.0, atol=1e-5)
-    np.testing.assert_allclose(U, best, atol=2e-3)
-    assert (U ** m * cost).sum() <= (best ** m * cost).sum() * (1 + 1e-4)
+def test_the_clusters_of_ipcm_do_not_merge():
+    # with the minimiser of its objective as memberships, all 569 samples
+    # of this data ended in one cluster
+    X = scale(load_breast_cancer().data).astype(np.float32)
+    model = IPCM(n_clusters=2, random_seed=0).fit(X)
+    assert np.bincount(np.asarray(model.predict(X)), minlength=2).min() > 100
+
+
+@pytest.mark.parametrize('cls', [IPCM2, KIPCM2])
+def test_ipcm2_assigns_by_typicality(cls):
+    # two clear groups: the largest membership sent samples of one group
+    # to the cluster of the other, whose gamma is smaller
+    rng = np.random.default_rng(0)
+    X = np.r_[rng.normal(0, 0.3, (60, 2)), rng.normal(3, 0.3, (60, 2))]
+    X = X.astype(np.float32)
+    model = cls(n_clusters=2, random_seed=0).fit(X)
+    labels = np.asarray(model.predict(X))
+    assert adjusted_rand_score(np.repeat([0, 1], 60), labels) == 1.0
+    np.testing.assert_array_equal(
+        labels, np.asarray(model.get_typicality(X)).argmax(1))
+
+
+def test_ipcm2_assigns_samples_whose_typicalities_round_to_zero(blobs):
+    model = IPCM2(n_clusters=2, random_seed=0).fit(blobs)
+    far = jnp.array([[-200.0, -200.0], [200.0, 200.0]])
+    assert float(model.get_typicality(far).max()) == 0.0
+    near = model.predict(jnp.array([[0.0, 0.0], [6.0, 6.0]]))
+    assert near[0] != near[1]
+    # the wider cluster takes what is far from both
+    ratio = squared_distances(far, model.centroids_) / np.asarray(model.gamma_)
+    np.testing.assert_array_equal(model.predict(far), ratio.argmin(1))
 
 
 SCAN_CLASSES = [FCM, PCM, FPCM, PFCM, AFCM, HCM, KFCM, KPCM, KFPCM, KPFCM, KAFCM]

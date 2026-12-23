@@ -415,7 +415,7 @@ class IPCM2(FuzzyClusteringBase):
         best_obj = float('inf')
 
         for i in range(self.max_iter):
-            self._notify_iteration(self._build_info(state, state.iteration))
+            self._notify_iteration(self._build_info(state, state.iteration, X))
             state = self._iteration_step(state, X)
             states_history.append(state)
             obj = float(state.objective)
@@ -434,8 +434,8 @@ class IPCM2(FuzzyClusteringBase):
 
         return state, states_history
 
-    def _build_info(self, state, iteration):
-        labels = jnp.argmax(state.U, axis=1)
+    def _build_info(self, state, iteration, X):
+        labels = self._assign(X, state.centroids, state.gamma)
         weights = jnp.max(state.U * state.T, axis=1)
         return {
             'centroids': state.centroids, 'labels': labels,
@@ -460,7 +460,7 @@ class IPCM2(FuzzyClusteringBase):
             state_final, history_phase1 = self._run_phase(
                 X, self.U_, self.T_, self.centroids_, gamma_1, phase=1
             )
-            self._notify_fit_end(self._build_info(state_final, state_final.iteration))
+            self._notify_fit_end(self._build_info(state_final, state_final.iteration, X))
             all_objectives = [s.objective for s in history_phase1]
             self.objective_history_ = jnp.array(all_objectives)
         else:
@@ -490,7 +490,7 @@ class IPCM2(FuzzyClusteringBase):
                 state_phase0.centroids, gamma_1, phase=1
             )
 
-            self._notify_fit_end(self._build_info(state_final, state_final.iteration))
+            self._notify_fit_end(self._build_info(state_final, state_final.iteration, X))
             all_objectives = [s.objective for s in history_phase0] + [s.objective for s in history_phase1]
             self.objective_history_ = jnp.array(all_objectives)
 
@@ -504,14 +504,23 @@ class IPCM2(FuzzyClusteringBase):
         return self
 
     def predict(self, X: chex.Array) -> chex.Array:
-        """Predict cluster labels for new data."""
+        """Predict cluster labels for new data.
+
+        A sample goes to the cluster of its largest typicality
+        :math:`\\exp(-d_{ij}^2 / \\gamma_j)`, which is the cluster of the
+        smallest :math:`d_{ij}^2 / \\gamma_j`. This can differ from the
+        largest membership of ``predict_proba``: far from cluster
+        :math:`j` the cost in the memberships levels off at
+        :math:`\\gamma_j`, so they favour the cluster of the smallest
+        :math:`\\gamma_j`, however far it is.
+        """
         self._check_fitted()
+        return self._assign(jnp.asarray(X), self.centroids_, self.gamma_)
 
-        T = self._update_T(X, self.centroids_, self.gamma_)
-        U = self._update_U(X, self.centroids_, self.gamma_)
-
-        labels = jnp.argmax(U, axis=1)
-        return labels
+    def _assign(self, X, centroids, gamma):
+        """Cluster of the largest typicality, compared before the
+        exponential, which rounds to 0 far from every cluster."""
+        return jnp.argmin(self.distance_fn(X, centroids) / gamma, axis=1)
 
     def predict_proba(self, X: chex.Array) -> chex.Array:
         """Predict fuzzy membership probabilities."""

@@ -203,8 +203,8 @@ class KIPCM2(FuzzyClusteringBase):
         converged = centroid_change <= self.epsilon
         return KIPCM2State(centroids_new, U_new, T_new, state.gamma, objective, state.iteration + 1, converged, state.phase)
 
-    def _build_info(self, state, iteration):
-        labels = jnp.argmax(state.U, axis=1)
+    def _build_info(self, state, iteration, X):
+        labels = self._assign(X, state.centroids, state.gamma)
         weights = jnp.max(state.U * state.T, axis=1)
         return {
             'centroids': state.centroids, 'labels': labels,
@@ -221,7 +221,7 @@ class KIPCM2(FuzzyClusteringBase):
         best_state = None
         best_obj = float('inf')
         for i in range(self.max_iter):
-            self._notify_iteration(self._build_info(state, state.iteration))
+            self._notify_iteration(self._build_info(state, state.iteration, X))
             state = self._iteration_step(state, X)
             states_history.append(state)
             obj = float(state.objective)
@@ -249,7 +249,7 @@ class KIPCM2(FuzzyClusteringBase):
             self._check_fitted()
             gamma_1 = self._compute_gamma_phase1(X, self.U_, self.T_, self.centroids_)
             state_final, history_phase1 = self._run_phase(X, self.U_, self.T_, self.centroids_, gamma_1, phase=1)
-            self._notify_fit_end(self._build_info(state_final, state_final.iteration))
+            self._notify_fit_end(self._build_info(state_final, state_final.iteration, X))
             all_objectives = [s.objective for s in history_phase1]
             self.objective_history_ = jnp.array(all_objectives)
         else:
@@ -266,7 +266,7 @@ class KIPCM2(FuzzyClusteringBase):
             state_phase0, history_phase0 = self._run_phase(X, U_init, T_init, centroids_init, gamma_0, phase=0)
             gamma_1 = self._compute_gamma_phase1(X, state_phase0.U, state_phase0.T, state_phase0.centroids)
             state_final, history_phase1 = self._run_phase(X, state_phase0.U, state_phase0.T, state_phase0.centroids, gamma_1, phase=1)
-            self._notify_fit_end(self._build_info(state_final, state_final.iteration))
+            self._notify_fit_end(self._build_info(state_final, state_final.iteration, X))
             all_objectives = [s.objective for s in history_phase0] + [s.objective for s in history_phase1]
             self.objective_history_ = jnp.array(all_objectives)
         self.centroids_ = state_final.centroids
@@ -278,10 +278,20 @@ class KIPCM2(FuzzyClusteringBase):
         return self
 
     def predict(self, X: chex.Array) -> chex.Array:
+        """Predict cluster labels for new data.
+
+        A sample goes to the cluster of its largest typicality, as in
+        :meth:`IPCM2.predict`; this can differ from the largest
+        membership of ``predict_proba``.
+        """
         self._check_fitted()
-        T = self._update_T(X, self.centroids_, self.gamma_)
-        U = self._update_U(X, self.centroids_, self.gamma_)
-        return jnp.argmax(U, axis=1)
+        return self._assign(jnp.asarray(X), self.centroids_, self.gamma_)
+
+    def _assign(self, X, centroids, gamma):
+        """Cluster of the largest typicality, compared before the
+        exponential, which rounds to 0 for a small gamma."""
+        K = batch_gaussian_kernel(X, centroids, self.sigma)
+        return jnp.argmin(2.0 * (1.0 - K) / gamma, axis=1)
 
     def predict_proba(self, X: chex.Array) -> chex.Array:
         self._check_fitted()

@@ -160,6 +160,11 @@ iterations, and ``n_iter_`` counts those of the first phase only. The
 option ``tipifier`` (default 2.0, greater than 1) is the exponent on
 the typicalities, as ``fuzzifier`` is on the memberships.
 
+``predict`` of IPCM returns the cluster of the largest membership. IPCM2
+and KIPCM2 return the cluster of the largest typicality, which can differ
+from the largest value of ``predict_proba``: far from a cluster, the cost
+in their memberships no longer grows with the distance.
+
 .. code-block:: python
 
    from prosemble.models import IPCM, IPCM2

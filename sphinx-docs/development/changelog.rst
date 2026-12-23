@@ -379,6 +379,10 @@ Unreleased
   winner. It now moves them to the kernel-weighted mean at which the
   batch gradient of the kernel Heskes energy vanishes (Villmann, Haase
   and Kaden, 2015, eq. 2.1 and 2.2).
+* ``predict`` of IPCM2 and KIPCM2 returns the cluster of the largest
+  typicality. It took the largest membership, whose cost levels off far
+  from a cluster, so on two clear groups most samples of one group could
+  go to the cluster of the other. ``predict_proba`` is unchanged.
 * The ONNX graphs of ``IPCM`` and ``IPCM2`` assigned each sample to the
   nearest centroid; they now reproduce ``predict``.
 * ``prototype_diversity_loss`` failed in the compiled training loop,
@@ -582,11 +586,6 @@ Unreleased
 * Fuzzy and possibilistic clustering, found by an audit of every update
   rule against the objective it belongs to:
 
-  * The membership update of IPCM and KIPCM had the typicality on the
-    wrong side of the fraction and did not minimise the objective of the
-    model (65.4 against 40.1 at the minimiser, on two well-separated
-    groups). It is now the minimiser,
-    ``u_ij ~ (t_ij^(m_p-1) d_ij^2)^(-1/(m_f-1))``.
   * The compiled loop of FCM, PCM, FPCM, PFCM, AFCM, HCM and their
     kernel forms ran ``max_iter`` steps whatever ``epsilon`` said, and
     ``n_iter_`` was always ``max_iter``. It now ends where the Python

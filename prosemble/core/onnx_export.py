@@ -3058,7 +3058,7 @@ def _ipcm_onnx(dist_name, model):
     decision:
         D = max(distances, 1e-10)
         T = 1 / (1 + (D / gamma)^(1 / (m_p - 1)))
-        U ~ (1 / max(D * T^(m_p - 1), 1e-10))^(1 / (m_f - 1)), rows sum to 1
+        U ~ (T^(m_p - 1) / D)^(1 / (m_f - 1)), rows sum to 1
         predictions = argmax(U, axis=1)
     """
     import onnx.helper as oh
@@ -3090,11 +3090,10 @@ def _ipcm_onnx(dist_name, model):
         oh.make_node('Add', ['_ipcm_one', '_ipcm_ratio_pow'],
                      ['_ipcm_t_den']),
         oh.make_node('Div', ['_ipcm_one', '_ipcm_t_den'], ['_ipcm_T']),
-        # base = 1 / max(D * T^(m_p-1), 1e-10)
+        # base = T^(m_p-1) / D
         oh.make_node('Pow', ['_ipcm_T', '_ipcm_tp_minus_1'], ['_ipcm_T_pow']),
-        oh.make_node('Mul', ['_ipcm_D', '_ipcm_T_pow'], ['_ipcm_cost_raw']),
-        oh.make_node('Max', ['_ipcm_cost_raw', '_ipcm_eps'], ['_ipcm_cost']),
-        oh.make_node('Div', ['_ipcm_one', '_ipcm_cost'], ['_ipcm_base']),
+        oh.make_node('Div', ['_ipcm_one', '_ipcm_D'], ['_ipcm_inv_D']),
+        oh.make_node('Mul', ['_ipcm_inv_D', '_ipcm_T_pow'], ['_ipcm_base']),
         # powered = base^(1/(m_f-1))
         oh.make_node('Pow', ['_ipcm_base', '_ipcm_u_power'],
                      ['_ipcm_powered']),
@@ -3105,46 +3104,18 @@ def _ipcm_onnx(dist_name, model):
 
 
 def _ipcm2_onnx(dist_name, model):
-    """IPCM2 decision: the cluster of largest membership, as in
-    ``IPCM2.predict``.
-
-    decision:
-        D = max(distances, 1e-10)
-        c = max(gamma * (1 - exp(-D / gamma)), 1e-10)
-        U ~ (1 / c)^(2 / (m_f - 1)), rows sum to 1
-        predictions = argmax(U, axis=1)
+    """IPCM2 decision: the cluster of largest typicality, as in
+    ``IPCM2.predict``: predictions = argmin(D / gamma, axis=1).
     """
     import onnx.helper as oh
     from onnx import TensorProto
 
     gamma = np.asarray(model.gamma_, dtype=np.float32)
-    m_f = float(model.fuzzifier)
-
-    inits = [
-        oh.make_tensor('_ipcm2_gamma', TensorProto.FLOAT, list(gamma.shape),
-                       gamma.flatten().tolist()),
-        oh.make_tensor('_ipcm2_eps', TensorProto.FLOAT, [], [1e-10]),
-        oh.make_tensor('_ipcm2_one', TensorProto.FLOAT, [], [1.0]),
-        oh.make_tensor('_ipcm2_u_power', TensorProto.FLOAT, [],
-                       [2.0 / (m_f - 1.0)]),
-    ]
-    nodes = [
-        oh.make_node('Max', [dist_name, '_ipcm2_eps'], ['_ipcm2_D']),
-        # modified distance gamma * (1 - exp(-D / gamma))
-        oh.make_node('Div', ['_ipcm2_D', '_ipcm2_gamma'], ['_ipcm2_ratio']),
-        oh.make_node('Neg', ['_ipcm2_ratio'], ['_ipcm2_neg_ratio']),
-        oh.make_node('Exp', ['_ipcm2_neg_ratio'], ['_ipcm2_exp']),
-        oh.make_node('Sub', ['_ipcm2_one', '_ipcm2_exp'], ['_ipcm2_one_m']),
-        oh.make_node('Mul', ['_ipcm2_gamma', '_ipcm2_one_m'],
-                     ['_ipcm2_mod_raw']),
-        oh.make_node('Max', ['_ipcm2_mod_raw', '_ipcm2_eps'],
-                     ['_ipcm2_mod']),
-        oh.make_node('Div', ['_ipcm2_one', '_ipcm2_mod'], ['_ipcm2_base']),
-        oh.make_node('Pow', ['_ipcm2_base', '_ipcm2_u_power'],
-                     ['_ipcm2_powered']),
-    ]
-    arg_nodes, arg_inits = _fuzzy_membership_argmax_onnx(
-        '_ipcm2', '_ipcm2_powered')
+    inits = [oh.make_tensor('_ipcm2_gamma', TensorProto.FLOAT,
+                            list(gamma.shape), gamma.flatten().tolist())]
+    nodes = [oh.make_node('Div', [dist_name, '_ipcm2_gamma'],
+                          ['_ipcm2_ratio'])]
+    arg_nodes, arg_inits = _argmin_onnx_nodes('_ipcm2_ratio')
     return nodes + arg_nodes, inits + arg_inits
 
 
@@ -3440,7 +3411,7 @@ def _identify_model_type(model):
     """
     # --- Determine model type ---
 
-    # IPCM / IPCM2: the cluster of largest typicality-weighted membership
+    # IPCM: the cluster of largest membership; IPCM2: of largest typicality
     from prosemble.models.ipcm import IPCM
     from prosemble.models.ipcm2 import IPCM2
     if isinstance(model, (IPCM, IPCM2)):

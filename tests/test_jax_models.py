@@ -115,10 +115,11 @@ class TestBGPC:
 
     def test_parameter_decay(self, simple_data):
         """Test beta parameter decays."""
-        model = BGPC(n_clusters=2, max_iter=10, beta_init=0.1, beta_final=10.0, random_state=42)
+        model = BGPC(n_clusters=2, max_iter=10, beta_init=0.1, beta_final=0.01, random_state=42,
+                     full_schedule=True)
         model.fit(simple_data)
 
-        assert model.beta_ != model.beta_init
+        assert model.beta_ == pytest.approx(0.01)
 
 
 class TestSOM:

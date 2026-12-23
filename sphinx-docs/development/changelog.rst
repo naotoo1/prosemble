@@ -834,6 +834,12 @@ Unreleased
   the first ``fit`` wrote its grid size into ``grid_size``, so later fits
   on more data kept the first size; ``grid_size`` now stays as given and
   the size used is ``grid_size_``.
+* :class:`KNN` fitted a second time went on predicting from its first
+  training data, in ``predict``, ``get_proba``, ``predict_proba`` and
+  ``distance_space``, and a changed ``n_neighbors`` had no effect once
+  one of them had run. On iris, refitted on other data, it scored 0.33
+  on that data, a new KNN 0.96. Both now take effect; a new KNN gives
+  the same results as before.
 
 **Documentation**
 

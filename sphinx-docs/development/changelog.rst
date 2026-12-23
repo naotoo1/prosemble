@@ -294,9 +294,12 @@ Unreleased
   features. Its thresholds started at the mean Euclidean distance, while
   the model compares them with a distance whose weights sum to 1, which is
   smaller by a factor of the number of features; from there the thresholds
-  got no gradient. The thresholds of SVQOCC_R and SVQOCC_T now start at
-  the mean over the targets of the distance the model itself uses, so
-  both models give other results than before.
+  got no gradient. SVQOCC_M and SVQOCC_LM did the same with a
+  ``latent_dim`` well below the number of features. The thresholds of the
+  four variants now start at the mean over the targets of the distance the
+  model itself uses. SVQOCC_R and SVQOCC_T give other results than before,
+  SVQOCC_M and SVQOCC_LM only with ``latent_dim`` below the number of
+  features.
 * IRMA with ``beta`` set and the identity transfer function said
   that ``beta`` has no effect up to nine times, mostly under the names of
   its internal round models. It now says it once, as IRMA, before the

@@ -274,6 +274,23 @@ Unreleased
 
 **Fixes**
 
+* ``log_map`` of ``HyperbolicPoincare`` was too short near the boundary of
+  the ball: for two points of radius 0.999 at distance 0.96 its length was
+  0.46, and at radius 0.9999 it was 0.004. The Möbius addition is now
+  computed without cancellation and the length without rounding to the
+  boundary, so it equals ``distance``. Its gradient is finite where the
+  two points coincide. The tangent-space models and their ONNX graphs use
+  the same formula. Results for points further inside the ball do not
+  change beyond rounding.
+* ``SO(n).project`` returned a reflection instead of a rotation for even
+  ``n`` when the determinant of the matrix is negative, and for odd ``n``
+  a rotation that is not the nearest one. It now returns the nearest
+  rotation. Matrices with a positive determinant give the same result as
+  before.
+* ``curriculum_weights`` with ``mode='soft'`` and ``'linear'`` was
+  differentiated together with the loss, so a gradient step could raise
+  the loss of a hard sample to lower its weight. The weights are now
+  constants for the gradient.
 * ``sklearn.base.clone`` refused 104 models: the constructor stored
   ``lr_scheduler_kwargs=None`` as ``{}``, and scikit-learn requires every
   setting to be kept as given. It is now kept as given.

@@ -396,6 +396,18 @@ Unreleased
   ``prototype_win_ratios``, the best-matching unit of DKKohonenSOM and
   the ONNX graphs now take the winner on :math:`s`, which orders the
   prototypes in the same way and does not round to a constant.
+* The same at the other end for the exponential kernel (DKGMLVQ,
+  DKGMLVQ_NG, OCDKGMLVQ, OCDKGMLVQ_NG): the term
+  :math:`e^{x^T \hat\Lambda x}`, common to all prototypes, hid the others
+  for a sample far from the prototypes, the distances were equal or
+  overflowed, and the sample went to the first prototype. In
+  RiemannianDKGMLVQ, RiemannianDKMSMNG, RiemannianDKMSLNG and
+  RiemannianDKMSTNG the distances :math:`e^q - 1` were equal once
+  :math:`q` exceeded 20. ``predict``, ``prototype_win_ratios``, the
+  nearest prototype of the one-class models and the ONNX graphs now find
+  the winner without the common term and without the limit, and
+  ``decision_function`` of the two one-class models no longer returns NaN
+  for such samples.
 * DKHeskesSOM moved its prototypes to the plain neighbourhood mean, the
   update of HeskesSOM, so the kernel entered only the choice of the
   winner. It now moves them to the kernel-weighted mean at which the

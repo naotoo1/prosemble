@@ -22,23 +22,15 @@ References
 
 import jax
 import jax.numpy as jnp
-from jax import jit
 import numpy as np
 
+from prosemble.models.kernel_winner_mixin import ExponentialKernelWinnerMixin
 from prosemble.models.prototype_base import SupervisedPrototypeModel
-from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.kernel import exponential_kernel_distance_squared
 
 
-@jit
-def _predict_dkgmlvq_jit(X, prototypes, omega_hat, proto_labels):
-    """JIT-compiled DKGMLVQ prediction with exponential kernel distance."""
-    distances = exponential_kernel_distance_squared(X, prototypes, omega_hat)
-    return wtac(distances, proto_labels)
-
-
-class DKGMLVQ(SupervisedPrototypeModel):
+class DKGMLVQ(ExponentialKernelWinnerMixin, SupervisedPrototypeModel):
     """Differentiating Kernel GMLVQ with Exponential Kernel.
 
     Learns a global transformation matrix :math:`\\hat\\Omega` (d x latent_dim)
@@ -221,14 +213,6 @@ class DKGMLVQ(SupervisedPrototypeModel):
     def _compute_distances_for_rejection(self, X):
         """Exponential kernel distances for reject option."""
         return exponential_kernel_distance_squared(X, self.prototypes_, self.omega_hat_)
-
-    def predict(self, X):
-        """Predict using learned exponential kernel distance."""
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        return _predict_dkgmlvq_jit(
-            X, self.prototypes_, self.omega_hat_, self.prototype_labels_
-        )
 
     def _get_quantizable_attrs(self):
         attrs = super()._get_quantizable_attrs()

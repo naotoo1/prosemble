@@ -79,7 +79,7 @@ class HeskesSOM(UnsupervisedPrototypeModel):
     max_iter : int
         Maximum training iterations.
     lr : float
-        Initial learning rate.
+        Not used: every update sets the prototypes to the weighted mean.
     epsilon : float
         Convergence threshold.
     random_seed : int

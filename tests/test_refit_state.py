@@ -178,3 +178,50 @@ def test_refit_on_data_of_the_same_shape_is_not_compiled_again():
     constants = model._fit_constants()
     model.fit(X[::-1], y[::-1])
     assert model._fit_constants() == constants
+
+
+def test_bgpc_predicts_with_the_last_fit():
+    rng = np.random.default_rng(0)
+    first = rng.normal(size=(40, 2)).astype('float32')
+    second = (first * 4 + 10).astype('float32')
+    model = models.BGPC(n_clusters=2, random_state=0, beta_final=0.5)
+    model.fit(first)
+    for answer in (model.predict, model.predict_proba, model.get_typicality):
+        answer(second)
+    model.fit(second)
+    fresh = models.BGPC(n_clusters=2, random_state=0, beta_final=0.5)
+    fresh.fit(second)
+    for name in ('predict', 'predict_proba', 'get_typicality'):
+        np.testing.assert_array_equal(
+            getattr(model, name)(second), getattr(fresh, name)(second))
+    model.max_iter = 1
+    assert model.fit(second).n_iter_ == 1
+
+
+@pytest.mark.parametrize('name', ['PCM', 'PFCM'])
+def test_a_random_start_is_repeated(name):
+    X = np.random.default_rng(0).normal(size=(60, 3)).astype('float32')
+    model = getattr(models, name)(
+        n_clusters=3, random_seed=0, init_method='random', max_iter=3)
+    first = np.asarray(model.fit(X).centroids_)
+    np.testing.assert_array_equal(model.fit(X).centroids_, first)
+
+
+def test_sng_trains_with_its_distance():
+    """With one prototype per class SNG has the cost of GLVQ, for any
+    distance."""
+    from prosemble.core.distance import manhattan_distance_matrix
+    rng = np.random.default_rng(0)
+    X = np.concatenate([rng.normal(c, 1.0, size=(30, 2)) for c in (-1.0, 1.0)]).astype('float32')
+    y = np.repeat([0, 1], 30)
+    start = {}
+    for name in ('GLVQ', 'SNG'):
+        for distance in (None, manhattan_distance_matrix):
+            model = getattr(models, name)(
+                n_prototypes_per_class=1, max_iter=2, random_seed=0,
+                distance_fn=distance)
+            model.fit(X, y)
+            start[name, distance is None] = float(model.loss_history_[0])
+    assert start['SNG', False] == pytest.approx(start['GLVQ', False], abs=1e-6)
+    assert start['SNG', True] == pytest.approx(start['GLVQ', True], abs=1e-6)
+    assert abs(start['SNG', False] - start['SNG', True]) > 1e-2

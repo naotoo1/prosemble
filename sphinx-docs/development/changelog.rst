@@ -430,6 +430,15 @@ Unreleased
   it now returns the prototypes that loss was measured at.
 * ``KNN``, ``NPC``, ``SOM``, ``BGPC`` and ``OCAlignmentDensity`` accepted
   NaN in ``X``; they now refuse it like the other models.
+* A ``BGPC`` that was fitted a second time predicted with the centroids of
+  the first fit. ``predict``, ``predict_proba`` and ``get_typicality`` now
+  use those of the last fit.
+* ``PCM`` and ``PFCM`` with ``init_method='random'`` drew another start at
+  every ``fit`` of the same object. A second fit now repeats the first, as
+  in the other models.
+* ``SNG`` trained with the squared Euclidean distance whatever
+  ``distance_fn`` was, and used ``distance_fn`` only in ``predict``. It now
+  trains with it too. The default is unchanged.
 * ``RiemannianNeuralGas`` has ``export_predict``.
 * The Gaussian kernel distance :math:`2(1 - e^{-s})` rounds to 2 in
   float32 for every prototype once :math:`s` exceeds about 17 (about six

@@ -429,7 +429,8 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
             if self.init_method == 'fcm':
                 centroids_init, U_init, T_init = self._initialize_from_fcm(X)
             else:
-                self.key, subkey = jax.random.split(self.key)
+                # self.key stays: a second fit starts as the first did
+                _, subkey = jax.random.split(self.key)
                 U_init, T_init = self._initialize_matrices(X, subkey)
                 centroids_init = self._compute_centroids(X, U_init, T_init)
             gamma_init = self._compute_gamma(X, U_init, centroids_init)

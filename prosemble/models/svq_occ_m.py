@@ -80,9 +80,9 @@ class SVQOCC_M(SVQOCC):
         Optimizer name ('adam', 'sgd') or optax GradientTransformation.
         Default: 'adam'.
     transfer_fn : callable, optional
-        Transfer function for loss shaping (default: identity).
+        Not used: the SVQ-OCC cost has no transfer function.
     margin : float
-        Margin for loss computation.
+        Not used: the SVQ-OCC cost has no margin.
     callbacks : list, optional
         List of Callback objects.
     use_scan : bool

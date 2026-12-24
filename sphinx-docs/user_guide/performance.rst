@@ -50,8 +50,9 @@ Multi-Device Data Parallelism
 For large datasets, prosemble supports data-parallel training across
 several GPUs or TPUs with JAX's sharding API.
 
-All supervised models accept ``devices``, including the image and Siamese
-models, whose convolutional or MLP backbones gain the most from it.
+All supervised models trained by gradient descent accept ``devices``,
+including the image and Siamese models, whose convolutional or MLP
+backbones gain the most from it.
 
 
 .. code-block:: python
@@ -165,4 +166,5 @@ took more memory with the option, 860 MB and 287 MB. To see what it
 does on your setup, compare
 ``jax.jit(f).lower(...).compile().memory_analysis().temp_size_in_bytes``
 with and without it. The results are the same as without the option. All supervised
-models accept it; models without a network are not affected.
+models trained by gradient descent accept it; models without a network are
+not affected.

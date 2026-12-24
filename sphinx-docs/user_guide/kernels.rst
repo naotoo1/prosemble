@@ -769,13 +769,13 @@ defaults to ``'auto'`` here (see :doc:`riemannian`).
 ONNX Export
 -----------
 
-Fifteen kernel models can be exported to ONNX: DKGLVQ, DKGRLVQ, DKGMLVQ,
-their ``_NG`` forms, the six one-class OCDK-GLVQ models, DKNeuralGas,
-DKKohonenSOM and DKHeskesSOM. The soft models (DKRSLVQ, DKMRSLVQ,
-DKLMRSLVQ, OCDKRSLVQ) and the Riemannian kernel models cannot be
-exported. The three kernel distance types are implemented as native ONNX
-subgraphs. The graph takes batches of ``batch_size`` rows (default 1);
-pass ``batch_size=-1`` for any number of rows:
+Nineteen kernel models can be exported to ONNX: DKGLVQ, DKGRLVQ, DKGMLVQ,
+their ``_NG`` forms, the six one-class OCDK-GLVQ models, the soft models
+(DKRSLVQ, DKMRSLVQ, DKLMRSLVQ, OCDKRSLVQ), DKNeuralGas, DKKohonenSOM and
+DKHeskesSOM. The Riemannian kernel models cannot be exported. The three
+kernel distance types are implemented as native ONNX subgraphs. The graph
+takes batches of ``batch_size`` rows (default 1); pass ``batch_size=-1``
+for any number of rows:
 
 .. code-block:: python
 

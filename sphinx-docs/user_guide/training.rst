@@ -93,7 +93,8 @@ Training Loop Modes
 
 By default, supervised models use ``jax.lax.scan`` which compiles the
 entire training loop into a single XLA program. This eliminates Python
-loop overhead and is the fastest option.
+loop overhead and is the fastest option. The supervised Riemannian models
+are the exception: their default is ``use_scan=False``.
 
 Set ``use_scan=False`` to switch to a Python loop. The Python loop is
 also used automatically with callbacks, sample weights, ``class_weight``

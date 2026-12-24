@@ -10,6 +10,11 @@ from prosemble.core.curriculum import curriculum_weights
 from prosemble.core.manifolds import SO, HyperbolicPoincare
 from prosemble.models.riemannian_srng import _hyperbolic_log_map_diff
 
+try:
+    enable_x64 = jax.enable_x64
+except AttributeError:  # older JAX
+    from jax.experimental import enable_x64
+
 
 def _pair(radius, d=3):
     """Two points at ``radius`` that are about 1 apart along the boundary."""
@@ -53,7 +58,7 @@ class TestPoincareNearTheBoundary:
 
     def test_gradient_of_the_log_map_matches_differences(self):
         ball = HyperbolicPoincare(3)
-        with jax.enable_x64(True):
+        with enable_x64(True):
             x = jnp.array([0.9, 0.3, 0.1], dtype=jnp.float64)
             for y in ([0.89, 0.31, 0.12], [-0.7, 0.6, 0.2], [0.1, 0.0, 0.05]):
                 y = jnp.array(y, dtype=jnp.float64)

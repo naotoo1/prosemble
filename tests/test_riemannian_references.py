@@ -285,12 +285,18 @@ def test_stopping_test_is_on_the_unnormalised_sum():
 
     change_total = np.abs(np.diff(total))
     change_energy = np.abs(np.diff(energy))
+    # The training differs a little between machines, so the threshold is
+    # chosen from the curve: in the widest gap between two changes of the
+    # sum for which the two tests end at different epochs.
     ordered = np.sort(change_total)
-    gap = int(np.argmax(ordered[1:] / ordered[:-1]))
-    epsilon = float(np.sqrt(ordered[gap] * ordered[gap + 1]))
-    stop_total = int(np.argmax(change_total < epsilon)) + 2
-    stop_energy = int(np.argmax(change_energy < epsilon)) + 2
-    assert stop_total != stop_energy
+    best = 1.0
+    for low, high in zip(ordered[:-1], ordered[1:]):
+        middle = np.sqrt(low * high)
+        ends = [int(np.argmax(change < middle)) + 2
+                for change in (change_total, change_energy)]
+        if low > 0 and high / low > best and ends[0] != ends[1]:
+            best, epsilon, stop_total = high / low, float(middle), ends[0]
+    assert best > 1.05
 
     model = RiemannianNeuralGas(epsilon=epsilon, **settings).fit(X)
     assert model.n_iter_ == stop_total

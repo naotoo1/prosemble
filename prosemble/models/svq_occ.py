@@ -53,6 +53,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.input_checks import caller_stacklevel
 from prosemble.core.initializers import stratified_selection_init
+from prosemble.core.progress import as_number
 
 
 class SVQOCC(SupervisedPrototypeModel):
@@ -481,7 +482,7 @@ class SVQOCC(SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.thetas_ = jnp.maximum(params['thetas'], 1e-6)
-        self.lambda_ = float(params['lambda_ng'])
+        self.lambda_ = as_number(params['lambda_ng'])
 
     def predict(self, X):
         """Predict target or non-target labels.

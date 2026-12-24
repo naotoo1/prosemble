@@ -35,6 +35,7 @@ from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rul
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.losses import gaussian_mixture_class_proba, ng_rslvq_loss
+from prosemble.core.progress import as_number
 
 
 @jit
@@ -337,7 +338,7 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.omega_ = params['omega']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     @property
     def omega_matrix(self):
@@ -670,7 +671,7 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.omegas_ = params['omegas']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _compute_distances_for_rejection(self, X):
         """Distances between ``X`` and the prototypes under the trained

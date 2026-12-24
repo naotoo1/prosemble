@@ -21,6 +21,7 @@ from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.losses import glvq_mu
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.utils import scale_gradient
+from prosemble.core.progress import as_number
 
 
 class SNG(SupervisedPrototypeModel):
@@ -262,7 +263,7 @@ class SNG(SupervisedPrototypeModel):
 
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _get_fitted_arrays(self):
         arrays = super()._get_fitted_arrays()

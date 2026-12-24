@@ -3,7 +3,8 @@
 :class:`ProgressBar` shows how far a ``fit`` is. In a terminal or a notebook
 every ``fit`` shows one; :func:`set_progress_bar` switches that off. It is
 the one callback that does not need the Python loop: :func:`scan_epochs`
-sends it the epoch and the loss from inside the compiled loop.
+sends it the epoch, the loss and the training accuracy from inside the
+compiled loop.
 """
 
 import contextlib
@@ -22,6 +23,10 @@ from .callbacks import AccuracyHistory, Callback
 
 #: Most reports a compiled loop sends in one fit, besides the first and the last.
 _REPORTS_PER_FIT = 100
+
+#: Most accuracies calculated in one fit, besides the last. Each one predicts
+#: the whole training data.
+_ACCURACIES_PER_FIT = 20
 
 #: Fewest values in ``X`` for reports from inside a compiled loop. For tiny
 #: data the compiler turns the whole loop into one block, which it cannot do
@@ -51,7 +56,7 @@ def _number(value):
 
 
 class ProgressBar(Callback):
-    """Show the progress of ``fit``: epoch, time, speed and loss.
+    """Show the progress of ``fit``: epoch, time, speed, loss and accuracy.
 
     In a terminal or a notebook every ``fit`` shows this bar without being
     asked; :func:`set_progress_bar` switches it off for all models and
@@ -74,17 +79,23 @@ class ProgressBar(Callback):
         chooses by where the output goes.
     file : file-like, optional
         Where to write. Default: ``sys.stdout``.
+    accuracy : bool, default=True
+        Show the training accuracy of a classifier.
 
     Notes
     -----
     Shown are the epoch and ``max_iter``, the time used, the time left if
     all epochs are trained, the speed, and the ``loss`` of the epoch
-    (``objective`` for the clustering models). ``val_loss`` is added when
-    the model is given validation data, and ``acc`` and ``val_acc``, the
-    last recorded values, when an
-    :class:`~prosemble.core.callbacks.AccuracyHistory` is among the
-    callbacks. The time of the first epoch, which can include compiling, is
-    not used to estimate the time left.
+    (``objective`` for the clustering models). For a classifier ``acc`` is the
+    accuracy on the training data after the update of the epoch; it is
+    calculated about twenty times in a training and at its end, and the last
+    value stays in between. For a one-class model it is the share of samples
+    that are rightly taken as target or as not target. ``val_loss`` is added
+    when the model is given validation data. With an
+    :class:`~prosemble.core.callbacks.AccuracyHistory` among the callbacks
+    its last values are shown, as ``acc`` and ``val_acc``. The time of the
+    first epoch, which can include compiling, is not used to estimate the
+    time left.
 
     A compiled loop runs through ``max_iter`` epochs also when the model
     converges earlier; the parameters no longer change then. The bar says so.
@@ -96,13 +107,15 @@ class ProgressBar(Callback):
     >>> model.fit(X_train, y_train)
     """
 
-    def __init__(self, mode='auto', file=None):
+    def __init__(self, mode='auto', file=None, accuracy=True):
         if mode not in ('auto', 'bar', 'lines'):
             raise ValueError(f"mode must be 'auto', 'bar' or 'lines', got {mode!r}")
         self.mode = mode
         self.file = file
+        self.accuracy = accuracy
         self._active = False
         self._live = False
+        self._accuracy_of = None
 
     # --- Callback interface ---
 
@@ -140,6 +153,9 @@ class ProgressBar(Callback):
         if info.get('val_loss') is not None:
             values['val_loss'] = float(info['val_loss'])
         values.update(self._recorded_accuracy(model))
+        if (self._accuracy_of and 'acc' not in values
+                and accuracy_is_due(done, self._total)):
+            values['acc'] = float(self._accuracy_of(info['params']))
         self._update(done, values, None)
 
     def on_fit_end(self, model, info):
@@ -153,15 +169,21 @@ class ProgressBar(Callback):
             done, last = int(info['iteration']) + 1, {'loss': float(info['loss'])}
         self._done = done
         self._values = {**self._values, **last, **self._recorded_accuracy(model)}
+        if self._accuracy_of and not self._recorded_accuracy(model):
+            self._values['acc'] = float(self._accuracy_of(info['params']))
+        self._accuracy_of = None
         self._write(self._text(finished=True), last=True)
 
     # --- Reports from a compiled loop ---
 
-    def _report(self, name, done, loss, stopped):
+    def _report(self, name, done, loss, stopped, accuracy):
         """Take a report that a compiled loop sends."""
         if self._active:
             self._unit = 'iteration' if name == 'objective' else 'epoch'
-            self._update(int(done), {name: float(loss)}, _STOPPED[int(stopped)])
+            values = {name: float(loss)}
+            if not math.isnan(accuracy := float(accuracy)):
+                values['acc'] = accuracy
+            self._update(int(done), values, _STOPPED[int(stopped)])
 
     def _ended(self, stopped):
         """Take the state at the end of a compiled loop."""
@@ -173,6 +195,7 @@ class ProgressBar(Callback):
         if self._active and self._bar:
             self._output('\n')
         self._active = False
+        self._accuracy_of = None
 
     # --- State ---
 
@@ -200,6 +223,8 @@ class ProgressBar(Callback):
         if self._first is None:
             self._first = (done, now)
         if self._stopped_at is None:
+            if 'acc' not in values and 'acc' in self._values:
+                values['acc'] = self._values['acc']
             self._values = values
             if stopped:
                 self._stopped_at, self._stopped = done, stopped
@@ -322,7 +347,18 @@ def report_interval(callbacks, max_iter):
     return max(1, math.ceil(max_iter / _REPORTS_PER_FIT))
 
 
-def scan_epochs(model, step, initial_state, xs=None, length=None, report=None, name='loss'):
+def accuracy_is_due(done, total):
+    """True for the epochs after which the accuracy is calculated."""
+    return (done == 1) | (done % max(1, math.ceil(total / _ACCURACIES_PER_FIT)) == 0)
+
+
+def as_number(value):
+    """``float(value)``; inside a compiled function the value as it is."""
+    return value if isinstance(value, jax.core.Tracer) else float(value)
+
+
+def scan_epochs(model, step, initial_state, xs=None, length=None, report=None, name='loss',
+                accuracy=None):
     """``lax.scan`` over the epochs of a fit, with reports to a progress bar.
 
     Without a bar among the callbacks of ``model`` this is ``lax.scan``.
@@ -338,14 +374,28 @@ def scan_epochs(model, step, initial_state, xs=None, length=None, report=None, n
         while the model trains, 1 once it has converged, 2 once it diverged.
     name : {'loss', 'objective'}
         What the model minimises, as shown.
+    accuracy : callable, optional
+        ``accuracy(new_state)``: the accuracy on the training data.
     """
     interval = report_interval(model._callbacks, model.max_iter)
     if interval is None:
         return lax.scan(step, initial_state, xs, length=length)
 
-    def send(done, loss, stopped):
+    if not any(callback.accuracy for callback in model._callbacks):
+        accuracy = None
+
+    def send(done, loss, stopped, accuracy):
         for callback in model._callbacks:
-            callback._report(name, done, loss, stopped)
+            callback._report(name, done, loss, stopped, accuracy)
+
+    def send_report(args):
+        done, loss, stopped, state = args
+        value = jnp.array(jnp.nan)
+        if accuracy is not None:
+            value = lax.cond(accuracy_is_due(done, model.max_iter),
+                             lambda state: jnp.asarray(accuracy(state), dtype=value.dtype),
+                             lambda state: value, state)
+        jax.debug.callback(send, done, loss, stopped, value)
 
     def reporting_step(carry, item):
         state, was_stopped = carry
@@ -354,9 +404,9 @@ def scan_epochs(model, step, initial_state, xs=None, length=None, report=None, n
         loss, stopped = report(new_state, output)
         stopped = jnp.asarray(stopped, dtype=jnp.int32)
         done = index + 1
-        due = (index == 0) | (done % interval == 0) | ((stopped > 0) & (was_stopped == 0))
-        lax.cond(due, lambda args: jax.debug.callback(send, *args), lambda args: None,
-                 (done, loss, stopped))
+        due = (index == 0) | (done % interval == 0) | (accuracy_is_due(done, model.max_iter)
+                                                       if accuracy is not None else False) | ((stopped > 0) & (was_stopped == 0))
+        lax.cond(due, send_report, lambda args: None, (done, loss, stopped, new_state))
         return (new_state, stopped), output
 
     epochs = jnp.arange(model.max_iter)

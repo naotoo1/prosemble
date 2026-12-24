@@ -30,7 +30,8 @@ as a chain of prototypes:
    gng.fit(spiral)
 
    gng.prototypes_      # node positions
-   gng.edges_           # (60, 60) adjacency of the learned graph
+   gng.edges_           # (60, 60) edge ages; -1 means no edge
+   gng.edges_ >= 0      # adjacency of the learned graph
 
 Self-organizing map
 -------------------

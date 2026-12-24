@@ -59,8 +59,10 @@ of nine values:
    pred = np.asarray(model.predict(jnp.asarray(R_test.reshape(-1, 9))))
    np.mean(pred == y_test)                  # 1.0 (0.997 on average over five training sets)
 
-The distance is the rotation angle between two orientations, and the
-prototypes are moved along geodesics of SO(3).
+The distance is the squared chordal distance :math:`\|R - S\|_F^2`, which
+equals :math:`8 \sin^2(\theta/2)` for a rotation angle :math:`\theta`
+between two orientations, and the prototypes are moved along geodesics of
+SO(3).
 
 Rotations as vectors
 --------------------

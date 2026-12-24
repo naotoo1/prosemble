@@ -138,6 +138,7 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
         self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples, n_features = X.shape
+        samples = np.asarray(X)     # reading rows of a JAX array one by one is slow
 
         # Pre-allocate for max_nodes
         key = self.key
@@ -161,10 +162,9 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
             epoch_error = 0.0
             # Shuffle data
             perm_key = jax.random.fold_in(key2, epoch)
-            perm = jax.random.permutation(perm_key, n_samples)
+            perm = np.asarray(jax.random.permutation(perm_key, n_samples))
 
-            for i in range(n_samples):
-                x = np.array(X[perm[i]])
+            for x in samples[perm]:
                 step += 1
 
                 # Find two closest nodes

@@ -124,6 +124,21 @@ does not implement.
    )
    model.fit(X_train, y_train)
 
+The Python loop evaluates the loss and its gradient step by step and is
+slower than the compiled loop for long trainings; for a few epochs it can
+be faster, as it does not wait for the compilation. Both give the same
+result up to rounding.
+
+To follow a training in the debugger, switch the compilation of JAX off
+for that call. This is much slower and meant only for finding errors:
+
+.. code-block:: python
+
+   import jax
+
+   with jax.disable_jit():
+       model.fit(X_train, y_train)
+
 Models that always use Python loops regardless of ``use_scan``:
 
 - Growing Neural Gas (dynamic topology)

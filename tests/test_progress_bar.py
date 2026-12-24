@@ -1,14 +1,16 @@
 """The progress bar: it shows the training and does not change it."""
 import io
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from prosemble.core import AccuracyHistory, ProgressBar
+from prosemble.core import AccuracyHistory, ProgressBar, set_progress_bar
 from prosemble.core.callbacks import Callback
+from prosemble.core.model_selection import GridSearchCV, cross_val_predict, cross_val_score
 from prosemble.datasets import load_iris_jax
 from prosemble.models import (
-    CBC, FCM, GLVQ, GMLVQ, IPCM, OCGMLVQ, OCRSLVQ, RSLVQ, SRNG, GrowingNeuralGas,
+    CBC, FCM, GLVQ, GMLVQ, IPCM, PCM, OCGMLVQ, OCRSLVQ, RSLVQ, SRNG, GrowingNeuralGas,
     HeskesSOM, KohonenSOM, NeuralGas,
 )
 
@@ -22,6 +24,26 @@ UNSUPERVISED = {FCM: {'n_clusters': 3}, IPCM: {'n_clusters': 3}, NeuralGas: {'n_
 def iris():
     data = load_iris_jax()
     return np.asarray(data.input_data, dtype=np.float32), np.asarray(data.labels)
+
+
+@pytest.fixture(scope='module')
+def large(iris):
+    """Enough values for reports from inside the compiled loop."""
+    X, y = iris
+    return np.tile(X, (15, 1)), np.tile(y, 15)
+
+
+class _Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    stream = _Terminal()
+    # pytest puts back its own sys.stdout before the test starts
+    monkeypatch.setattr('prosemble.core.progress.sys', SimpleNamespace(stdout=stream))
+    return stream
 
 
 def _lines(**settings):
@@ -46,8 +68,8 @@ class TestTrainingIsNotChanged:
     @pytest.mark.parametrize('loop', [{}, {'batch_size': 32}, {'use_scan': False}],
                              ids=['compiled', 'mini-batches', 'python'])
     @pytest.mark.parametrize('model', SUPERVISED)
-    def test_supervised(self, iris, model, loop):
-        X, y = iris
+    def test_supervised(self, large, model, loop):
+        X, y = large
         bar = _lines()
         without = model(max_iter=12, random_seed=0, **loop).fit(X, y)
         shown = model(max_iter=12, random_seed=0, callbacks=[bar], **loop).fit(X, y)
@@ -57,8 +79,8 @@ class TestTrainingIsNotChanged:
         assert f'loss={shown.loss_:.4f}' in _printed(bar)[-1]
 
     @pytest.mark.parametrize('model', UNSUPERVISED)
-    def test_unsupervised(self, iris, model):
-        X, _ = iris
+    def test_unsupervised(self, large, model):
+        X, _ = large
         bar = _lines()
         without = model(max_iter=40, random_seed=0, **UNSUPERVISED[model]).fit(X)
         shown = model(max_iter=40, random_seed=0, callbacks=[bar], **UNSUPERVISED[model]).fit(X)
@@ -66,19 +88,19 @@ class TestTrainingIsNotChanged:
         assert without.n_iter_ == shown.n_iter_
         assert f' {shown.n_iter_}/40 ' in _printed(bar)[-1]
 
-    def test_the_loop_without_a_bar_has_no_reports(self, iris):
-        """The compiled program of a fit without a bar holds no callback."""
+    def test_which_compiled_loops_have_reports(self, iris, large):
+        """None without a bar, and none for tiny data: the program is the same."""
         import jax
-        X, y = iris
 
-        def program(callbacks):
+        def program(X, y, callbacks):
             model = GLVQ(max_iter=5, random_seed=0, callbacks=callbacks).fit(X, y)
             params = {'prototypes': model.prototypes_}
             return str(jax.make_jaxpr(lambda params: model._scan_epochs(
                 X, y, params, model._optimizer.init(params), model.prototype_labels_))(params))
 
-        assert 'callback' not in program(None)
-        assert 'callback' in program([_lines()])
+        assert 'callback' in program(*large, [_lines()])
+        assert program(*large, None) == program(*large, []) and 'callback' not in program(*large, None)
+        assert program(*iris, [_lines()]) == program(*iris, None)
 
 
 class TestChoiceOfTheLoop:
@@ -110,9 +132,9 @@ class TestChoiceOfTheLoop:
 
 class TestWhatIsShown:
 
-    def test_epochs_and_loss_of_the_compiled_loop(self, iris):
+    def test_epochs_and_loss_of_the_compiled_loop(self, large):
         bar = _lines()
-        model = GLVQ(max_iter=20, epsilon=0, random_seed=0, callbacks=[bar]).fit(*iris)
+        model = GLVQ(max_iter=20, epsilon=0, random_seed=0, callbacks=[bar]).fit(*large)
         history = np.asarray(model.loss_history_)
         lines = _printed(bar)
         shown = [int(line.split('Epoch ')[1].split('/')[0]) for line in lines]
@@ -120,16 +142,16 @@ class TestWhatIsShown:
         for epoch, line in zip(shown, lines):
             assert f'loss={history[epoch - 1]:.4f}' in line
 
-    def test_a_long_training_reports_about_a_hundred_times(self, iris, monkeypatch):
+    def test_a_long_training_reports_about_a_hundred_times(self, large, monkeypatch):
         reports = []
         monkeypatch.setattr(ProgressBar, '_report',
                             lambda self, name, done, loss, stopped: reports.append(int(done)))
-        GLVQ(max_iter=1000, epsilon=0, callbacks=[_lines()]).fit(*iris)
+        GLVQ(max_iter=1000, epsilon=0, callbacks=[_lines()]).fit(*large)
         assert sorted(reports) == [1, *range(10, 1001, 10)]
 
     @pytest.mark.parametrize('model, settings', [(GLVQ, {}), (FCM, {'n_clusters': 3})])
-    def test_convergence(self, iris, model, settings):
-        X, y = iris
+    def test_convergence(self, large, model, settings):
+        X, y = large
         bar = _lines()
         fitted = model(max_iter=300, random_seed=0, callbacks=[bar], **settings).fit(
             *((X, y) if model is GLVQ else (X,)))
@@ -138,8 +160,15 @@ class TestWhatIsShown:
         assert f' {fitted.n_iter_}/300  converged, finishing' in before
         assert f' {fitted.n_iter_}/300  converged  [' in last
 
-    def test_divergence(self, iris):
-        X, y = iris
+    def test_tiny_data_shows_the_end(self, iris):
+        bar = _lines()
+        model = GLVQ(max_iter=300, random_seed=0, callbacks=[bar]).fit(*iris)
+        last, = _printed(bar)
+        assert f' {model.n_iter_}/300  converged  [' in last and f'loss={model.loss_:.4f}' in last
+
+    @pytest.mark.parametrize('data', ['iris', 'large'])
+    def test_divergence(self, request, data):
+        X, y = request.getfixturevalue(data)
         bar = _lines()
         model = GMLVQ(max_iter=30, lr=1e25, random_seed=0, callbacks=[bar])
         with pytest.warns(RuntimeWarning, match='diverged'):
@@ -163,14 +192,14 @@ class TestWhatIsShown:
         lines = _printed(bar)
         assert ' phase ' not in lines[0] and 'phase 2  Iteration 1/20' in '\n'.join(lines)
 
-    def test_every_fit_reports_to_the_bar_of_that_time(self, iris):
+    def test_every_fit_reports_to_the_bar_of_that_time(self, large):
         """The stored compiled loop must not keep the first bar."""
         first, second = _lines(), _lines()
-        model = GLVQ(max_iter=5, epsilon=0, callbacks=[first]).fit(*iris)
+        model = GLVQ(max_iter=5, epsilon=0, callbacks=[first]).fit(*large)
         n_lines = len(_printed(first))
-        model.set_params(callbacks=[second]).fit(*iris)
+        model.set_params(callbacks=[second]).fit(*large)
         assert len(_printed(first)) == n_lines == len(_printed(second))
-        model.set_params(callbacks=None).fit(*iris)
+        model.set_params(callbacks=None).fit(*large)
         assert len(_printed(first)) == n_lines == len(_printed(second))
 
 
@@ -185,19 +214,16 @@ class TestOutput:
         assert '100%|█' in text.split('\r')[-1]
         assert max(len(part.rstrip('\n')) for part in text.split('\r')) < 80
 
-    def test_auto_prints_lines_where_there_is_no_terminal(self, iris, capsys):
-        GLVQ(max_iter=5, callbacks=[ProgressBar()]).fit(*iris)
+    def test_auto_prints_lines_where_there_is_no_terminal(self, large, capsys):
+        GLVQ(max_iter=5, callbacks=[ProgressBar()]).fit(*large)
         printed = capsys.readouterr().out
         assert '\r' not in printed and printed.count('\n') >= 5
 
     def test_auto_draws_a_bar_in_a_terminal(self, iris):
-        class Terminal(io.StringIO):
+        class Ascii(_Terminal):
             encoding = 'ascii'
 
-            def isatty(self):
-                return True
-
-        stream = Terminal()
+        stream = Ascii()
         GLVQ(max_iter=5, callbacks=[ProgressBar(file=stream)]).fit(*iris)
         assert '100%|#' in stream.getvalue().split('\r')[-1]
 
@@ -210,3 +236,63 @@ class TestOutput:
     def test_mode_is_checked(self):
         with pytest.raises(ValueError, match="'auto', 'bar' or 'lines'"):
             ProgressBar('bars')
+
+
+class TestDefault:
+
+    @pytest.mark.parametrize('model', [GLVQ, FCM, NeuralGas, GrowingNeuralGas])
+    def test_every_fit_shows_a_bar_in_a_terminal(self, iris, terminal, model):
+        X, y = iris
+        fitted = model(max_iter=5, **UNSUPERVISED.get(model, {}))
+        fitted.fit(*((X, y) if model is GLVQ else (X,)))
+        assert terminal.getvalue().count('\n') == 1
+        assert f'{model.__name__}  ' in terminal.getvalue() and '100%|█' in terminal.getvalue()
+        assert fitted._callbacks == [] and fitted.callbacks is None      # nothing is left behind
+
+    def test_it_is_not_shown_elsewhere(self, iris, capsys):
+        GLVQ(max_iter=5).fit(*iris)
+        assert capsys.readouterr().out == ''
+
+    def test_the_ways_to_switch_it_off(self, iris, terminal):
+        GLVQ(max_iter=5, callbacks=[]).fit(*iris)
+        set_progress_bar(False)
+        try:
+            GLVQ(max_iter=5).fit(*iris)
+            assert terminal.getvalue() == ''
+            GLVQ(max_iter=5, callbacks=[ProgressBar()]).fit(*iris)
+            assert terminal.getvalue().count('\n') == 1
+        finally:
+            set_progress_bar(True)
+
+    def test_a_bar_of_the_user_replaces_it(self, iris, terminal):
+        bar = _lines()
+        GLVQ(max_iter=5, callbacks=[bar]).fit(*iris)
+        assert terminal.getvalue() == '' and _printed(bar)
+
+    def test_it_joins_other_callbacks(self, iris, terminal):
+        X, y = iris
+        history = AccuracyHistory(X, y)
+        model = GLVQ(max_iter=5, callbacks=[history]).fit(X, y)
+        assert f', acc={history.accuracy_[-1]:.4f}' in terminal.getvalue()
+        assert model._callbacks == [history]
+
+    def test_searches_are_silent(self, iris, terminal):
+        X, y = iris
+        cross_val_score(GLVQ(max_iter=3), X, y, cv=2)
+        cross_val_predict(GLVQ(max_iter=3), X, y, cv=2)
+        GridSearchCV(GLVQ(max_iter=3), {'lr': [0.01, 0.1]}, cv=2, refit=False).fit(X, y)
+        assert terminal.getvalue() == ''
+
+    def test_models_trained_inside_a_fit_are_silent(self, iris, terminal):
+        PCM(n_clusters=3, max_iter=5).fit(iris[0])         # starts from an FCM
+        assert 'FCM' not in terminal.getvalue() and terminal.getvalue().count('\n') == 1
+
+    def test_the_line_ends_when_the_training_fails(self, iris, terminal):
+        class Fails(Callback):
+            def on_iteration_end(self, model, info):
+                raise RuntimeError('stop here')
+
+        model = GLVQ(max_iter=5, callbacks=[Fails()])
+        with pytest.raises(RuntimeError, match='stop here'):
+            model.fit(*iris)
+        assert terminal.getvalue().endswith('\n') and len(model._callbacks) == 1

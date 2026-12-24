@@ -33,7 +33,7 @@ from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import (
     InputCheckMixin, caller_stacklevel, check_finite, class_labels, sample_weights)
 from prosemble.core.progress import (
-    needs_python_loop, report_interval, scan_epochs, wait_for_reports)
+    needs_python_loop, report_interval, scan_epochs, end_of_scan)
 from prosemble.core.reject import RejectOptionMixin
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.competitions import wtac
@@ -358,7 +358,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     callbacks : list, optional
         List of Callback objects, called after every epoch. Training then
         runs in the Python loop, full batch or with mini-batches as set by
-        ``batch_size``.
+        ``batch_size``. In a terminal or a notebook ``fit`` adds a progress
+        bar, which does not need that loop; ``[]`` switches it off.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
         but runs all max_iter iterations even after convergence).
@@ -1857,7 +1858,6 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         self._notify_fit_start(X)
         fit_scan(X, y, params, opt_state, proto_labels)
         if self._callbacks:
-            wait_for_reports(self)
             self._notify_end(self._get_resume_params({'prototypes': self.prototypes_}),
                              proto_labels, self.n_iter_ - 1, [self.loss_])
         return self
@@ -1875,6 +1875,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             loss_history.tolist(), int(n_iter),
             opt_state=final_state.opt_state,
         )
+        end_of_scan(self, self._scan_report(final_state, None)[1])
         return self
 
     def _fit_loop_python(self, X, y, params, opt_state, proto_labels):
@@ -2086,6 +2087,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             loss_history.tolist(), int(n_iter),
             opt_state=final_state.opt_state,
         )
+        end_of_scan(self, self._scan_report(final_state, None)[1])
         return self
 
     def _fit_minibatch_python(self, X, y, params, opt_state, proto_labels):
@@ -2597,6 +2599,8 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         epoch and ``on_fit_end(model, info)`` at the end. ``info`` holds
         ``prototypes``, ``iteration`` (counted from 0), ``loss`` (the loss
         recorded for that epoch in ``loss_history_``) and ``max_iter``.
+        In a terminal or a notebook ``fit`` adds a progress bar; ``[]``
+        switches it off.
         Callbacks make the model train in the Python loop.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
@@ -2882,7 +2886,7 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         if self._callbacks:
             self._notify_fit_end(self._build_info(prototypes, iteration, loss))
 
-    def _notify_scan_end(self):
+    def _notify_scan_end(self, final_state):
         """Tell a progress bar that a compiled training has ended."""
-        wait_for_reports(self)
+        end_of_scan(self, final_state.converged)
         self._notify_end(self.prototypes_, self.n_iter_ - 1, self.loss_)

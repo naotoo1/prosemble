@@ -12,3 +12,4 @@
    :toctree: ../generated/
 
    ProgressBar
+   set_progress_bar

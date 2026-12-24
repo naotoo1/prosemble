@@ -310,7 +310,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
         self.n_iter_ = int(n_iter)
         self.loss_ = float(final_state.loss)
         self.loss_history_ = loss_history
-        self._notify_scan_end()
+        self._notify_scan_end(final_state)
         return self
 
     def _fit_with_python_loop(self, X, prototypes, lambda_init_val, keys):

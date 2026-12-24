@@ -7,7 +7,7 @@ from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixi
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import InputCheckMixin
 from prosemble.core.progress import (
-    needs_python_loop, report_interval, scan_epochs, wait_for_reports)
+    needs_python_loop, report_interval, scan_epochs, end_of_scan)
 from functools import lru_cache, partial, wraps
 from typing import Self
 
@@ -91,7 +91,9 @@ class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheck
     restore_best : bool, default=False
         If True, restore centroids from the lowest-objective epoch.
     callbacks : list, optional
-        List of Callback objects for monitoring/visualization.
+        List of Callback objects for monitoring/visualization. In a
+        terminal or a notebook ``fit`` adds a progress bar; ``[]`` switches
+        it off.
 
     Class Attributes (for subclasses)
     ----------------------------------
@@ -504,6 +506,6 @@ class ScanFitMixin:
         # A progress bar, which the compiled loop reports to.
         self._notify_fit_start(X)
         state, history = self._fit_with_scan(X, initial_state)
-        wait_for_reports(self)
+        end_of_scan(self, state.converged)
         self._notify_fit_end(self._build_info(state, state.iteration))
         return state, history

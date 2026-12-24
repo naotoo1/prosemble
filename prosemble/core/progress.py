@@ -1,10 +1,13 @@
 """Progress display of the training loops.
 
-:class:`ProgressBar` shows how far a ``fit`` is. It is the one callback that
-does not need the Python loop: :func:`scan_epochs` sends it the epoch and the
-loss from inside the compiled loop.
+:class:`ProgressBar` shows how far a ``fit`` is. In a terminal or a notebook
+every ``fit`` shows one; :func:`set_progress_bar` switches that off. It is
+the one callback that does not need the Python loop: :func:`scan_epochs`
+sends it the epoch and the loss from inside the compiled loop.
 """
 
+import contextlib
+import contextvars
 import math
 import shutil
 import sys
@@ -12,12 +15,19 @@ import time
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import lax
 
 from .callbacks import AccuracyHistory, Callback
 
 #: Most reports a compiled loop sends in one fit, besides the first and the last.
 _REPORTS_PER_FIT = 100
+
+#: Fewest values in ``X`` for reports from inside a compiled loop. For tiny
+#: data the compiler turns the whole loop into one block, which it cannot do
+#: with reports, and that changes the rounding. Such a training is over at
+#: once: it runs without reports, and the bar shows its end.
+_LIVE_SIZE = 8192
 
 #: What the last value of a report says about the state of the training.
 _STOPPED = (None, 'converged', 'diverged')
@@ -43,14 +53,19 @@ def _number(value):
 class ProgressBar(Callback):
     """Show the progress of ``fit``: epoch, time, speed and loss.
 
-    In a terminal or a notebook one line is updated in place. Anywhere else,
-    for instance in a log file, plain lines are printed, one for every tenth
-    of the training and at least one per minute if epochs end that often.
+    In a terminal or a notebook every ``fit`` shows this bar without being
+    asked; :func:`set_progress_bar` switches it off for all models and
+    ``callbacks=[]`` for one. Pass a ``ProgressBar`` to choose its settings,
+    or to see the progress in a log file.
+
+    In a terminal or a notebook one line is updated in place. Anywhere else
+    plain lines are printed, one for every tenth of the training and at
+    least one per minute if epochs end that often.
 
     The model trains in the loop it would use without the bar. The compiled
     loops send the epoch and the loss to the bar at every percent of
-    ``max_iter``. The numbers agree with those of a fit without the bar up to
-    rounding, because the compiler arranges a loop with reports differently.
+    ``max_iter``. With fewer than 8192 values in ``X`` they send nothing, and
+    the bar shows the end of the training.
 
     Parameters
     ----------
@@ -87,12 +102,14 @@ class ProgressBar(Callback):
         self.mode = mode
         self.file = file
         self._active = False
+        self._live = False
 
     # --- Callback interface ---
 
     def on_fit_start(self, model, X):
-        self._name = type(model).__name__
+        self._name = getattr(model, '_shown_name', None) or type(model).__name__
         self._total = int(model.max_iter)
+        self._live = np.size(X) >= _LIVE_SIZE
         self._unit = 'epoch'
         self._phase = 1
         self._start = time.perf_counter()
@@ -145,6 +162,17 @@ class ProgressBar(Callback):
         if self._active:
             self._unit = 'iteration' if name == 'objective' else 'epoch'
             self._update(int(done), {name: float(loss)}, _STOPPED[int(stopped)])
+
+    def _ended(self, stopped):
+        """Take the state at the end of a compiled loop."""
+        if self._stopped is None:
+            self._stopped = _STOPPED[int(stopped)]
+
+    def _close(self):
+        """End the line of a training that did not come to its end."""
+        if self._active and self._bar:
+            self._output('\n')
+        self._active = False
 
     # --- State ---
 
@@ -223,7 +251,8 @@ class ProgressBar(Callback):
         head += f'  {self._unit.capitalize()} {shown}/{total}'
         tail = f"[{', '.join(times + [f'{k}={_number(v)}' for k, v in self._values.items()])}]"
         if finished and done < total:
-            return f'{head}  {self._stopped or 'stopped early'}  {tail}'
+            reason = self._stopped or 'stopped early'
+            return f'{head}  {reason}  {tail}'
         if self._stopped_at and not finished:
             head += f'  {self._stopped}, finishing'
         head += f'  {100 * done // total:3d}%'
@@ -259,6 +288,9 @@ class ProgressBar(Callback):
             text = '\r' + text + padding + ('\n' if last else '')
         else:
             text += '\n'
+        self._output(text)
+
+    def _output(self, text):
         try:
             stream = self._stream()
             stream.write(text)
@@ -284,7 +316,8 @@ def report_interval(callbacks, max_iter):
     Part of the key under which a compiled loop is stored: the loop with
     reports is another one than the loop without.
     """
-    if not any(_works_in_compiled_loop(callback) for callback in callbacks):
+    if not any(_works_in_compiled_loop(callback) and callback._live
+               for callback in callbacks):
         return None
     return max(1, math.ceil(max_iter / _REPORTS_PER_FIT))
 
@@ -332,7 +365,71 @@ def scan_epochs(model, step, initial_state, xs=None, length=None, report=None, n
     return final_state, outputs
 
 
-def wait_for_reports(model):
-    """Let the reports of a compiled loop arrive before the training ends."""
+def end_of_scan(model, stopped):
+    """Let the reports of a compiled loop arrive, and pass on how it ended.
+
+    ``stopped`` is 1 if the model converged and 2 if it diverged, else 0.
+    """
     if model._callbacks:
         jax.effects_barrier()
+        for callback in model._callbacks:
+            callback._ended(stopped)
+
+
+# --- The bar that every fit shows ---
+
+_shown_by_default = True
+
+#: True while a ``fit`` or a search runs: the models it trains show no bar.
+_inner = contextvars.ContextVar('prosemble_inner_fit', default=False)
+
+
+def set_progress_bar(enabled):
+    """Switch the progress bar that every ``fit`` shows on or off.
+
+    It is on at the start and appears in terminals and notebooks only. A
+    :class:`ProgressBar` among the ``callbacks`` of a model is always shown.
+
+    Parameters
+    ----------
+    enabled : bool
+
+    Examples
+    --------
+    >>> from prosemble.core import set_progress_bar
+    >>> set_progress_bar(False)
+    """
+    global _shown_by_default
+    _shown_by_default = bool(enabled)
+
+
+@contextlib.contextmanager
+def inner_fits():
+    """Models trained inside this block show no progress bar of their own."""
+    token = _inner.set(True)
+    try:
+        yield
+    finally:
+        _inner.reset(token)
+
+
+@contextlib.contextmanager
+def default_progress_bar(model):
+    """Add a progress bar to ``model`` for the ``fit`` that runs inside."""
+    bar = None
+    if (_shown_by_default and not _inner.get()
+            and hasattr(model, '_callbacks')
+            and getattr(model, 'callbacks', None) != []
+            and not any(isinstance(callback, ProgressBar) for callback in model._callbacks)):
+        bar = ProgressBar()
+        if bar._draws_bar():
+            model._callbacks.append(bar)
+        else:
+            bar = None
+    try:
+        with inner_fits():
+            yield
+    finally:
+        if bar is not None:
+            model._callbacks.remove(bar)
+            bar._close()

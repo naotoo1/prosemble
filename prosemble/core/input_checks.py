@@ -17,6 +17,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from prosemble.core.progress import default_progress_bar
+
 
 def check_finite(X, name='X'):
     """Raise ``ValueError`` if ``X`` holds NaN or infinite values.
@@ -167,6 +169,9 @@ def _checks_X(method):
         check_finite(args[0] if args else kwargs.get('X'))
         token = _checked.set(running | {id(self)})
         try:
+            if method.__name__ == 'fit':
+                with default_progress_bar(self):
+                    return method(self, *args, **kwargs)
             return method(self, *args, **kwargs)
         finally:
             _checked.reset(token)

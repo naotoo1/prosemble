@@ -225,6 +225,18 @@ Unreleased
   0.06 and left it unchanged with the Brier cost. ``normalize_metric=False``
   gives the old training. Files saved by 2.5.0 load with False, the value
   they were trained with.
+* :class:`GrowingNeuralGas` follows the algorithm of its paper (Fritzke,
+  1995). Since version 1.0.0 it differed in five points: nodes that had
+  lost all their edges were kept; the edge between the two nearest nodes
+  was renewed before the ageing, so its age was 1 and not 0; the
+  second-nearest node moved even when it was not connected yet; an edge
+  was removed when its age reached ``max_age``, not when it exceeded it;
+  and a new node got half the sum of the errors of its two neighbours, not
+  the halved error of the node with the largest one. The old training is
+  not kept as an option; version 2.5.0 has it. Over eight datasets
+  (30 nodes, five seeds) the error on held-out samples stayed the same
+  within the variation between seeds, except for two half-moons, where it
+  fell by 5.5 % and the graph had the two parts of the data for every seed.
 * The threshold one-class models (OCGLVQ and the 21 models built on it)
   warn when ``y`` holds no outliers. Only outliers keep their
   thresholds from growing; fitted to normal samples alone they came to

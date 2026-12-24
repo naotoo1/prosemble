@@ -1,0 +1,338 @@
+"""Progress display of the training loops.
+
+:class:`ProgressBar` shows how far a ``fit`` is. It is the one callback that
+does not need the Python loop: :func:`scan_epochs` sends it the epoch and the
+loss from inside the compiled loop.
+"""
+
+import math
+import shutil
+import sys
+import time
+
+import jax
+import jax.numpy as jnp
+from jax import lax
+
+from .callbacks import AccuracyHistory, Callback
+
+#: Most reports a compiled loop sends in one fit, besides the first and the last.
+_REPORTS_PER_FIT = 100
+
+#: What the last value of a report says about the state of the training.
+_STOPPED = (None, 'converged', 'diverged')
+
+_SECONDS_BETWEEN_DRAWINGS = 0.1
+_SECONDS_BETWEEN_LINES = 60.0
+
+
+def _clock(seconds):
+    """Seconds as ``mm:ss`` or ``h:mm:ss``."""
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours}:{minutes:02d}:{seconds:02d}' if hours else f'{minutes:02d}:{seconds:02d}'
+
+
+def _number(value):
+    """A loss or a score in a form of nearly constant width."""
+    if value == 0 or 1e-3 <= abs(value) < 1e5:
+        return f'{value:.4f}'
+    return f'{value:.3e}'
+
+
+class ProgressBar(Callback):
+    """Show the progress of ``fit``: epoch, time, speed and loss.
+
+    In a terminal or a notebook one line is updated in place. Anywhere else,
+    for instance in a log file, plain lines are printed, one for every tenth
+    of the training and at least one per minute if epochs end that often.
+
+    The model trains in the loop it would use without the bar. The compiled
+    loops send the epoch and the loss to the bar at every percent of
+    ``max_iter``. The numbers agree with those of a fit without the bar up to
+    rounding, because the compiler arranges a loop with reports differently.
+
+    Parameters
+    ----------
+    mode : {'auto', 'bar', 'lines'}, default='auto'
+        ``'bar'`` updates one line, ``'lines'`` prints new ones, ``'auto'``
+        chooses by where the output goes.
+    file : file-like, optional
+        Where to write. Default: ``sys.stdout``.
+
+    Notes
+    -----
+    Shown are the epoch and ``max_iter``, the time used, the time left if
+    all epochs are trained, the speed, and the ``loss`` of the epoch
+    (``objective`` for the clustering models). ``val_loss`` is added when
+    the model is given validation data, and ``acc`` and ``val_acc``, the
+    last recorded values, when an
+    :class:`~prosemble.core.callbacks.AccuracyHistory` is among the
+    callbacks. The time of the first epoch, which can include compiling, is
+    not used to estimate the time left.
+
+    A compiled loop runs through ``max_iter`` epochs also when the model
+    converges earlier; the parameters no longer change then. The bar says so.
+
+    Examples
+    --------
+    >>> from prosemble.core import ProgressBar
+    >>> model = GMLVQ(n_prototypes_per_class=1, max_iter=100, callbacks=[ProgressBar()])
+    >>> model.fit(X_train, y_train)
+    """
+
+    def __init__(self, mode='auto', file=None):
+        if mode not in ('auto', 'bar', 'lines'):
+            raise ValueError(f"mode must be 'auto', 'bar' or 'lines', got {mode!r}")
+        self.mode = mode
+        self.file = file
+        self._active = False
+
+    # --- Callback interface ---
+
+    def on_fit_start(self, model, X):
+        self._name = type(model).__name__
+        self._total = int(model.max_iter)
+        self._unit = 'epoch'
+        self._phase = 1
+        self._start = time.perf_counter()
+        self._width = 0
+        self._bar_width = 30
+        self._active = True
+        self._bar = self._draws_bar()
+        self._new_phase()
+        if self._bar:
+            self._draw()
+
+    def on_iteration_end(self, model, info):
+        if not self._active:
+            return
+        if 'objective' in info:
+            # The clustering models report the state before an iteration.
+            self._unit = 'iteration'
+            done = int(info['iteration'])
+            if done == 0:
+                if self._done:
+                    self._phase += 1
+                    self._new_phase()
+                return
+            values = {'objective': float(info['objective'])}
+        else:
+            done = int(info['iteration']) + 1
+            values = {'loss': float(info['loss'])}
+        if info.get('val_loss') is not None:
+            values['val_loss'] = float(info['val_loss'])
+        values.update(self._recorded_accuracy(model))
+        self._update(done, values, None)
+
+    def on_fit_end(self, model, info):
+        if not self._active:
+            return
+        self._active = False
+        if 'objective' in info:
+            self._unit = 'iteration'
+            done, last = int(info['iteration']), {'objective': float(info['objective'])}
+        else:
+            done, last = int(info['iteration']) + 1, {'loss': float(info['loss'])}
+        self._done = done
+        self._values = {**self._values, **last, **self._recorded_accuracy(model)}
+        self._write(self._text(finished=True), last=True)
+
+    # --- Reports from a compiled loop ---
+
+    def _report(self, name, done, loss, stopped):
+        """Take a report that a compiled loop sends."""
+        if self._active:
+            self._unit = 'iteration' if name == 'objective' else 'epoch'
+            self._update(int(done), {name: float(loss)}, _STOPPED[int(stopped)])
+
+    # --- State ---
+
+    def _new_phase(self):
+        self._done = 0
+        self._values = {}
+        self._stopped_at = self._stopped = None
+        self._first = None
+        self._drawn = -math.inf
+        self._tenth = 0
+
+    @staticmethod
+    def _recorded_accuracy(model):
+        for callback in getattr(model, '_callbacks', ()):
+            if isinstance(callback, AccuracyHistory) and callback._epochs:
+                names = ('acc', 'val_acc')
+                return {name: scores[0][-1] for name, scores in zip(names, callback._scores)}
+        return {}
+
+    def _update(self, done, values, stopped):
+        if done <= self._done:
+            return                      # a report that was overtaken by a later one
+        now = time.perf_counter()
+        self._done = done
+        if self._first is None:
+            self._first = (done, now)
+        if self._stopped_at is None:
+            self._values = values
+            if stopped:
+                self._stopped_at, self._stopped = done, stopped
+        if self._bar:
+            due = now - self._drawn >= _SECONDS_BETWEEN_DRAWINGS
+        else:
+            tenth = 10 * done // self._total
+            due = (tenth > self._tenth or now - self._drawn >= _SECONDS_BETWEEN_LINES)
+            self._tenth = max(tenth, self._tenth)
+        if due and done < self._total:  # the last epoch is shown by on_fit_end
+            self._drawn = now
+            self._draw()
+
+    # --- Output ---
+
+    def _stream(self):
+        return self.file if self.file is not None else sys.stdout
+
+    def _draws_bar(self):
+        if self.mode != 'auto':
+            return self.mode == 'bar'
+        stream = self._stream()
+        in_notebook = type(stream).__module__.startswith('ipykernel')
+        try:
+            return in_notebook or bool(stream.isatty())
+        except (AttributeError, ValueError):
+            return False
+
+    def _speed(self):
+        """Epochs per second since the first report, or None."""
+        if self._first is None or self._done <= self._first[0]:
+            return None
+        seconds = time.perf_counter() - self._first[1]
+        return (self._done - self._first[0]) / seconds if seconds > 0 else None
+
+    def _text(self, finished=False):
+        done, total = self._done, self._total
+        speed = self._speed()
+        used = _clock(time.perf_counter() - self._start)
+        if finished:
+            times = [used]
+        else:
+            times = [f"{used}<{_clock((total - done) / speed) if speed else '?'}"]
+        if speed and self._bar:
+            times.append(f'{speed:.1f} {self._unit}/s' if speed >= 1
+                         else f'{1 / speed:.1f} s/{self._unit}')
+        shown = done if finished else self._stopped_at or done
+        head = self._name + (f'  phase {self._phase}' if self._phase > 1 else '')
+        head += f'  {self._unit.capitalize()} {shown}/{total}'
+        tail = f"[{', '.join(times + [f'{k}={_number(v)}' for k, v in self._values.items()])}]"
+        if finished and done < total:
+            return f'{head}  {self._stopped or 'stopped early'}  {tail}'
+        if self._stopped_at and not finished:
+            head += f'  {self._stopped}, finishing'
+        head += f'  {100 * done // total:3d}%'
+        if not self._bar:
+            return f'{head}  {tail}'
+        # never wider than before, so that the bar does not jump with the numbers
+        width = min(self._bar_width, self._columns() - len(head) - len(tail) - 4)
+        if not finished:
+            self._bar_width = max(width, 5)
+        if width < 5:
+            return f'{head}  {tail}'
+        filled = width * done // total
+        return f"{head}|{self._block() * filled}{' ' * (width - filled)}| {tail}"
+
+    def _columns(self):
+        return shutil.get_terminal_size((100, 24)).columns
+
+    def _block(self):
+        try:
+            '█'.encode(getattr(self._stream(), 'encoding', None) or 'utf-8')
+            return '█'
+        except (LookupError, UnicodeEncodeError):
+            return '#'
+
+    def _draw(self):
+        self._write(self._text())
+
+    def _write(self, text, last=False):
+        if self._bar:
+            text = text[:max(self._columns() - 1, 1)]   # a longer line would wrap
+            padding = ' ' * max(self._width - len(text), 0)
+            self._width = len(text)
+            text = '\r' + text + padding + ('\n' if last else '')
+        else:
+            text += '\n'
+        try:
+            stream = self._stream()
+            stream.write(text)
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            self._active = False        # a closed output does not stop the training
+
+
+def _works_in_compiled_loop(callback):
+    """True for a progress bar whose reaction to an epoch is not overridden."""
+    return (isinstance(callback, ProgressBar)
+            and type(callback).on_iteration_end is ProgressBar.on_iteration_end)
+
+
+def needs_python_loop(callbacks):
+    """True if a callback has to be called between the epochs."""
+    return not all(_works_in_compiled_loop(callback) for callback in callbacks)
+
+
+def report_interval(callbacks, max_iter):
+    """Epochs between two reports of a compiled loop, None without a bar.
+
+    Part of the key under which a compiled loop is stored: the loop with
+    reports is another one than the loop without.
+    """
+    if not any(_works_in_compiled_loop(callback) for callback in callbacks):
+        return None
+    return max(1, math.ceil(max_iter / _REPORTS_PER_FIT))
+
+
+def scan_epochs(model, step, initial_state, xs=None, length=None, report=None, name='loss'):
+    """``lax.scan`` over the epochs of a fit, with reports to a progress bar.
+
+    Without a bar among the callbacks of ``model`` this is ``lax.scan``.
+
+    Parameters
+    ----------
+    model : object
+        The model in training; its ``_callbacks`` receive the reports.
+    step, initial_state, xs, length
+        As for ``lax.scan``.
+    report : callable
+        ``report(new_state, output) -> (loss, stopped)``; ``stopped`` is 0
+        while the model trains, 1 once it has converged, 2 once it diverged.
+    name : {'loss', 'objective'}
+        What the model minimises, as shown.
+    """
+    interval = report_interval(model._callbacks, model.max_iter)
+    if interval is None:
+        return lax.scan(step, initial_state, xs, length=length)
+
+    def send(done, loss, stopped):
+        for callback in model._callbacks:
+            callback._report(name, done, loss, stopped)
+
+    def reporting_step(carry, item):
+        state, was_stopped = carry
+        index, x = item
+        new_state, output = step(state, x)
+        loss, stopped = report(new_state, output)
+        stopped = jnp.asarray(stopped, dtype=jnp.int32)
+        done = index + 1
+        due = (index == 0) | (done % interval == 0) | ((stopped > 0) & (was_stopped == 0))
+        lax.cond(due, lambda args: jax.debug.callback(send, *args), lambda args: None,
+                 (done, loss, stopped))
+        return (new_state, stopped), output
+
+    epochs = jnp.arange(model.max_iter)
+    (final_state, _), outputs = lax.scan(
+        reporting_step, (initial_state, jnp.array(0, dtype=jnp.int32)), (epochs, xs))
+    return final_state, outputs
+
+
+def wait_for_reports(model):
+    """Let the reports of a compiled loop arrive before the training ends."""
+    if model._callbacks:
+        jax.effects_barrier()

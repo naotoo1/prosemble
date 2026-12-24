@@ -6,6 +6,8 @@ from abc import ABC, abstractmethod
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.progress import (
+    needs_python_loop, report_interval, scan_epochs, wait_for_reports)
 from functools import lru_cache, partial, wraps
 from typing import Self
 
@@ -171,7 +173,8 @@ class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheck
     def _settings_key(self):
         """The current settings as a hashable value."""
         values = (getattr(self, name) for name in _setting_names(type(self)))
-        return tuple(v.item() if hasattr(v, 'item') else v for v in values)
+        return (report_interval(self._callbacks, self.max_iter),
+                *(v.item() if hasattr(v, 'item') else v for v in values))
 
     def _validate_input(self, X):
         """Validate and convert input data to JAX array.
@@ -437,8 +440,10 @@ class ScanFitMixin:
             )
             return new_state, metrics
 
-        final_state, history = jax.lax.scan(
-            scan_fn, initial_state, None, length=self.max_iter
+        final_state, history = scan_epochs(
+            self, scan_fn, initial_state, None, length=self.max_iter,
+            report=lambda state, metrics: (metrics['objective'], state.converged),
+            name='objective',
         )
         return final_state, history
 
@@ -491,6 +496,14 @@ class ScanFitMixin:
 
     def _run_training(self, X, initial_state):
         """Route to scan or callbacks path."""
-        if self._callbacks or self.patience is not None or self.restore_best:
+        if (needs_python_loop(self._callbacks) or self.patience is not None
+                or self.restore_best):
             return self._fit_with_callbacks(X, initial_state)
-        return self._fit_with_scan(X, initial_state)
+        if not self._callbacks:
+            return self._fit_with_scan(X, initial_state)
+        # A progress bar, which the compiled loop reports to.
+        self._notify_fit_start(X)
+        state, history = self._fit_with_scan(X, initial_state)
+        wait_for_reports(self)
+        self._notify_fit_end(self._build_info(state, state.iteration))
+        return state, history

@@ -21,6 +21,7 @@ from jax import jit, lax
 
 from prosemble.models.prototype_base import UnsupervisedPrototypeModel, scan_iterations
 from prosemble.core.distance import squared_euclidean_distance_matrix
+from prosemble.core.progress import scan_epochs
 
 
 class NGState(NamedTuple):
@@ -273,9 +274,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
         def scan_fn(state, key):
             return self._ng_step(state, X, lambda_init, key)
 
-        final_state, (loss_history, totals) = lax.scan(
-            scan_fn, initial_state, keys
-        )
+        final_state, (loss_history, totals) = scan_epochs(
+            self, scan_fn, initial_state, keys, report=self._scan_report)
         return final_state, loss_history, totals
 
     def fit(self, X):
@@ -300,6 +300,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
     def _fit_with_scan(self, X, prototypes, lambda_init_val, keys):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
+        self._notify_fit_start(X)
         final_state, loss_history, totals = self._fit_scan(
             self._trace_key(), X, prototypes, lambda_init, keys)
 
@@ -309,6 +310,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
         self.n_iter_ = int(n_iter)
         self.loss_ = float(final_state.loss)
         self.loss_history_ = loss_history
+        self._notify_scan_end()
         return self
 
     def _fit_with_python_loop(self, X, prototypes, lambda_init_val, keys):

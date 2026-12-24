@@ -1,0 +1,5 @@
+# model dataset reason
+# Since 2.5.0:
+DKKohonenSOM cancer kernel width from the data instead of 1.0; before, 18 % of the samples tied, now the map equals KohonenSOM and its quantisation error is lower
+DKHeskesSOM iris kernel width from the data instead of 1.0; the quantisation error is lower
+SLNG iris better on some datasets and worse on others; left as it is (decided 2026-12-23)

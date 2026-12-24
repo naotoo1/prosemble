@@ -683,7 +683,8 @@ class GridSearchCV:
     refit : bool, default=True
         If True, refit the best model on the full dataset after search.
     verbose : int, default=0
-        0=silent, 1=per-combo summary, 2=per-fold detail.
+        0 prints nothing, 1 prints the mean and standard deviation of the
+        scores of each combination, 2 also prints the score of each fold.
 
     Attributes
     ----------
@@ -786,6 +787,9 @@ class GridSearchCV:
                     f"[{combo_idx + 1}/{len(param_combos)}] "
                     f"{params} -> {mean_score:.4f} +/- {std_score:.4f}"
                 )
+            if self.verbose >= 2:
+                print("    folds: " + ", ".join(
+                    f"{score:.4f}" for score in all_results[-1]['fold_scores']))
 
         # Rank by mean score (descending). NaN compares as neither larger
         # nor smaller and would leave the list unsorted: such settings
@@ -897,7 +901,8 @@ class RandomizedSearchCV(GridSearchCV):
     refit : bool, default=True
         If True, refit the best model on the full dataset after search.
     verbose : int, default=0
-        0=silent, 1=per-setting summary.
+        0 prints nothing, 1 prints the mean and standard deviation of the
+        scores of each setting, 2 also prints the score of each fold.
 
     Attributes
     ----------

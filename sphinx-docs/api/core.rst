@@ -132,6 +132,8 @@ Callbacks and visualization
 
    * - :doc:`prosemble.core.callbacks <core/callbacks>`
      - Callbacks during training, among them the accuracy after every epoch.
+   * - :doc:`prosemble.core.progress <core/progress>`
+     - The progress bar of the training.
    * - :doc:`prosemble.core.vis <core/vis>`
      - Visualization utilities for prosemble models.
    * - :doc:`prosemble.core.visualizer <core/visualizer>`
@@ -179,6 +181,7 @@ Utilities and protocols
    core/quantization
    core/onnx_export
    core/callbacks
+   core/progress
    core/vis
    core/visualizer
    core/utils

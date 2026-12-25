@@ -46,6 +46,7 @@ import numpy as np
 from prosemble.core.evaluation import (
     ResampledTTestResult, confusion_matrix, corrected_resampled_ttest)
 from prosemble.core.model_selection import _is_supervised, _resolve_cv, clone
+from prosemble.core.progress import inner_fits
 from prosemble.core.reproducibility import (
     _environment, _plain, data_fingerprint, fingerprint_arrays, model_fingerprint,
     split_fingerprint)
@@ -740,10 +741,11 @@ class Study:
         begin = time.perf_counter()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
-            if _is_supervised(estimator):
-                estimator.fit(X[train], y[train])
-            else:
-                estimator.fit(X[train])
+            with inner_fits():
+                if _is_supervised(estimator):
+                    estimator.fit(X[train], y[train])
+                else:
+                    estimator.fit(X[train])
             predicted = np.asarray(estimator.predict(X[test]))
         runtime = time.perf_counter() - begin
         raised = []

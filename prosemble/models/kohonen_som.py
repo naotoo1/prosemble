@@ -15,10 +15,11 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit, lax
+from jax import jit
 
 from prosemble.models.prototype_base import UnsupervisedPrototypeModel, scan_iterations
 from prosemble.core.distance import squared_euclidean_distance_matrix
+from prosemble.core.progress import scan_epochs
 
 
 class SOMState(NamedTuple):
@@ -180,9 +181,9 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         def scan_fn(state, _):
             return self._som_step(state, X, grid_dist_sq, sigma_init)
 
-        final_state, loss_history = lax.scan(
-            scan_fn, initial_state, None, length=self.max_iter
-        )
+        final_state, loss_history = scan_epochs(
+            self, scan_fn, initial_state, None, length=self.max_iter,
+            report=self._scan_report)
         return final_state, loss_history
 
     def fit(self, X):
@@ -211,6 +212,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
     def _fit_with_scan(self, X, prototypes, grid_dist_sq, sigma_init_val):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         sigma_init = jnp.array(sigma_init_val, dtype=jnp.float32)
+        self._notify_fit_start(X)
         final_state, loss_history = self._fit_scan(
             self._trace_key(), X, prototypes, grid_dist_sq, sigma_init)
 
@@ -220,6 +222,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         self.n_iter_ = int(n_iter)
         self.loss_ = float(final_state.loss)
         self.loss_history_ = loss_history
+        self._notify_scan_end(final_state)
         return self
 
     def _fit_with_python_loop(self, X, prototypes, grid_dist_sq, sigma_init_val):

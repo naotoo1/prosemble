@@ -25,6 +25,7 @@ import chex
 
 from prosemble.core.utils import k_fold_split_jax, accuracy_score_jax, balanced_accuracy_score_jax
 from prosemble.core.pipeline import NotFittedError
+from prosemble.core.progress import inner_fits
 
 
 def clone(estimator, **override_params):
@@ -521,9 +522,11 @@ def _fit_and_score(estimator, X, y, train, test, scorer):
     if _is_supervised(estimator):
         if y is None:
             raise ValueError("y must be provided for supervised estimators.")
-        estimator.fit(X[train], y[train])
+        with inner_fits():
+            estimator.fit(X[train], y[train])
         return float(scorer(y[test], estimator.predict(X[test])))
-    estimator.fit(X[train])
+    with inner_fits():
+        estimator.fit(X[train])
     if y is not None:
         return float(scorer(y[test], estimator.predict(X[test])))
     # Unsupervised custom scorer: scorer(estimator, X_test)
@@ -651,9 +654,11 @@ def cross_val_predict(
         if _is_supervised(model):
             if y is None:
                 raise ValueError("y must be provided for supervised estimators.")
-            model.fit(X[train], y[train])
+            with inner_fits():
+                model.fit(X[train], y[train])
         else:
-            model.fit(X[train])
+            with inner_fits():
+                model.fit(X[train])
         parts.append(np.asarray(getattr(model, method)(X[test])))
     order = np.concatenate([np.asarray(test) for _, test in splits])
     predictions = np.concatenate(parts)

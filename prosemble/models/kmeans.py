@@ -155,6 +155,7 @@ class KMeansPlusPlus:
         )
 
         # Pass k-means++ centroids to HCM
+        self._hcm._shown_name = type(self).__name__     # in the progress bar
         self._hcm.fit(X, initial_centroids=initial_centroids)
 
         # Copy results

@@ -9,6 +9,7 @@ from .utils import *
 from .initializers import *
 from .visualizer import LiveVisualizer
 from .callbacks import Callback, VisualizationCallback, AccuracyHistory
+from .progress import ProgressBar, set_progress_bar
 from .quantization import MetadataCollectorMixin, QuantizationMixin
 from .vis import (
     plot_umatrix, plot_hit_map, plot_component_planes, plot_som_grid,
@@ -83,6 +84,8 @@ __all__ = _distance_all + [
     'Callback',
     'VisualizationCallback',
     'AccuracyHistory',
+    'ProgressBar',
+    'set_progress_bar',
     # Visualization
     'plot_umatrix', 'plot_hit_map', 'plot_component_planes', 'plot_som_grid',
     'plot_som_loss', 'plot_som_summary',

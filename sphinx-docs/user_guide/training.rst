@@ -28,7 +28,8 @@ Of them, the fuzzy clustering and the topology models accept only
    with ``jax.lax.scan``, which runs all ``max_iter`` iterations. Options
    that need Python control flow (validation data, patience, class or
    sample weights, callbacks, ``restore_best``, EMA, lookahead) switch to
-   a Python loop automatically.
+   a Python loop automatically. A :ref:`progress bar <training-progress-bar>`
+   is the one callback that does not.
 
 .. _training-input:
 
@@ -97,7 +98,7 @@ loop overhead and is the fastest option. The supervised Riemannian models
 are the exception: their default is ``use_scan=False``.
 
 Set ``use_scan=False`` to switch to a Python loop. The Python loop is
-also used automatically with callbacks, sample weights, ``class_weight``
+also used automatically with callbacks (other than a progress bar), sample weights, ``class_weight``
 (which ``fit`` turns into sample weights), validation data, ``patience``,
 ``restore_best``, ``ema_decay`` or ``lookahead``, which the compiled loop
 does not implement.
@@ -147,8 +148,8 @@ Models that always use Python loops regardless of ``use_scan``:
 - IPCM, IPCM2, KIPCM and KIPCM2 (two phases run one after the other)
 
 The other fuzzy clustering models use ``lax.scan`` by default and fall
-back to a Python loop when callbacks, patience, or ``restore_best`` are
-enabled.
+back to a Python loop when callbacks other than a progress bar, patience,
+or ``restore_best`` are enabled.
 
 Mini-Batch Training
 ~~~~~~~~~~~~~~~~~~~
@@ -1046,6 +1047,76 @@ models it holds ``centroids``, ``labels``, ``weights``, ``iteration``,
 ``objective`` and ``max_iter``. For the neural-gas, growing-neural-gas
 and SOM models it holds ``prototypes``, ``iteration``, ``loss`` and
 ``max_iter``.
+
+.. _training-progress-bar:
+
+Progress bar
+~~~~~~~~~~~~
+
+In a terminal or a notebook, ``fit`` shows how far the training is, in one
+line that is updated in place:
+
+.. code-block:: python
+
+   from prosemble.models import GMLVQ
+
+   model = GMLVQ(n_prototypes_per_class=2, max_iter=40, lr=0.01)
+   model.fit(X_train, y_train)
+
+.. code-block:: text
+
+   GMLVQ  Epoch 19/40   47%|██████████████                | [00:06<00:06, 3.4 epoch/s, loss=-0.5641]
+
+From left to right: the epoch and ``max_iter``, the time used, the time
+left, the speed, and the training loss of the epoch, the value that
+``loss_history_`` keeps. The clustering models show their ``objective``.
+
+``val_loss`` is added when ``fit`` is given ``validation_data``, and the
+accuracy when an ``AccuracyHistory`` (next section) is among the callbacks:
+
+.. code-block:: python
+
+   from prosemble.core import AccuracyHistory
+
+   model = GMLVQ(n_prototypes_per_class=1, max_iter=100, lr=0.01,
+                 callbacks=[AccuracyHistory(X_train, y_train)])
+   model.fit(X_train, y_train)
+
+.. code-block:: text
+
+   GMLVQ  Epoch 100/100  100%|█████████████████| [00:01, 102.2 epoch/s, loss=-0.8805, acc=0.9800]
+
+The bar can be switched off or set up:
+
+.. code-block:: python
+
+   from prosemble.core import ProgressBar, set_progress_bar
+
+   set_progress_bar(False)                          # no bar for any model
+   GMLVQ(callbacks=[])                              # no bar for this model
+   GMLVQ(callbacks=[ProgressBar(mode="lines")])     # plain lines, for a log file
+
+* Without a terminal or a notebook, nothing is printed unless a
+  ``ProgressBar`` is among the callbacks. It then prints one line for every
+  tenth of the training.
+* The bar works from inside the compiled loop, so training keeps its speed
+  and gives the same model. With fewer than 8192 values in ``X`` the bar
+  only shows the end of the training, which is over at once.
+* A negative loss is normal for GLVQ. Its default loss is the mean of
+  :math:`(d^+ - d^-) / (d^+ + d^-)`, where :math:`d^+` is the distance of a
+  sample to the nearest prototype of its own class and :math:`d^-` to the
+  nearest one of another class. It is negative for a correctly classified
+  sample and never below -1.
+* The compiled loop runs through all ``max_iter`` epochs. If the model
+  converges earlier, the bar shows the epoch and "converged, finishing".
+* The time left is known after the second report, because the first epoch
+  can include compiling. It is an estimate for all ``max_iter`` epochs.
+* The models that a search or a cross-validation compares, and models trained
+  inside another model, show no bar. :class:`~prosemble.models.IRMA` shows the one of its final
+  classifier.
+* :class:`~prosemble.models.LVQ1`, :class:`~prosemble.models.LVQ21` and
+  :class:`~prosemble.models.MedianLVQ` do not call callbacks and have no
+  progress bar.
 
 Accuracy per epoch
 ~~~~~~~~~~~~~~~~~~

@@ -25,6 +25,7 @@
 
           dependencies = with python.pkgs; [
             numpy
+            scipy
             scikit-learn
             matplotlib
             jax

@@ -1,5 +1,6 @@
 """Tests for Iterated Relevance Matrix Analysis."""
 
+import io
 import warnings
 
 import jax.numpy as jnp
@@ -7,7 +8,7 @@ import matplotlib
 import numpy as np
 import pytest
 
-from prosemble.core import plot_irma_directions
+from prosemble.core import ProgressBar, plot_irma_directions
 from prosemble.core.model_selection import GridSearchCV, clone, cross_val_score
 from prosemble.core.utils import balanced_accuracy_score_jax
 from prosemble.models import GMLVQ, GRLVQ, IRMA, OCGMLVQ
@@ -779,3 +780,14 @@ class TestOneClass:
         # a direction points to neither group: the relevance cells are grey
         cells = [p.get_facecolor()[:3] for p in fig.axes[1].patches]
         assert all(max(c) - min(c) < 0.02 for c in cells)
+
+
+@pytest.mark.parametrize('family', [GMLVQ, OCGMLVQ])
+def test_progress_bar_names_irma(family):
+    X, y = _blocks(n=80)
+    out = io.StringIO()
+    estimator = family(max_iter=5, callbacks=[ProgressBar('lines', out)])
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        IRMA(max_rounds=1, estimator=estimator).fit(X, y)
+    assert out.getvalue().startswith('IRMA ')

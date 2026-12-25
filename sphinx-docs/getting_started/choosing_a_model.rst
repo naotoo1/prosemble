@@ -192,11 +192,12 @@ every round, not just in the first. Draw all rounds at once with
 ``from prosemble.core import plot_irma_directions``.
 ``IRMA(estimator=OCGMLVQ(...))`` runs every round with a
 :class:`OCGMLVQ` and finds the directions in which labelled outliers
-differ from the normal class. IRMA has a ``predict``, but to classify use
-:class:`GMLVQ` (or :class:`OCGMLVQ` to detect outliers). The tutorial
-:doc:`/tutorials/all_relevant_features` goes through a full analysis;
-the IRMA section of :doc:`/user_guide/classification/metric_learning`
-explains every option.
+differ from the normal class, and ``IRMA(estimator=WGMLVQ(...))`` runs
+every round with a :class:`WGMLVQ`. IRMA has a ``predict``, but to
+classify use :class:`GMLVQ` (or :class:`OCGMLVQ` to detect outliers). The
+tutorial :doc:`/tutorials/all_relevant_features` goes through a full
+analysis; the IRMA section of
+:doc:`/user_guide/classification/metric_learning` explains every option.
 
 Details: :doc:`/user_guide/classification/metric_learning` and
 :doc:`/user_guide/interpretation`.

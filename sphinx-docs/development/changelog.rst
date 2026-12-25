@@ -6,8 +6,8 @@ Changelog
 Notable changes in each release. Pull request numbers link to the
 details on GitHub.
 
-Unreleased
-----------
+2.5.1 (2026-12-25)
+------------------
 
 **New models and features**
 
@@ -17,8 +17,9 @@ Unreleased
   that separate the classes round by round and combines them into one
   metric. ``transform`` projects data on the directions, ``round_model``
   returns the classifier of a round, ``initial_directions`` blocks known
-  effects, ``min_accuracy`` ends the rounds, and ``estimator`` runs the
-  analysis with another model, for example OCGMLVQ.
+  effects, ``min_accuracy`` ends the rounds, and ``estimator`` sets the
+  matrix-learning model of the rounds: :class:`GMLVQ` for two or more
+  classes, :class:`OCGMLVQ` for one-class problems.
 * ``subspace_bound`` on every model with a tangent subspace: the restricted
   tangent distance of Saralajew and Villmann (2016). The default is 1.0 for
   the Riemannian models in the Poincaré ball and no bound elsewhere.
@@ -36,6 +37,17 @@ Unreleased
 * ``topology(X)`` and ``adjacency_`` of :class:`RiemannianNeuralGas` give
   the neighbourhood graph of the prototypes; ``export_predict`` is
   available.
+
+*Training progress*
+
+* ``fit`` shows a progress bar in terminals and notebooks: the epoch, the
+  time, the loss and, for classifiers, the training accuracy. The compiled
+  training loop is kept, and the trained model is the same.
+  ``set_progress_bar(False)`` switches the bar off, and ``ProgressBar`` in
+  ``callbacks`` sets it up. See :doc:`/user_guide/training`.
+* ``verbose=2`` prints the score of each fold in ``GridSearchCV`` and
+  ``RandomizedSearchCV``.
+* :class:`GrowingNeuralGas` trains faster.
 
 *Model selection and evaluation*
 

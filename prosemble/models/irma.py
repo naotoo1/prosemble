@@ -887,6 +887,7 @@ class _OneClassIRMA(_IteratedRelevance, _FixedMetricOCGMLVQ):
     :class:`OCGMLVQ` apart from ``latent_dim`` and ``distance_fn``.
     """
 
+    _shown_name = 'IRMA'        # in the progress bar
     _family = OCGMLVQ
     _round_class = _RoundOCGMLVQ
     _fixed_class = _FixedMetricOCGMLVQ

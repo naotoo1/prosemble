@@ -11,7 +11,7 @@ import pytest
 from prosemble.core import ProgressBar, plot_irma_directions
 from prosemble.core.model_selection import GridSearchCV, clone, cross_val_score
 from prosemble.core.utils import balanced_accuracy_score_jax
-from prosemble.models import GMLVQ, GRLVQ, IRMA, OCGMLVQ
+from prosemble.models import GMLVQ, GRLVQ, IRMA, OCGMLVQ, WGMLVQ
 from prosemble.models.irma import balanced_accuracy_chance_test
 
 matplotlib.use('Agg')
@@ -652,6 +652,8 @@ class TestEstimator:
         (lambda: IRMA(n_prototypes_per_class=2, estimator=OCGMLVQ()), TypeError, 'not a setting of OCGMLVQ'),
         (lambda: IRMA(estimator=OCGMLVQ(latent_dim=2)), ValueError, 'latent_dim'),
         (lambda: IRMA(estimator=GRLVQ()), ValueError, 'cannot run with GRLVQ'),
+        (lambda: IRMA(estimator=WGMLVQ(latent_dim=2)), ValueError, 'latent_dim'),
+        (lambda: IRMA(estimator=WGMLVQ(normalize_metric=True)), ValueError, 'hold the scale'),
         (lambda: IRMA().set_params(estimator=OCGMLVQ()), TypeError, 'runs with GMLVQ'),
     ])
     def test_refused(self, build, error, message):
@@ -782,7 +784,100 @@ class TestOneClass:
         assert all(max(c) - min(c) < 0.02 for c in cells)
 
 
-@pytest.mark.parametrize('family', [GMLVQ, OCGMLVQ])
+@pytest.fixture(scope='module')
+def wasserstein():
+    X, y = _blocks()
+    model = IRMA(max_rounds=4, estimator=WGMLVQ(max_iter=500, lr=0.02))
+    return X, y, model.fit(X, y)
+
+
+class TestWasserstein:
+    """IRMA(estimator=WGMLVQ(...)): prototypes with variances."""
+
+    def test_finds_what_one_model_leaves_out(self, wasserstein):
+        X, y, model = wasserstein
+        assert isinstance(model, IRMA) and isinstance(model, WGMLVQ)
+        relevances = np.asarray(model.round_relevances_)
+        assert relevances[0].argmax() == 0 and relevances[1].argmax() == 1   # feature 1 is redundant
+        assert float(model.round_p_values_[1]) < model.alpha
+        assert float(model.combined_accuracy_) > 0.85
+        V = np.asarray(model.directions_)
+        np.testing.assert_allclose(V @ V.T, np.eye(len(V)), atol=1e-5)
+
+    def test_the_distance_ignores_the_directions_found(self, wasserstein):
+        X, _, model = wasserstein
+        second = model.round_model(2)
+        first_direction = np.asarray(model.directions_)[0]
+        moved = X + 3.0 * np.random.default_rng(0).normal(size=(len(X), 1)) * first_direction
+        np.testing.assert_allclose(np.asarray(second._compute_distances_for_rejection(moved)),
+                                   np.asarray(second._compute_distances_for_rejection(X)), rtol=1e-4)
+
+    def test_scale_and_distance(self, wasserstein):
+        X, _, model = wasserstein
+        d = X.shape[1]
+        for omega in [*np.asarray(model.round_omegas_), np.asarray(model.omega_)]:
+            assert np.sum(omega ** 2) == pytest.approx(d, rel=1e-4)
+        np.testing.assert_allclose(np.diag(np.asarray(model.lambda_matrix)) / d,
+                                   np.asarray(model.relevances_), atol=1e-5)
+        # sum_i a_i ((x - mu)^T v_i)^2, scaled, plus the variances
+        diff = X[:, None] - np.asarray(model.prototypes_)[None]
+        along = (diff @ np.asarray(model.directions_).T) ** 2 @ np.asarray(model.direction_weights_)
+        expected = d * along + np.asarray(model.prototype_variances_).sum(1)
+        np.testing.assert_allclose(np.asarray(model._compute_distances_for_rejection(X)), expected, rtol=1e-3)
+        np.testing.assert_array_equal(np.asarray(model.predict(X)), expected.argmin(1))
+
+    def test_no_class_information_warns(self):
+        rng = np.random.default_rng(3)
+        X, y = rng.normal(size=(200, 5)).astype(np.float32), np.arange(200) % 2
+        with pytest.warns(RuntimeWarning, match='not significantly better than chance'):
+            IRMA(estimator=WGMLVQ(max_iter=50)).fit(X, y)
+
+    def test_round_model(self, wasserstein):
+        X, _, model = wasserstein
+        first = model.round_model(1)
+        assert type(first) is WGMLVQ
+        np.testing.assert_array_equal(np.asarray(first.prototype_variances_),
+                                      np.asarray(model.round_variances_[0]))
+        # nothing is blocked in the first round: the trainer of the rounds gives the same model
+        from prosemble.models.irma import _projector, _RoundWGMLVQ
+        X, y, _ = wasserstein
+        trainer = _RoundWGMLVQ(max_iter=500, lr=0.02, prototypes_initializer='class_conditional_mean')
+        trainer._projector = _projector(np.zeros((X.shape[1], 0)))
+        trainer.fit(X, y)
+        np.testing.assert_array_equal(np.asarray(trainer.predict(X)), np.asarray(first.predict(X)))
+
+    def test_save_load_clone_and_resume(self, wasserstein, tmp_path):
+        X, y, model = wasserstein
+        path = str(tmp_path / 'w.npz')
+        model.save(path)
+        loaded = IRMA.load(path)
+        assert type(loaded) is type(model)
+        for one, other in ((loaded, model), (loaded.round_model(2), model.round_model(2))):
+            np.testing.assert_array_equal(np.asarray(one._compute_distances_for_rejection(X)),
+                                          np.asarray(other._compute_distances_for_rejection(X)))
+        loaded.fit(X, y, resume=True)
+        np.testing.assert_allclose(np.asarray(loaded.omega_), np.asarray(model.omega_), atol=1e-6)
+        copy = clone(model)
+        assert type(copy) is type(model) and copy.get_params() == model.get_params()
+        assert repr(copy).startswith('IRMA(estimator=WGMLVQ(')
+
+    def test_onnx(self, wasserstein, tmp_path):
+        pytest.importorskip('onnx')
+        onnxruntime = pytest.importorskip('onnxruntime')
+        X, _, model = wasserstein
+        path = str(tmp_path / 'w.onnx')
+        model.export_onnx(batch_size=len(X), path=path)
+        session = onnxruntime.InferenceSession(path, providers=['CPUExecutionProvider'])
+        labels = session.run(None, {session.get_inputs()[0].name: X})[0]
+        np.testing.assert_array_equal(labels.ravel(), np.asarray(model.predict(X)))
+
+    def test_plot(self, wasserstein):
+        X, y, model = wasserstein
+        axes = plot_irma_directions(model, X, y).axes
+        assert any(t.get_text().startswith('WGMLVQ') for t in axes[0].texts)
+
+
+@pytest.mark.parametrize('family', [GMLVQ, OCGMLVQ, WGMLVQ])
 def test_progress_bar_names_irma(family):
     X, y = _blocks(n=80)
     out = io.StringIO()

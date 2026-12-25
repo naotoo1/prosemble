@@ -47,6 +47,7 @@ from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.losses import glvq_mu
 from prosemble.core.utils import scale_gradient
+from prosemble.core.progress import as_number
 
 
 @jit
@@ -357,7 +358,7 @@ class SMNG(SupervisedPrototypeModel):
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.omega_ = params['omega']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     @property
     def omega_matrix(self):

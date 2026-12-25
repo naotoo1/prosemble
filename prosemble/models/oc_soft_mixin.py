@@ -159,6 +159,9 @@ class OneClassSoftMixin:
     _encode_labels = False
     # the loss reads the reference distribution, the updates its scale
     _compile_every_fit = True
+
+    #: ``threshold_`` is set after the training.
+    _predicts_during_training = False
     _hyperparams = ('n_prototypes', 'n_outlier_prototypes', 'target_label',
                     'noise_ratio', 'noise_scale', 'nu', 'outlier_weight')
     _fitted_array_names = ('bias_', 'threshold_', 'reference_loc_',

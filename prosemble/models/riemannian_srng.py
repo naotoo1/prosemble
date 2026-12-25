@@ -25,6 +25,7 @@ from prosemble.core.riemannian_optim import (
     riemannian_update, supports_riemannian_update,
 )
 from prosemble.core.utils import scale_gradient
+from prosemble.core.progress import as_number
 
 
 # ---------------------------------------------------------------------------
@@ -832,7 +833,7 @@ class RiemannianSRNG(SupervisedPrototypeModel):
 
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _compute_distances_for_rejection(self, X):
         """Distances between ``X`` and the prototypes under the trained

@@ -33,7 +33,7 @@ from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import (
     InputCheckMixin, caller_stacklevel, check_finite, class_labels, sample_weights)
 from prosemble.core.progress import (
-    needs_python_loop, report_interval, scan_epochs, end_of_scan)
+    ProgressBar, end_of_scan, needs_python_loop, report_interval, scan_epochs)
 from prosemble.core.reject import RejectOptionMixin
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.competitions import wtac
@@ -1800,6 +1800,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         final_state, loss_history = scan_epochs(
             self, scan_fn, initial_state, None, length=self.max_iter,
             report=self._scan_report,
+            accuracy=self._scan_accuracy(X, y, proto_labels),
         )
         return final_state, loss_history
 
@@ -1848,6 +1849,11 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         the full-batch loop without ``batch_size``, the mini-batch loop
         with it.
         """
+        for callback in self._callbacks:
+            if (self._predicts_during_training and isinstance(callback, ProgressBar)
+                    and callback.accuracy):
+                callback._accuracy_of = lambda params: self._training_accuracy(
+                    *self._where_the_data_are(params, X), y, proto_labels)
         use_scan = self.use_scan and not self._needs_python_loop()
         if not use_scan:
             if self.batch_size is not None:
@@ -2075,8 +2081,10 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 )
                 return new_state, frozen_loss
 
-            return scan_epochs(self, epoch_fn, initial_state, jnp.arange(self.max_iter),
-                               report=self._scan_report)
+            return scan_epochs(
+                self, epoch_fn, initial_state, jnp.arange(self.max_iter),
+                report=self._scan_report,
+                accuracy=self._scan_accuracy(X_pad, y_pad, proto_labels))
 
         final_state, loss_history = _run_scan(initial_state, X, y)
 
@@ -2240,6 +2248,52 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         snapshot._callbacks = []
         snapshot._store_results(params, proto_labels, [], 0)
         return snapshot
+
+    #: False for a model whose ``predict`` needs a quantity that ``fit`` sets
+    #: after the training; the progress bar then shows no accuracy.
+    _predicts_during_training = True
+
+    def _scan_accuracy(self, X, y, proto_labels):
+        """What a compiled loop calculates for the progress bar, or None."""
+        if not self._predicts_during_training:
+            return None
+        return lambda state: self._training_accuracy(state.params, X, y, proto_labels)
+
+    def _where_the_data_are(self, params, X):
+        """``params`` on all devices of the training: the final ones are on a
+        single device, while ``X`` is still spread over all of them."""
+        if self._mesh is not None:
+            from prosemble.core.distributed import replicate_params
+            params = replicate_params(params, self._mesh)
+        return params, X
+
+    def _training_accuracy(self, params, X, y, proto_labels):
+        """Share of the samples that the model with ``params`` predicts right.
+
+        For the progress bar, on the data as the training loop holds them
+        and also inside that loop when it is compiled.
+        """
+        snapshot = copy.copy(self)
+        snapshot._callbacks = []
+        snapshot._mesh = None               # the arrays stay where they are
+        snapshot._encode_labels = False     # y holds indices, so predict them
+        snapshot._store_results(params, proto_labels, [], 0)
+        predict = inspect.unwrap(type(self).predict)
+        n_samples, size = X.shape[0], self.batch_size
+        if size is None or size >= n_samples:
+            predicted = predict(snapshot, X)
+        else:
+            # as little memory as the training: one batch after the other
+            size = min(max(size, 1024), n_samples)
+            whole = n_samples - n_samples % size
+            predicted = lax.map(lambda batch: predict(snapshot, batch),
+                                X[:whole].reshape(-1, size, *X.shape[1:])).reshape(-1)
+            if whole < n_samples:
+                predicted = jnp.concatenate([predicted, predict(snapshot, X[whole:])])
+        target = getattr(self, '_target_label', None)
+        if target is not None:              # one class against all others
+            return jnp.mean((predicted == target) == (y == target))
+        return jnp.mean(predicted == y)
 
     def _get_quantizable_attrs(self) -> list[str]:
         """Return list of attr names for quantizable parameters.

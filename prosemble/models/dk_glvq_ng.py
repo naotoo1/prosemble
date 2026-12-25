@@ -31,6 +31,7 @@ from prosemble.core.kernel import (
     kernel_distance_squared_per_proto, gaussian_kernel_exponent_per_proto,
 )
 from prosemble.core.losses import glvq_mu
+from prosemble.core.progress import as_number
 
 
 class DKGLVQ_NG(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
@@ -332,7 +333,7 @@ class DKGLVQ_NG(GaussianKernelWinnerMixin, SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.sigmas_ = params['sigmas']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _kernel_exponent(self, X):
         """Kernel exponents :math:`\\|x - w_k\\|^2 / 2\\sigma_k^2`; the

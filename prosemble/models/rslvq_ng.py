@@ -28,6 +28,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rule
 from prosemble.core.losses import gaussian_mixture_class_proba, ng_rslvq_loss
+from prosemble.core.progress import as_number
 
 
 class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
@@ -273,7 +274,7 @@ class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         super()._extract_results(
             params, proto_labels, loss_history, n_iter, **kwargs
         )
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def predict_proba(self, X):
         """Class posteriors :math:`P(c \\mid x)` of the trained mixture.

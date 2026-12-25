@@ -1,5 +1,9 @@
 """The progress bar: it shows the training and does not change it."""
 import io
+import os
+import subprocess
+import sys
+import textwrap
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,10 +12,11 @@ import pytest
 from prosemble.core import AccuracyHistory, ProgressBar, set_progress_bar
 from prosemble.core.callbacks import Callback
 from prosemble.core.model_selection import GridSearchCV, cross_val_predict, cross_val_score
+from prosemble.core.progress import accuracy_is_due
 from prosemble.datasets import load_iris_jax
 from prosemble.models import (
-    CBC, FCM, GLVQ, GMLVQ, IPCM, PCM, OCGMLVQ, OCRSLVQ, RSLVQ, SRNG, GrowingNeuralGas,
-    HeskesSOM, KohonenSOM, NeuralGas,
+    CBC, FCM, GLVQ, GMLVQ, IPCM, PCM, OCDKRSLVQ, OCGLVQ, OCGMLVQ, OCRSLVQ, RSLVQ, SRNG,
+    GrowingNeuralGas, HeskesSOM, KohonenSOM, NeuralGas,
 )
 
 SUPERVISED = [GLVQ, GMLVQ, RSLVQ, SRNG, CBC, OCGMLVQ, OCRSLVQ]
@@ -145,7 +150,7 @@ class TestWhatIsShown:
     def test_a_long_training_reports_about_a_hundred_times(self, large, monkeypatch):
         reports = []
         monkeypatch.setattr(ProgressBar, '_report',
-                            lambda self, name, done, loss, stopped: reports.append(int(done)))
+                            lambda self, name, done, *values: reports.append(int(done)))
         GLVQ(max_iter=1000, epsilon=0, callbacks=[_lines()]).fit(*large)
         assert sorted(reports) == [1, *range(10, 1001, 10)]
 
@@ -201,6 +206,77 @@ class TestWhatIsShown:
         assert len(_printed(first)) == n_lines == len(_printed(second))
         model.set_params(callbacks=None).fit(*large)
         assert len(_printed(first)) == n_lines == len(_printed(second))
+
+
+class TestAccuracy:
+
+    @staticmethod
+    def _shown(line):
+        return line.split(' acc=')[1].split(']')[0].split(',')[0]
+
+    @pytest.mark.parametrize('loop', [{}, {'batch_size': 1000}, {'use_scan': False}],
+                             ids=['compiled', 'mini-batches', 'python'])
+    @pytest.mark.parametrize('data', ['iris', 'large'])
+    def test_it_is_that_of_the_model(self, request, data, loop):
+        X, y = request.getfixturevalue(data)
+        y = np.array([7, 3, 12])[y]             # labels that are not 0, 1, 2
+        bar = _lines()
+        model = SRNG(max_iter=6, lr=0.05, callbacks=[bar], **loop).fit(X, y)
+        assert self._shown(_printed(bar)[-1]) == f'{np.mean(np.asarray(model.predict(X)) == y):.4f}'
+
+    def test_it_is_that_after_the_epoch(self, large):
+        X, y = large
+        bar, history = _lines(), AccuracyHistory(X, y)
+        settings = dict(max_iter=10, lr=0.05, epsilon=0, random_seed=1)
+        GLVQ(callbacks=[bar], **settings).fit(X, y)
+        GLVQ(callbacks=[history], **settings).fit(X, y)
+        assert len(set(history.accuracy_)) > 2
+        assert [self._shown(line) for line in _printed(bar)] == [f'{a:.4f}' for a in history.accuracy_]
+
+    def test_one_class_against_the_others(self, large):
+        X, y = large
+        bar = _lines()
+        model = OCGLVQ(max_iter=6, target_label=1, callbacks=[bar]).fit(X, y)
+        right = (np.asarray(model.predict(X)) == 1) == (y == 1)
+        assert self._shown(_printed(bar)[-1]) == f'{right.mean():.4f}'
+
+    def test_who_shows_none(self, large):
+        X, y = large
+        bars = [_lines(), _lines(), _lines(accuracy=False)]
+        FCM(n_clusters=3, max_iter=5, callbacks=[bars[0]]).fit(X)
+        OCDKRSLVQ(max_iter=3, callbacks=[bars[1]]).fit(X[:300])     # its threshold comes after training
+        GLVQ(max_iter=5, callbacks=[bars[2]]).fit(X, y)
+        for bar in bars:
+            assert _printed(bar) and 'acc=' not in bar.file.getvalue()
+
+    def test_on_several_devices(self):
+        """In a process of its own: the number of devices is fixed when JAX starts."""
+        script = textwrap.dedent('''
+            import io
+            import jax, numpy as np
+            from prosemble.core import ProgressBar
+            from prosemble.models import GMLVQ, SMNG
+            rng = np.random.default_rng(0)
+            y = np.arange(2400) % 3
+            X = rng.normal(size=(2400, 4)) + y[:, None]
+            assert len(jax.devices()) == 4
+            for cls in (GMLVQ, SMNG):
+                for loop in ({}, {'batch_size': 1200}, {'use_scan': False}):
+                    out = io.StringIO()
+                    model = cls(max_iter=4, devices=jax.devices(), **loop,
+                                callbacks=[ProgressBar('lines', out)]).fit(X, y)
+                    accuracy = np.mean(np.asarray(model.predict(X)) == y)
+                    assert f'acc={accuracy:.4f}' in out.getvalue().splitlines()[-1]
+        ''')
+        env = dict(os.environ, JAX_PLATFORMS='cpu',
+                   XLA_FLAGS='--xla_force_host_platform_device_count=4')
+        done = subprocess.run([sys.executable, '-c', script], env=env,
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-2000:]
+
+    def test_it_is_calculated_about_twenty_times(self):
+        assert sum(accuracy_is_due(epoch, 1000) for epoch in range(1, 1001)) == 21
+        assert all(accuracy_is_due(epoch, 15) for epoch in range(1, 16))
 
 
 class TestOutput:

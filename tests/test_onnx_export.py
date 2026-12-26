@@ -1635,6 +1635,31 @@ class TestRiemannianPoincareExport:
         npt.assert_array_equal(_onnx_predict(model, T),
                                np.asarray(model.predict(T)))
 
+    def test_tangent_vectors_near_the_boundary(self):
+        """The graph follows the log map of the manifold, also where the
+        points are far apart, and at the prototype itself."""
+        from onnx import helper as oh, TensorProto
+        from prosemble.core.manifolds import HyperbolicPoincare
+        from prosemble.core.onnx_export import _poincare_tangent_onnx
+        rng = np.random.default_rng(0)
+        u = rng.normal(size=(60, 3))
+        u /= np.linalg.norm(u, axis=1, keepdims=True)
+        radius = np.repeat([0.3, 0.9, 0.99, 0.999, 0.9999], 12)
+        X = (u * radius[:, None]).astype(np.float32)
+        W = X[::7]
+        nodes, inits, out = _poincare_tangent_onnx('X', W)
+        graph = oh.make_graph(
+            nodes, 'ball', [oh.make_tensor_value_info('X', TensorProto.FLOAT, [None, 3])],
+            [oh.make_tensor_value_info(out, TensorProto.FLOAT, None)], initializer=inits)
+        session = ort.InferenceSession(oh.make_model(
+            graph, opset_imports=[oh.make_opsetid('', 17)]).SerializeToString())
+        got = session.run(None, {'X': X})[0]
+        ball = HyperbolicPoincare(3)
+        expected = np.stack([[ball.log_map(w, x) for x in X] for w in W])
+        size = np.linalg.norm(expected, axis=2)
+        npt.assert_array_less(
+            np.linalg.norm(got - expected, axis=2), 2e-3 * size + 1e-9)
+
 
 class TestRiemannianSPDExport:
     """SPD(2) and SPD(3): the affine-invariant distance from closed-form

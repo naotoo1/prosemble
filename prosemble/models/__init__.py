@@ -39,7 +39,7 @@ try:
     from .slng import SLNG
     from .stng import STNG
     from .matrix_lvq import GMLVQ
-    from .irma import IRMA, _OneClassIRMA
+    from .irma import IRMA, _OneClassIRMA, _WassersteinIRMA
     from .local_matrix_lvq import LGMLVQ
     from .tangent_lvq import GTLVQ
     from .crossentropy_lvq import CELVQ
@@ -135,7 +135,6 @@ try:
     from .oc_riemannian_rslvq import OCRiemannianRSLVQ
     from .soft_dtw_rslvq import SoftDTWRSLVQ
     from .soft_dtw_matrix_rslvq import SoftDTWMRSLVQ
-    from .soft_dtw_gmlvq import SoftDTWGMLVQ
     from .oc_alignment_density import OCAlignmentDensity
 
 
@@ -157,8 +156,8 @@ try:
         'GLVQ': GLVQ, 'GLVQ1': GLVQ1, 'GLVQ21': GLVQ21,
         'GRLVQ': GRLVQ, 'SNG': SNG, 'SRNG': SRNG, 'SMNG': SMNG, 'SCMNG': SCMNG, 'SLNG': SLNG, 'STNG': STNG,
         'GMLVQ': GMLVQ, 'LGMLVQ': LGMLVQ, 'IRMA': IRMA,
-        # IRMA(estimator=OCGMLVQ(...)) builds this one; listed so that saved files load
-        '_OneClassIRMA': _OneClassIRMA,
+        # IRMA(estimator=...) builds these; listed so that saved files load
+        '_OneClassIRMA': _OneClassIRMA, '_WassersteinIRMA': _WassersteinIRMA,
         'GTLVQ': GTLVQ, 'CELVQ': CELVQ, 'CELVQ_NG': CELVQ_NG,
         'MCELVQ_NG': MCELVQ_NG, 'LCELVQ_NG': LCELVQ_NG, 'TCELVQ_NG': TCELVQ_NG,
         'LVQ1': LVQ1, 'LVQ21': LVQ21, 'MedianLVQ': MedianLVQ,
@@ -217,7 +216,6 @@ try:
         # Time series
         'SoftDTWRSLVQ': SoftDTWRSLVQ,
         'SoftDTWMRSLVQ': SoftDTWMRSLVQ,
-        'SoftDTWGMLVQ': SoftDTWGMLVQ,
         'OCAlignmentDensity': OCAlignmentDensity,
         'DKGLVQ_NG': DKGLVQ_NG, 'DKGRLVQ_NG': DKGRLVQ_NG,
         'DKGMLVQ_NG': DKGMLVQ_NG,
@@ -300,7 +298,6 @@ __all__ = [
     # Time series
     'SoftDTWRSLVQ',
     'SoftDTWMRSLVQ',
-    'SoftDTWGMLVQ',
     'OCAlignmentDensity',
     # Status
     'JAX_AVAILABLE',

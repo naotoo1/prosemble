@@ -6,7 +6,9 @@ from abc import ABC, abstractmethod
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import InputCheckMixin
-from functools import partial
+from prosemble.core.progress import (
+    needs_python_loop, report_interval, scan_epochs, end_of_scan)
+from functools import lru_cache, partial, wraps
 from typing import Self
 
 import jax
@@ -22,6 +24,38 @@ class NotFittedError(ValueError, RuntimeError):
     compatibility with existing code that catches either type.
     """
     pass
+
+
+# Parameters that only choose what is shown or recorded during training.
+_DISPLAY_SETTINGS = frozenset((
+    'callbacks', 'plot_steps', 'show_confidence', 'show_pca_variance',
+    'save_plot_path'))
+
+
+@lru_cache(maxsize=None)
+def _setting_names(cls):
+    """Constructor parameters of a class that its computations can read."""
+    return tuple(name for name in cls._constructor_parameters()
+                 if name not in _DISPLAY_SETTINGS)
+
+
+def compiled_per_settings(method):
+    """Compile a method once per object and set of settings.
+
+    The settings of the model are read while the method is traced and become
+    constants of the compiled function. They are part of the cache key here,
+    so after ``set_params`` the method is compiled anew instead of running
+    with the settings of the first fit.
+    """
+    @partial(jit, static_argnums=(0, 1))
+    def compiled(self, settings, *args, **kwargs):
+        return method(self, *args, **kwargs)
+
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        return compiled(self, self._settings_key(), *args, **kwargs)
+
+    return call
 
 
 class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheckMixin,
@@ -57,7 +91,9 @@ class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheck
     restore_best : bool, default=False
         If True, restore centroids from the lowest-objective epoch.
     callbacks : list, optional
-        List of Callback objects for monitoring/visualization.
+        List of Callback objects for monitoring/visualization. In a
+        terminal or a notebook ``fit`` adds a progress bar; ``[]`` switches
+        it off.
 
     Class Attributes (for subclasses)
     ----------------------------------
@@ -135,6 +171,12 @@ class FuzzyClusteringBase(SerializationMixin, MetadataCollectorMixin, InputCheck
         extra = ', '.join(f'{k}={getattr(self, k)!r}' for k in self._all_hyperparams)
         parts = f'{base}, {extra}' if extra else base
         return f'{cls}({parts})'
+
+    def _settings_key(self):
+        """The current settings as a hashable value."""
+        values = (getattr(self, name) for name in _setting_names(type(self)))
+        return (report_interval(self._callbacks, self.max_iter),
+                *(v.item() if hasattr(v, 'item') else v for v in values))
 
     def _validate_input(self, X):
         """Validate and convert input data to JAX array.
@@ -387,7 +429,7 @@ class ScanFitMixin:
     - _build_info(state, iteration) -> dict
     """
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _fit_with_scan(self, X, initial_state):
         """JIT-compiled training loop using jax.lax.scan."""
         def scan_fn(state, _):
@@ -400,8 +442,10 @@ class ScanFitMixin:
             )
             return new_state, metrics
 
-        final_state, history = jax.lax.scan(
-            scan_fn, initial_state, None, length=self.max_iter
+        final_state, history = scan_epochs(
+            self, scan_fn, initial_state, None, length=self.max_iter,
+            report=lambda state, metrics: (metrics['objective'], state.converged),
+            name='objective',
         )
         return final_state, history
 
@@ -454,6 +498,14 @@ class ScanFitMixin:
 
     def _run_training(self, X, initial_state):
         """Route to scan or callbacks path."""
-        if self._callbacks or self.patience is not None or self.restore_best:
+        if (needs_python_loop(self._callbacks) or self.patience is not None
+                or self.restore_best):
             return self._fit_with_callbacks(X, initial_state)
-        return self._fit_with_scan(X, initial_state)
+        if not self._callbacks:
+            return self._fit_with_scan(X, initial_state)
+        # A progress bar, which the compiled loop reports to.
+        self._notify_fit_start(X)
+        state, history = self._fit_with_scan(X, initial_state)
+        end_of_scan(self, state.converged)
+        self._notify_fit_end(self._build_info(state, state.iteration))
+        return state, history

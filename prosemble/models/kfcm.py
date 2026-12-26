@@ -6,15 +6,14 @@ with JIT compilation for high performance.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import chex
-from jax import jit, lax
+from jax import lax
 
 from prosemble.core.kernel import batch_gaussian_kernel
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 
 
 class KFCMState(NamedTuple):
@@ -190,7 +189,7 @@ class KFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U, centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(
         self, X: chex.Array, U: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -218,7 +217,7 @@ class KFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids_new
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(self, X: chex.Array, centroids: chex.Array) -> chex.Array:
         """Update fuzzy membership matrix using kernel distance.
 
@@ -252,7 +251,7 @@ class KFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self, X: chex.Array, U: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -276,7 +275,7 @@ class KFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(
         self, state: KFCMState, X: chex.Array
     ) -> tuple[KFCMState, dict]:

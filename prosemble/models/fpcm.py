@@ -6,14 +6,12 @@ with JIT compilation for high performance.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import chex
-from jax import jit
 
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 from prosemble.models.fcm import FCM
 
 
@@ -220,7 +218,7 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U, T, centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(
         self, X: chex.Array, U: chex.Array, T: chex.Array
     ) -> chex.Array:
@@ -253,7 +251,7 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_fuzzy_matrix(
         self, X: chex.Array, centroids: chex.Array, fuzzifier: float
     ) -> chex.Array:
@@ -300,7 +298,7 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_typicality_matrix(
         self, X: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -333,7 +331,7 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self, X: chex.Array, U: chex.Array, T: chex.Array, centroids: chex.Array
     ) -> chex.Array:
@@ -370,7 +368,7 @@ class FPCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: FPCMState, X: chex.Array) -> tuple[FPCMState, dict]:
         """Single FPCM iteration step.
 

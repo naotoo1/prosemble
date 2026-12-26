@@ -32,6 +32,8 @@ from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixi
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import (
     InputCheckMixin, caller_stacklevel, check_finite, class_labels, sample_weights)
+from prosemble.core.progress import (
+    ProgressBar, end_of_scan, needs_python_loop, report_interval, scan_epochs)
 from prosemble.core.reject import RejectOptionMixin
 from prosemble.core.distance import squared_euclidean_distance_matrix
 from prosemble.core.competitions import wtac
@@ -189,6 +191,24 @@ def _noisy_sgd(optax, lr, seed):
         return optax.noisy_sgd(lr, seed=seed)
 
 
+#: The named learning rate schedules and the keywords each takes in
+#: ``lr_scheduler_kwargs``. ``gamma`` is another name of ``decay_rate``.
+_SCHEDULE_KEYWORDS = {
+    'exponential_decay': ('decay_rate', 'gamma', 'transition_steps'),
+    'cosine_decay': ('decay_steps',),
+    'warmup_cosine_decay': (
+        'init_value', 'peak_value', 'warmup_steps', 'decay_steps', 'end_value'),
+    'warmup_exponential_decay': (
+        'init_value', 'peak_value', 'warmup_steps', 'transition_steps',
+        'decay_rate', 'gamma'),
+    'warmup_constant': ('init_value', 'peak_value', 'warmup_steps'),
+    'polynomial': ('end_value', 'power', 'transition_steps'),
+    'linear': ('end_value', 'transition_steps'),
+    'piecewise_constant': ('boundaries_and_scales',),
+    'sgdr': ('cosine_kwargs',),
+}
+
+
 # --- Divergence guard for the training loops ---
 
 def _all_finite(tree):
@@ -218,9 +238,13 @@ class _DivergenceGuard:
 
     def check(self, loss, params, new_params):
         loss = float(loss)
-        if math.isfinite(loss) and loss < self.best_loss:
+        update_ok = bool(_all_finite_jit(new_params))
+        # In mini-batch training ``params`` are the parameters after the
+        # epoch, whose mean loss can be finite when they are not.
+        params_ok = update_ok or params is not new_params
+        if math.isfinite(loss) and loss < self.best_loss and params_ok:
             self.best_loss, self.best_params = loss, params
-        self.diverged = not (math.isfinite(loss) and bool(_all_finite_jit(new_params)))
+        self.diverged = not (math.isfinite(loss) and update_ok)
         return self.diverged
 
 
@@ -334,7 +358,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     callbacks : list, optional
         List of Callback objects, called after every epoch. Training then
         runs in the Python loop, full batch or with mini-batches as set by
-        ``batch_size``.
+        ``batch_size``. In a terminal or a notebook ``fit`` adds a progress
+        bar, which does not need that loop; ``[]`` switches it off.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
         but runs all max_iter iterations even after convergence).
@@ -342,7 +367,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         compute after convergence, but slower per iteration).
         The Python loop is also used automatically when ``patience``,
         ``restore_best``, ``class_weight``, ``ema_decay``, ``lookahead``,
-        ``callbacks``, ``sample_weight`` or ``validation_data`` is given,
+        ``callbacks`` (other than a progress bar), ``sample_weight`` or
+        ``validation_data`` is given,
         because the scan loop does not implement them.
     batch_size : int, optional
         Mini-batch size. If None (default), use full-batch training.
@@ -750,6 +776,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         import optax
         lr = self.lr
         steps = self.max_iter if steps is None else steps
+        accepted = _SCHEDULE_KEYWORDS.get(name, tuple(kw))
+        unknown = sorted(set(kw) - set(accepted))
+        if unknown:
+            raise ValueError(
+                f"lr_scheduler_kwargs of '{name}' does not take "
+                f"{', '.join(map(repr, unknown))}. It takes: "
+                f"{', '.join(accepted)}.")
         if name == 'exponential_decay':
             return optax.exponential_decay(
                 init_value=lr,
@@ -810,13 +843,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 ]),
             )
         else:
-            valid = [
-                'exponential_decay', 'cosine_decay', 'warmup_cosine_decay',
-                'warmup_exponential_decay', 'warmup_constant', 'polynomial',
-                'linear', 'piecewise_constant', 'sgdr',
-            ]
             raise ValueError(
-                f"Unknown scheduler '{name}'. Options: {', '.join(valid)}, "
+                f"Unknown scheduler '{name}'. Options: "
+                f"{', '.join(_SCHEDULE_KEYWORDS)}, "
                 "or pass a custom optax.Schedule."
             )
 
@@ -902,11 +931,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     def _encode_y(self, y):
         """Encode labels with the classes recorded by ``fit``."""
         y = class_labels(y, 'y')
-        if (
-            not self._encode_labels
-            or self.classes_ is None
-            or getattr(self, '_labels_are_indices', True)
-        ):
+        if not self._encode_labels or self.classes_ is None:
             return y
         idx = jnp.clip(jnp.searchsorted(self.classes_, y), 0, len(self.classes_) - 1)
         unseen = self.classes_[idx] != y
@@ -1227,7 +1252,27 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         if self._val_data is None:
             return None
         X_val, y_val = self._val_data
-        return float(self._compute_loss(params, X_val, y_val, proto_labels))
+        return float(self._compute_loss(
+            self._at_compared_range(params), X_val, y_val, proto_labels))
+
+    #: True for a model whose loss changes its scale with the neighbourhood
+    #: range, so that the losses of two epochs do not say which one is better.
+    _compare_at_final_range = False
+
+    def _at_compared_range(self, params):
+        """The parameters with the range at which epochs are compared."""
+        if not self._compare_at_final_range:
+            return params
+        return {**params, 'gamma': jnp.asarray(self.gamma_final, params['gamma'].dtype)}
+
+    def _epoch_comparison(self, proto_labels):
+        """The training loss by which ``patience`` and ``restore_best``
+        compare epochs, or None when the loss of the training step serves."""
+        if (not self._compare_at_final_range or self._val_data is not None
+                or not (self.restore_best or self.patience is not None)):
+            return None
+        return jit(lambda params, X, y: self._compute_loss(
+            self._at_compared_range(params), X, y, proto_labels))
 
     def _constrained(self, params, last):
         """Bring combined parameters back to what the model can use.
@@ -1528,7 +1573,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         """Perform a single gradient update on the given data.
 
         For incremental/online learning. The model must already be fitted
-        via ``fit()``. Optimizer state is preserved across calls.
+        via ``fit()``. Optimizer state is preserved across calls. An update
+        that is not finite is not applied: the model stays as it was and a
+        ``RuntimeWarning`` is given.
 
         Parameters
         ----------
@@ -1571,11 +1618,19 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         # Single gradient step
         loss, grads = self._value_and_grad_fn(params, X, y, proto_labels)
-        updates, self._opt_state = self._opt_update(
+        updates, opt_state = self._opt_update(
             grads, self._opt_state, params, loss, X, y, proto_labels)
+        new_params = self._settled(optax.apply_updates(params, updates))
         self._saved_opt_leaves = None
-        params = optax.apply_updates(params, updates)
-        params = self._settled(params)
+        if math.isfinite(float(loss)) and bool(_all_finite_jit(new_params)):
+            params, self._opt_state = new_params, opt_state
+        else:
+            warnings.warn(
+                f'{type(self).__name__}: the loss or the update of this '
+                'partial_fit is not finite; the model is unchanged. A '
+                'smaller lr usually avoids this.',
+                RuntimeWarning, stacklevel=2)
+            return self
 
         # Store updated params
         self._store_results(
@@ -1697,13 +1752,35 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         return new_state, frozen_loss
 
     def _fit_scan(self, X, y, params, opt_state, proto_labels):
-        """Scan-based training loop (JIT-compiled, no callbacks)."""
+        """Scan-based training loop (JIT-compiled, no callbacks but a progress bar)."""
+        if self._compile_every_fit:
+            loop = jit(lambda *args: self._scan_epochs(*args))
+            return loop(X, y, params, opt_state, proto_labels)
         return self._fit_scan_compiled(
-            self._settings_token, X, y, params, opt_state, proto_labels)
+            self._fit_constants(), X, y, params, opt_state, proto_labels)
+
+    #: Numbers a fit takes from the training data and the loss or the update
+    #: rule reads. They become constants of the compiled loop.
+    _fit_constant_names = ('_target_label', '_gamma_decay', '_lambda_decay',
+                           'n_classes_', '_n_classes', '_n_features')
+
+    #: True for a model whose loss reads arrays taken from the training data.
+    #: Its loop is compiled in every fit and released afterwards.
+    _compile_every_fit = False
+
+    def _fit_constants(self):
+        """The settings and data-dependent numbers the loop is compiled with."""
+        values = (getattr(self, name, None) for name in self._fit_constant_names)
+        return (self._settings_token, report_interval(self._callbacks, self.max_iter),
+                *(v.item() if hasattr(v, 'item') else v for v in values))
 
     @partial(jit, static_argnums=(0, 1))
-    def _fit_scan_compiled(self, settings_token, X, y, params, opt_state, proto_labels):
-        """The loop itself; compiled once per model object and set of settings."""
+    def _fit_scan_compiled(self, constants, X, y, params, opt_state, proto_labels):
+        """The loop, compiled once per model object and set of constants."""
+        return self._scan_epochs(X, y, params, opt_state, proto_labels)
+
+    def _scan_epochs(self, X, y, params, opt_state, proto_labels):
+        """All epochs of a fit as one ``lax.scan``."""
         initial_state = ScanTrainState(
             params=params,
             opt_state=opt_state,
@@ -1720,10 +1797,17 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         def scan_fn(state, _):
             return self._training_step_scan(state, X, y, proto_labels)
 
-        final_state, loss_history = lax.scan(
-            scan_fn, initial_state, None, length=self.max_iter
+        final_state, loss_history = scan_epochs(
+            self, scan_fn, initial_state, None, length=self.max_iter,
+            report=self._scan_report,
+            accuracy=self._scan_accuracy(X, y, proto_labels),
         )
         return final_state, loss_history
+
+    @staticmethod
+    def _scan_report(state, loss):
+        """What a compiled loop tells the progress bar after an epoch."""
+        return loss, jnp.where(state.diverged, 2, jnp.where(state.converged, 1, 0))
 
     _divergence_hint = ''
 
@@ -1752,7 +1836,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             or self.restore_best
             or self.ema_decay is not None
             or self.lookahead is not None
-            or bool(self._callbacks)
+            or needs_python_loop(self._callbacks)
         )
 
     def _fit_loop(self, X, y, params, opt_state, proto_labels):
@@ -1760,21 +1844,29 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
         The scan loops are a fixed compiled graph and do not implement
         sample weighting, validation monitoring, patience, best-parameter
-        restoring, EMA, lookahead or callbacks. When any of those is
-        requested the Python loop is used, so the option takes effect:
+        restoring, EMA, lookahead or callbacks other than a progress bar.
+        When any of those is requested the Python loop is used, so the option takes effect:
         the full-batch loop without ``batch_size``, the mini-batch loop
         with it.
         """
+        for callback in self._callbacks:
+            if (self._predicts_during_training and isinstance(callback, ProgressBar)
+                    and callback.accuracy):
+                callback._accuracy_of = lambda params: self._training_accuracy(
+                    *self._where_the_data_are(params, X), y, proto_labels)
         use_scan = self.use_scan and not self._needs_python_loop()
-        if self.batch_size is not None:
-            if use_scan:
-                return self._fit_minibatch_scan(X, y, params, opt_state, proto_labels)
-            else:
+        if not use_scan:
+            if self.batch_size is not None:
                 return self._fit_minibatch_python(X, y, params, opt_state, proto_labels)
-        if use_scan:
-            return self._fit_loop_scan(X, y, params, opt_state, proto_labels)
-        else:
             return self._fit_loop_python(X, y, params, opt_state, proto_labels)
+        fit_scan = (self._fit_loop_scan if self.batch_size is None
+                    else self._fit_minibatch_scan)
+        self._notify_fit_start(X)
+        fit_scan(X, y, params, opt_state, proto_labels)
+        if self._callbacks:
+            self._notify_end(self._get_resume_params({'prototypes': self.prototypes_}),
+                             proto_labels, self.n_iter_ - 1, [self.loss_])
+        return self
 
     def _fit_loop_scan(self, X, y, params, opt_state, proto_labels):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
@@ -1789,6 +1881,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             loss_history.tolist(), int(n_iter),
             opt_state=final_state.opt_state,
         )
+        end_of_scan(self, self._scan_report(final_state, None)[1])
         return self
 
     def _fit_loop_python(self, X, y, params, opt_state, proto_labels):
@@ -1799,6 +1892,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         best_params = None
         best_loss = float('inf')
         patience = self.patience
+        compared = self._epoch_comparison(proto_labels)
+        monitor_history = []
         key = self.key
         ema_params = self._init_ema(params)
         slow_params = self._init_lookahead(params)
@@ -1838,7 +1933,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             # Track best model (use val loss if available, else train loss).
             # The validation loss is that of the parameters after the step,
             # the training loss that of the parameters before it.
-            monitor_loss = val_loss if val_loss is not None else float(loss_val)
+            if val_loss is not None:
+                monitor_loss = val_loss
+            elif compared is not None:
+                monitor_loss = float(compared(loss_params, X_step, y_step))
+            else:
+                monitor_loss = float(loss_val)
+            monitor_history.append(monitor_loss)
             if monitor_loss < best_loss:
                 best_loss = monitor_loss
                 if self.restore_best:
@@ -1849,7 +1950,6 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             self._notify_epoch(params, proto_labels, i, loss_val, val_loss)
 
             # Early stopping
-            monitor_history = val_loss_history if val_loss_history else loss_history
             if patience is not None and self._check_patience(monitor_history, patience):
                 break
             if self._check_converged(loss_history):
@@ -1981,7 +2081,10 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 )
                 return new_state, frozen_loss
 
-            return lax.scan(epoch_fn, initial_state, jnp.arange(self.max_iter))
+            return scan_epochs(
+                self, epoch_fn, initial_state, jnp.arange(self.max_iter),
+                report=self._scan_report,
+                accuracy=self._scan_accuracy(X_pad, y_pad, proto_labels))
 
         final_state, loss_history = _run_scan(initial_state, X, y)
 
@@ -1992,6 +2095,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             loss_history.tolist(), int(n_iter),
             opt_state=final_state.opt_state,
         )
+        end_of_scan(self, self._scan_report(final_state, None)[1])
         return self
 
     def _fit_minibatch_python(self, X, y, params, opt_state, proto_labels):
@@ -2005,6 +2109,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         best_params = None
         best_loss = float('inf')
         patience = self.patience
+        compared = self._epoch_comparison(proto_labels)
+        monitor_history = []
         sw = self._sample_weight
         ema_params = self._init_ema(params)
         slow_params = self._init_lookahead(params)
@@ -2026,6 +2132,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 y_shuffled = y[perm]
 
             epoch_losses = []
+            state_before = opt_state
             for start in range(0, n_samples, batch_size):
                 end = min(start + batch_size, n_samples)
                 X_batch = X_shuffled[start:end]
@@ -2048,6 +2155,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
 
             avg_loss = sum(epoch_losses) / len(epoch_losses)
             if guard.check(avg_loss, params, params):
+                # the moments of a non-finite gradient are not finite either
+                opt_state = state_before
                 break
             loss_history.append(avg_loss)
 
@@ -2057,7 +2166,13 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 val_loss_history.append(val_loss)
 
             # Track best model
-            monitor_loss = val_loss if val_loss is not None else avg_loss
+            if val_loss is not None:
+                monitor_loss = val_loss
+            elif compared is not None:
+                monitor_loss = float(compared(params, X_shuffled, y_shuffled))
+            else:
+                monitor_loss = avg_loss
+            monitor_history.append(monitor_loss)
             if monitor_loss < best_loss:
                 best_loss = monitor_loss
                 if self.restore_best:
@@ -2066,7 +2181,6 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             self._notify_epoch(params, proto_labels, epoch, avg_loss, val_loss)
 
             # Early stopping
-            monitor_history = val_loss_history if val_loss_history else loss_history
             if patience is not None and self._check_patience(monitor_history, patience):
                 break
             if self._check_converged(loss_history):
@@ -2134,6 +2248,52 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         snapshot._callbacks = []
         snapshot._store_results(params, proto_labels, [], 0)
         return snapshot
+
+    #: False for a model whose ``predict`` needs a quantity that ``fit`` sets
+    #: after the training; the progress bar then shows no accuracy.
+    _predicts_during_training = True
+
+    def _scan_accuracy(self, X, y, proto_labels):
+        """What a compiled loop calculates for the progress bar, or None."""
+        if not self._predicts_during_training:
+            return None
+        return lambda state: self._training_accuracy(state.params, X, y, proto_labels)
+
+    def _where_the_data_are(self, params, X):
+        """``params`` on all devices of the training: the final ones are on a
+        single device, while ``X`` is still spread over all of them."""
+        if self._mesh is not None:
+            from prosemble.core.distributed import replicate_params
+            params = replicate_params(params, self._mesh)
+        return params, X
+
+    def _training_accuracy(self, params, X, y, proto_labels):
+        """Share of the samples that the model with ``params`` predicts right.
+
+        For the progress bar, on the data as the training loop holds them
+        and also inside that loop when it is compiled.
+        """
+        snapshot = copy.copy(self)
+        snapshot._callbacks = []
+        snapshot._mesh = None               # the arrays stay where they are
+        snapshot._encode_labels = False     # y holds indices, so predict them
+        snapshot._store_results(params, proto_labels, [], 0)
+        predict = inspect.unwrap(type(self).predict)
+        n_samples, size = X.shape[0], self.batch_size
+        if size is None or size >= n_samples:
+            predicted = predict(snapshot, X)
+        else:
+            # as little memory as the training: one batch after the other
+            size = min(max(size, 1024), n_samples)
+            whole = n_samples - n_samples % size
+            predicted = lax.map(lambda batch: predict(snapshot, batch),
+                                X[:whole].reshape(-1, size, *X.shape[1:])).reshape(-1)
+            if whole < n_samples:
+                predicted = jnp.concatenate([predicted, predict(snapshot, X[whole:])])
+        target = getattr(self, '_target_label', None)
+        if target is not None:              # one class against all others
+            return jnp.mean((predicted == target) == (y == target))
+        return jnp.mean(predicted == y)
 
     def _get_quantizable_attrs(self) -> list[str]:
         """Return list of attr names for quantizable parameters.
@@ -2305,7 +2465,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
                 encoded = self.predict(X)
             finally:
                 self._predict_depth = depth
-            return classes[encoded]
+            # a model that keeps the labels as given has no indices to map
+            return classes[encoded] if self._encode_labels else encoded
 
         input_spec = jax.ShapeDtypeStruct(
             (batch_size, n_features), jnp.float32
@@ -2492,6 +2653,8 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         epoch and ``on_fit_end(model, info)`` at the end. ``info`` holds
         ``prototypes``, ``iteration`` (counted from 0), ``loss`` (the loss
         recorded for that epoch in ``loss_history_``) and ``max_iter``.
+        In a terminal or a notebook ``fit`` adds a progress bar; ``[]``
+        switches it off.
         Callbacks make the model train in the Python loop.
     use_scan : bool
         If True (default), use jax.lax.scan for training (faster, JIT-compiled,
@@ -2578,6 +2741,29 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         recent = objective_history[-patience:]
         return all(r >= best for r in recent)
 
+    #: The distance of the training step, as named in the message below
+    _training_distance = 'the squared Euclidean distance'
+
+    def _check_distance_fn(self):
+        """Report a ``distance_fn`` that the training does not use.
+
+        A warning, or a ValueError with ``strict_distance=True``.
+        """
+        if self.distance_fn is squared_euclidean_distance_matrix:
+            return
+        name = getattr(self.distance_fn, '__name__', None) or repr(self.distance_fn)
+        message = (
+            f"{type(self).__name__} trains with {self._training_distance}; "
+            f"distance_fn={name} is used only to assign samples afterwards "
+            "(predict, transform and export), so a sample can go to another "
+            "prototype than in training.")
+        if self.strict_distance:
+            raise ValueError(
+                message + " Leave distance_fn out, or set strict_distance=False.")
+        warnings.warn(
+            message + " strict_distance=True makes this an error.",
+            UserWarning, stacklevel=caller_stacklevel())
+
     def _get_quantizable_attrs(self) -> list[str]:
         """Return list of attr names for quantizable parameters."""
         attrs = []
@@ -2655,6 +2841,8 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
             'epsilon': self.epsilon,
             'random_seed': self.random_seed,
         }
+        if getattr(self, 'strict_distance', False):
+            params['strict_distance'] = True
         for name in self._all_hyperparams:
             val = getattr(self, name)
             params[name] = float(val) if hasattr(val, 'item') else val
@@ -2707,13 +2895,31 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         for cb in self._callbacks:
             cb.on_fit_end(self, info)
 
+    def _trace_key(self):
+        """The settings a compiled training loop was built with.
+
+        The loops are compiled per object and read the settings while they
+        are traced. They take this key as a static argument, so a setting
+        changed with ``set_params`` compiles the loop again.
+        """
+        return tuple(
+            (name, value.item() if hasattr(value, 'item') else value)
+            for name, value in sorted(self._get_hyperparams().items())
+        ) + (report_interval(self._callbacks, self.max_iter),)
+
+    @staticmethod
+    def _scan_report(state, output):
+        """What a compiled loop tells the progress bar after an epoch."""
+        return state.loss, state.converged
+
     def _python_loop_needed(self):
         """True when training has to run one epoch at a time in Python.
 
         Callbacks, ``patience`` and ``restore_best`` act between epochs,
-        which the compiled ``lax.scan`` loop does not stop at.
+        which the compiled ``lax.scan`` loop does not stop at. A progress
+        bar gets reports from inside that loop.
         """
-        return bool(self._callbacks) or self.patience is not None or self.restore_best
+        return needs_python_loop(self._callbacks) or self.patience is not None or self.restore_best
 
     def _build_info(self, prototypes, iteration, loss):
         """Info dict for the callbacks."""
@@ -2733,3 +2939,8 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
         """Tell the callbacks that training has ended."""
         if self._callbacks:
             self._notify_fit_end(self._build_info(prototypes, iteration, loss))
+
+    def _notify_scan_end(self, final_state):
+        """Tell a progress bar that a compiled training has ended."""
+        end_of_scan(self, final_state.converged)
+        self._notify_end(self.prototypes_, self.n_iter_ - 1, self.loss_)

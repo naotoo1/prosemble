@@ -21,6 +21,7 @@ from jax import jit, lax
 
 from prosemble.models.prototype_base import UnsupervisedPrototypeModel, scan_iterations
 from prosemble.core.distance import squared_euclidean_distance_matrix
+from prosemble.core.progress import scan_epochs
 
 
 class NGState(NamedTuple):
@@ -71,7 +72,11 @@ class NeuralGas(UnsupervisedPrototypeModel):
     random_seed : int
         Random seed.
     distance_fn : callable, optional
-        Distance function.
+        Distance that ``predict``, ``transform`` and the exported model
+        assign samples with. Default: squared Euclidean, the distance of the
+        training. The training does not use another one: its update moves
+        the prototypes towards a mean, which belongs to the squared Euclidean
+        distance. ``fit`` gives a warning for another function.
     callbacks : list, optional
         Callback objects. Each is called with ``on_fit_start(model, X)``,
         with ``on_iteration_end(model, info)`` after every epoch and with
@@ -100,6 +105,9 @@ class NeuralGas(UnsupervisedPrototypeModel):
         random order, each once. ``'batch'`` takes one step per epoch
         along the mean of the weighted differences of all samples, with
         the step size and the range decaying per epoch.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of the warning. Default: False.
 
     Attributes
     ----------
@@ -125,7 +133,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
                  lambda_init=None, lambda_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False, update='online'):
+                 patience=None, restore_best=False, update='online',
+                 strict_distance=False):
         if update not in ('batch', 'online'):
             raise ValueError(
                 f"update must be 'batch' or 'online', got {update!r}."
@@ -136,6 +145,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
             callbacks=callbacks, use_scan=use_scan, patience=patience,
             restore_best=restore_best,
         )
+        self.strict_distance = strict_distance
         self.lr_init = lr_init
         self.lr_final = lr_final
         self.lambda_init = lambda_init  # defaults to n_prototypes/2
@@ -250,8 +260,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
         )
         return new_state, (frozen_energy, frozen_total)
 
-    @partial(jit, static_argnums=(0,))
-    def _fit_scan(self, X, prototypes, lambda_init, keys):
+    @partial(jit, static_argnums=(0, 1))
+    def _fit_scan(self, trace_key, X, prototypes, lambda_init, keys):
         """Scan-based training loop."""
         initial_state = NGState(
             prototypes=prototypes,
@@ -264,13 +274,13 @@ class NeuralGas(UnsupervisedPrototypeModel):
         def scan_fn(state, key):
             return self._ng_step(state, X, lambda_init, key)
 
-        final_state, (loss_history, totals) = lax.scan(
-            scan_fn, initial_state, keys
-        )
+        final_state, (loss_history, totals) = scan_epochs(
+            self, scan_fn, initial_state, keys, report=self._scan_report)
         return final_state, loss_history, totals
 
     def fit(self, X):
         """Fit Neural Gas."""
+        self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples = X.shape[0]
 
@@ -290,8 +300,9 @@ class NeuralGas(UnsupervisedPrototypeModel):
     def _fit_with_scan(self, X, prototypes, lambda_init_val, keys):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
+        self._notify_fit_start(X)
         final_state, loss_history, totals = self._fit_scan(
-            X, prototypes, lambda_init, keys)
+            self._trace_key(), X, prototypes, lambda_init, keys)
 
         n_iter = scan_iterations(totals, self.max_iter, self.epsilon)
 
@@ -299,12 +310,14 @@ class NeuralGas(UnsupervisedPrototypeModel):
         self.n_iter_ = int(n_iter)
         self.loss_ = float(final_state.loss)
         self.loss_history_ = loss_history
+        self._notify_scan_end(final_state)
         return self
 
     def _fit_with_python_loop(self, X, prototypes, lambda_init_val, keys):
         """Python for-loop training: true early stopping, no wasted compute."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
-        epoch = jax.jit(self._epoch)
+        # a new function in every fit: the settings are read when it is traced
+        epoch = jax.jit(lambda *args: self._epoch(*args))
         loss_history = []
         # the stopping test keeps the scale it always had: the sum over all
         # samples, without the normalisation of the recorded energy

@@ -3,13 +3,11 @@ JAX-based Kernel Possibilistic Fuzzy C-Means (KPFCM) clustering implementation.
 """
 
 from typing import NamedTuple, Self
-from functools import partial
 import jax
 import jax.numpy as jnp
 import chex
-from jax import jit
 from prosemble.core.kernel import batch_gaussian_kernel
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 from prosemble.models.kfcm import KFCM
 
 
@@ -133,7 +131,7 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         T = jnp.ones_like(U) / self.n_clusters
         return U, T, centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(self, X: chex.Array, U: chex.Array, T: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         U_fuzz = jnp.power(U, self.fuzzifier)
@@ -143,7 +141,7 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         denominator = jnp.sum(weights, axis=0, keepdims=True).T
         return numerator / jnp.maximum(denominator, 1e-10)
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(self, X: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 1.0 - K
@@ -157,7 +155,7 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         U = jax.vmap(compute_membership_row)(kernel_dist)
         return U / jnp.sum(U, axis=1, keepdims=True)
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma(self, X: chex.Array, U: chex.Array, centroids: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 2.0 * (1.0 - K)
@@ -166,7 +164,7 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         denominator = jnp.sum(U_fuzz, axis=0)
         return self.k * numerator / denominator
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_T(self, X: chex.Array, centroids: chex.Array, gamma: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
         kernel_dist = 2.0 * (1.0 - K)
@@ -175,7 +173,7 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         ratio = self.b * kernel_dist / gamma[None, :]
         return 1.0 / (1.0 + jnp.power(ratio, power))
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(self, X: chex.Array, U: chex.Array, T: chex.Array,
                           centroids: chex.Array, gamma: chex.Array) -> chex.Array:
         K = batch_gaussian_kernel(X, centroids, self.sigma)
@@ -190,7 +188,7 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         term2 = jnp.sum(gamma * inner_sum)
         return term1 + term2
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: KPFCMState, X: chex.Array) -> tuple[KPFCMState, dict]:
         U_new = self._update_U(X, state.centroids)
         T_new = self._update_T(X, state.centroids, state.gamma)

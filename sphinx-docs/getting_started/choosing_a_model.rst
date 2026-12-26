@@ -192,11 +192,12 @@ every round, not just in the first. Draw all rounds at once with
 ``from prosemble.core import plot_irma_directions``.
 ``IRMA(estimator=OCGMLVQ(...))`` runs every round with a
 :class:`OCGMLVQ` and finds the directions in which labelled outliers
-differ from the normal class. IRMA has a ``predict``, but to classify use
-:class:`GMLVQ` (or :class:`OCGMLVQ` to detect outliers). The tutorial
-:doc:`/tutorials/all_relevant_features` goes through a full analysis;
-the IRMA section of :doc:`/user_guide/classification/metric_learning`
-explains every option.
+differ from the normal class, and ``IRMA(estimator=WGMLVQ(...))`` runs
+every round with a :class:`WGMLVQ`. IRMA has a ``predict``, but to
+classify use :class:`GMLVQ` (or :class:`OCGMLVQ` to detect outliers). The
+tutorial :doc:`/tutorials/all_relevant_features` goes through a full
+analysis; the IRMA section of
+:doc:`/user_guide/classification/metric_learning` explains every option.
 
 Details: :doc:`/user_guide/classification/metric_learning` and
 :doc:`/user_guide/interpretation`.
@@ -482,12 +483,6 @@ Time series
    * - :class:`SoftDTWMRSLVQ`
      - Your series have several channels and you want to know which
        channels matter (``channel_relevances``).
-   * - :class:`SoftDTWGMLVQ`
-     - Your series have several channels and you want relevances that
-       settle on the channels the classes differ in, as in
-       :class:`GMLVQ`. It is the model :class:`IRMA` runs with for time
-       series (``IRMA(estimator=SoftDTWGMLVQ(...))``). It predicts the
-       class of the closest prototype; it has no ONNX export yet.
 
 For one class of series, see :class:`OCAlignmentDensity` below.
 Details: :doc:`/user_guide/time_series`.
@@ -733,7 +728,7 @@ prototypes stay related.
      - As NeuralGas, for points of a manifold. Takes the points
        unflattened; ``adjacency_`` holds the learned graph.
    * - :class:`DKNeuralGas`
-     - As NeuralGas, with a Gaussian kernel of fixed width
+     - As NeuralGas, with a Gaussian kernel of one width
        ``kernel_sigma``, so samples far from a prototype hardly move it.
    * - :class:`DKKohonenSOM`
      - KohonenSOM with a Gaussian kernel distance. Its one kernel width
@@ -778,7 +773,9 @@ Simple reference methods. KNN, NPC, KMeansPlusPlus, SOM and BGPC have no
      - Another name for KMeansPlusPlus; the two are the same class.
    * - :class:`SOM`
      - A minimal self-organizing map on a square grid, trained one random
-       sample at a time. For a map to inspect, save or export, use
+       sample at a time. After ``fit_label_map(y)`` each unit carries the
+       label most of its samples have, and ``predict`` gives the label of
+       the nearest labelled unit. For a map to inspect, save or export, use
        KohonenSOM.
    * - :class:`BGPC`
      - You want graded possibilistic clustering: exponential memberships

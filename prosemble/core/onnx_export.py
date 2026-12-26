@@ -917,8 +917,10 @@ def _kernel_exponential_onnx(builder, X_name, proto_name, omega_hat_name):
 
     Returns
     -------
-    nodes, initializers, output_name
-        Output shape: (batch, n_proto).
+    nodes, initializers, output_name, winner_name
+        Output shapes: (batch, n_proto). ``winner_name`` orders the
+        prototypes as the distance does, see
+        ``exponential_kernel_winner_score``.
     """
     import onnx.helper as oh
     from onnx import TensorProto
@@ -989,11 +991,38 @@ def _kernel_exponential_onnx(builder, X_name, proto_name, omega_hat_name):
     # Clip negatives (numerical stability)
     nodes.append(oh.make_node('Relu', ['_ke_dist_raw'], ['distances_ke']))
 
+    # The score of exponential_kernel_winner_score, with a = wLw, b = xLw
+    # and expm1(z) = 2 exp(z/2) sinh(z/2)
+    g = _ExprGraph('_kw')
+    half, two, log2 = g.const(0.5), g.const(2.0), g.const(np.log(2.0))
+    a, b = '_ke_wLw_T', '_ke_xLw'
+    larger = g.op('Max', a, b)
+    small = g.op('Less', larger, g.const(40.0))
+
+    def expm1(z):
+        h = g.mul(z, half)
+        return g.mul(two, g.op('Exp', h), g.op('Sinh', h))
+
+    limit = g.const(40.0)
+    near = g.op('Asinh', g.sub(
+        expm1(g.op('Min', a, limit)),
+        g.mul(two, expm1(g.op('Min', b, limit)))))
+    c = g.add(b, log2)
+    gap = g.op('Max', g.op('Abs', g.sub(a, c)),
+               g.const(np.finfo(np.float32).eps))
+    log_g = g.add(g.op('Max', a, c), g.op('Log', g.neg(expm1(g.neg(gap)))))
+    far = g.mul(
+        g.op('Where', g.op('Greater', a, c), g.const(1.0), g.const(-1.0)),
+        g.add(log_g, log2))
+    winner = g.op('Where', small, near, far)
+    nodes += g.nodes
+
     extra_initializers = [
         oh.make_tensor('_ke_axis1', TensorProto.INT64, [1], [1]),
         oh.make_tensor('_ke_two', TensorProto.FLOAT, [], [2.0]),
+        *g.inits,
     ]
-    return nodes, extra_initializers, 'distances_ke'
+    return nodes, extra_initializers, 'distances_ke', winner
 
 
 # ---------------------------------------------------------------------------
@@ -1357,13 +1386,13 @@ def _riemannian_gr_tangent_onnx(X_name, proto_name, n, k):
     return nodes, extra_initializers, 'tangent_gr'
 
 
-def _poincare_constants(prototypes, eps):
+def _poincare_constants(prototypes):
     """Squared norms and conformal factors of the prototypes, in float32
     as the model computes them."""
     w = np.asarray(prototypes, dtype=np.float32)
     w_sq = np.sum(w ** 2, axis=1, dtype=np.float32)
     lam = (np.float32(2.0)
-           / np.maximum(np.float32(1.0) - w_sq, np.float32(eps))).astype(np.float32)
+           / np.maximum(np.float32(1.0) - w_sq, np.finfo(np.float32).eps)).astype(np.float32)
     return w_sq.astype(np.float32), lam
 
 
@@ -1433,15 +1462,19 @@ def _poincare_distance_onnx(X_name, proto_name, prototypes):
     return nodes, inits, 'distances_pd'
 
 
-def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
+def _poincare_tangent_onnx(X_name, prototypes, frame=False):
     r"""Tangent vectors at the prototypes in the Poincare ball.
 
-    As ``_hyperbolic_log_map_diff``::
+    As ``HyperbolicPoincare.log_map``::
 
-        m     = (-w) (+) x                         Mobius addition
+        s     = x - w
+        gaps  = (1 - ||w||^2) (1 - ||x||^2)
+        D     = gaps + ||s||^2
+        m     = (-w) (+) x = ((1 - ||w||^2) s - ||s||^2 w) / D
         r     = sqrt(||m||^2 + 1e-16)
-        Log_w(x) = (2 / lambda_w) c m,   c = arctanh(min(r, 1 - 1e-7)) / r
-                                         (c = 1 where r <= 1e-7)
+        a     = arctanh(r)                          r < 1/2
+                log(1 + r) - log(gaps / D) / 2      otherwise
+        Log_w(x) = (2 / lambda_w) c m,   c = a / r  (1 where r <= 1e-7)
 
     With ``frame=True`` the output is multiplied by ``lambda_w``, the
     coordinates in the orthonormal frame (``_tangent_coordinates``).
@@ -1452,37 +1485,48 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
 
     w = np.asarray(prototypes, dtype=np.float32)
     p, d = w.shape
-    w_sq, lam = _poincare_constants(w, eps)
+    w_sq, lam = _poincare_constants(w)
     two_over_lam = (np.float32(2.0) / lam).astype(np.float32)
     nodes = [
-        # <-w, x> -> (batch, p)
-        oh.make_node('MatMul', [X_name, '_pt_neg_wt'], ['_pt_xy']),
         oh.make_node('Mul', [X_name, X_name], ['_pt_x2']),
         oh.make_node('ReduceSum', ['_pt_x2', '_pt_axis1'], ['_pt_x_sq'],
                      keepdims=1),
-        oh.make_node('Mul', ['_pt_xy', '_pt_two'], ['_pt_2xy']),
-        oh.make_node('Add', ['_pt_one', '_pt_2xy'], ['_pt_1_2xy']),
-        # numerator: (1 + 2<a,x> + |x|^2) a + (1 - |a|^2) x, with a = -w
-        oh.make_node('Add', ['_pt_1_2xy', '_pt_x_sq'], ['_pt_coef_a']),
-        oh.make_node('Unsqueeze', ['_pt_coef_a', '_pt_axis2'], ['_pt_coef_a3']),
-        oh.make_node('Mul', ['_pt_coef_a3', '_pt_neg_w3'], ['_pt_term_a']),
+        oh.make_node('Sub', ['_pt_one', '_pt_x_sq'], ['_pt_x_gap']),
+        # s = x - w: (batch, p, d)
         oh.make_node('Unsqueeze', [X_name, '_pt_axis1'], ['_pt_x3']),
-        oh.make_node('Mul', ['_pt_x3', '_pt_w_gap3'], ['_pt_term_x']),
-        oh.make_node('Add', ['_pt_term_a', '_pt_term_x'], ['_pt_num']),
-        # denominator: max(1 + 2<a,x> + |a|^2 |x|^2, eps)
-        oh.make_node('Mul', ['_pt_x_sq', '_pt_w_sq'], ['_pt_sq_prod']),
-        oh.make_node('Add', ['_pt_1_2xy', '_pt_sq_prod'], ['_pt_den_raw']),
-        oh.make_node('Max', ['_pt_den_raw', '_pt_eps'], ['_pt_den']),
+        oh.make_node('Add', ['_pt_x3', '_pt_neg_w3'], ['_pt_s']),
+        oh.make_node('Mul', ['_pt_s', '_pt_s'], ['_pt_s2']),
+        oh.make_node('ReduceSum', ['_pt_s2', '_pt_axis2'], ['_pt_s_sq3'],
+                     keepdims=1),
+        # numerator: |s|^2 (-w) + (1 - |w|^2) s
+        oh.make_node('Mul', ['_pt_s_sq3', '_pt_neg_w3'], ['_pt_term_a']),
+        oh.make_node('Mul', ['_pt_s', '_pt_w_gap3'], ['_pt_term_s']),
+        oh.make_node('Add', ['_pt_term_a', '_pt_term_s'], ['_pt_num']),
+        # denominator: gaps + |s|^2, and 1 - r^2 = gaps / denominator
+        oh.make_node('Mul', ['_pt_x_gap', '_pt_w_gap'], ['_pt_gaps']),
+        oh.make_node('Squeeze', ['_pt_s_sq3', '_pt_axis2'], ['_pt_s_sq']),
+        oh.make_node('Add', ['_pt_gaps', '_pt_s_sq'], ['_pt_den_raw']),
+        oh.make_node('Max', ['_pt_den_raw', '_pt_tiny'], ['_pt_den']),
         oh.make_node('Unsqueeze', ['_pt_den', '_pt_axis2'], ['_pt_den3']),
         oh.make_node('Div', ['_pt_num', '_pt_den3'], ['_pt_m']),
+        oh.make_node('Div', ['_pt_gaps', '_pt_den'], ['_pt_1_r2_raw']),
+        oh.make_node('Max', ['_pt_1_r2_raw', '_pt_tiny'], ['_pt_1_r2']),
         # r and the arctanh factor
         oh.make_node('Mul', ['_pt_m', '_pt_m'], ['_pt_m2']),
         oh.make_node('ReduceSum', ['_pt_m2', '_pt_axis2'], ['_pt_m_sq'],
                      keepdims=0),
         oh.make_node('Add', ['_pt_m_sq', '_pt_tiny_sq'], ['_pt_r_sq']),
         oh.make_node('Sqrt', ['_pt_r_sq'], ['_pt_r']),
-        oh.make_node('Min', ['_pt_r', '_pt_r_max'], ['_pt_r_clamped']),
-        oh.make_node('Atanh', ['_pt_r_clamped'], ['_pt_atanh']),
+        oh.make_node('Min', ['_pt_r', '_pt_half'], ['_pt_r_clamped']),
+        oh.make_node('Atanh', ['_pt_r_clamped'], ['_pt_atanh_near']),
+        oh.make_node('Add', ['_pt_one', '_pt_r'], ['_pt_1_r']),
+        oh.make_node('Log', ['_pt_1_r'], ['_pt_log_1_r']),
+        oh.make_node('Log', ['_pt_1_r2'], ['_pt_log_1_r2']),
+        oh.make_node('Mul', ['_pt_log_1_r2', '_pt_half'], ['_pt_half_log']),
+        oh.make_node('Sub', ['_pt_log_1_r', '_pt_half_log'], ['_pt_atanh_far']),
+        oh.make_node('Less', ['_pt_r', '_pt_half'], ['_pt_near']),
+        oh.make_node('Where', ['_pt_near', '_pt_atanh_near', '_pt_atanh_far'],
+                     ['_pt_atanh']),
         oh.make_node('Div', ['_pt_atanh', '_pt_r'], ['_pt_ratio']),
         oh.make_node('Greater', ['_pt_r', '_pt_r_min'], ['_pt_r_big']),
         oh.make_node('Where', ['_pt_r_big', '_pt_ratio', '_pt_one'],
@@ -1497,11 +1541,10 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
         out = '_pt_coords'
     nodes.append(oh.make_node('Transpose', [out], ['tangent_pc'], perm=[1, 0, 2]))
     inits = [
-        oh.make_tensor('_pt_neg_wt', TensorProto.FLOAT, [d, p],
-                       (-w).T.flatten().tolist()),
         oh.make_tensor('_pt_neg_w3', TensorProto.FLOAT, [1, p, d],
                        (-w).flatten().tolist()),
-        oh.make_tensor('_pt_w_sq', TensorProto.FLOAT, [p], w_sq.tolist()),
+        oh.make_tensor('_pt_w_gap', TensorProto.FLOAT, [p],
+                       (np.float32(1.0) - w_sq).astype(np.float32).tolist()),
         oh.make_tensor('_pt_w_gap3', TensorProto.FLOAT, [1, p, 1],
                        (np.float32(1.0) - w_sq).astype(np.float32).tolist()),
         oh.make_tensor('_pt_two_over_lam', TensorProto.FLOAT, [p],
@@ -1510,11 +1553,10 @@ def _poincare_tangent_onnx(X_name, prototypes, eps, frame=False):
         oh.make_tensor('_pt_axis1', TensorProto.INT64, [1], [1]),
         oh.make_tensor('_pt_axis2', TensorProto.INT64, [1], [2]),
         oh.make_tensor('_pt_one', TensorProto.FLOAT, [], [1.0]),
-        oh.make_tensor('_pt_two', TensorProto.FLOAT, [], [2.0]),
-        oh.make_tensor('_pt_eps', TensorProto.FLOAT, [], [float(np.float32(eps))]),
+        oh.make_tensor('_pt_half', TensorProto.FLOAT, [], [0.5]),
+        oh.make_tensor('_pt_tiny', TensorProto.FLOAT, [],
+                       [float(np.finfo(np.float32).tiny)]),
         oh.make_tensor('_pt_tiny_sq', TensorProto.FLOAT, [], [1e-16]),
-        oh.make_tensor('_pt_r_max', TensorProto.FLOAT, [],
-                       [float(np.float32(1.0 - 1e-7))]),
         oh.make_tensor('_pt_r_min', TensorProto.FLOAT, [], [1e-7]),
     ]
     return nodes, inits, 'tangent_pc'
@@ -1952,7 +1994,7 @@ def _export_riemannian_onnx(model, batch_size, opset_version, path,
             )
         else:  # Poincare ball, where the log map is exact either way
             tang_nodes, tang_inits, tangent_out = _poincare_tangent_onnx(
-                'X', prototypes, manifold.eps, frame=frame,
+                'X', prototypes, frame=frame,
             )
         all_nodes.extend(tang_nodes)
         initializers.extend(tang_inits)
@@ -3058,7 +3100,7 @@ def _ipcm_onnx(dist_name, model):
     decision:
         D = max(distances, 1e-10)
         T = 1 / (1 + (D / gamma)^(1 / (m_p - 1)))
-        U ~ (1 / max(D * T^(m_p - 1), 1e-10))^(1 / (m_f - 1)), rows sum to 1
+        U ~ (T^(m_p - 1) / D)^(1 / (m_f - 1)), rows sum to 1
         predictions = argmax(U, axis=1)
     """
     import onnx.helper as oh
@@ -3090,11 +3132,10 @@ def _ipcm_onnx(dist_name, model):
         oh.make_node('Add', ['_ipcm_one', '_ipcm_ratio_pow'],
                      ['_ipcm_t_den']),
         oh.make_node('Div', ['_ipcm_one', '_ipcm_t_den'], ['_ipcm_T']),
-        # base = 1 / max(D * T^(m_p-1), 1e-10)
+        # base = T^(m_p-1) / D
         oh.make_node('Pow', ['_ipcm_T', '_ipcm_tp_minus_1'], ['_ipcm_T_pow']),
-        oh.make_node('Mul', ['_ipcm_D', '_ipcm_T_pow'], ['_ipcm_cost_raw']),
-        oh.make_node('Max', ['_ipcm_cost_raw', '_ipcm_eps'], ['_ipcm_cost']),
-        oh.make_node('Div', ['_ipcm_one', '_ipcm_cost'], ['_ipcm_base']),
+        oh.make_node('Div', ['_ipcm_one', '_ipcm_D'], ['_ipcm_inv_D']),
+        oh.make_node('Mul', ['_ipcm_inv_D', '_ipcm_T_pow'], ['_ipcm_base']),
         # powered = base^(1/(m_f-1))
         oh.make_node('Pow', ['_ipcm_base', '_ipcm_u_power'],
                      ['_ipcm_powered']),
@@ -3105,46 +3146,18 @@ def _ipcm_onnx(dist_name, model):
 
 
 def _ipcm2_onnx(dist_name, model):
-    """IPCM2 decision: the cluster of largest membership, as in
-    ``IPCM2.predict``.
-
-    decision:
-        D = max(distances, 1e-10)
-        c = max(gamma * (1 - exp(-D / gamma)), 1e-10)
-        U ~ (1 / c)^(2 / (m_f - 1)), rows sum to 1
-        predictions = argmax(U, axis=1)
+    """IPCM2 decision: the cluster of largest typicality, as in
+    ``IPCM2.predict``: predictions = argmin(D / gamma, axis=1).
     """
     import onnx.helper as oh
     from onnx import TensorProto
 
     gamma = np.asarray(model.gamma_, dtype=np.float32)
-    m_f = float(model.fuzzifier)
-
-    inits = [
-        oh.make_tensor('_ipcm2_gamma', TensorProto.FLOAT, list(gamma.shape),
-                       gamma.flatten().tolist()),
-        oh.make_tensor('_ipcm2_eps', TensorProto.FLOAT, [], [1e-10]),
-        oh.make_tensor('_ipcm2_one', TensorProto.FLOAT, [], [1.0]),
-        oh.make_tensor('_ipcm2_u_power', TensorProto.FLOAT, [],
-                       [2.0 / (m_f - 1.0)]),
-    ]
-    nodes = [
-        oh.make_node('Max', [dist_name, '_ipcm2_eps'], ['_ipcm2_D']),
-        # modified distance gamma * (1 - exp(-D / gamma))
-        oh.make_node('Div', ['_ipcm2_D', '_ipcm2_gamma'], ['_ipcm2_ratio']),
-        oh.make_node('Neg', ['_ipcm2_ratio'], ['_ipcm2_neg_ratio']),
-        oh.make_node('Exp', ['_ipcm2_neg_ratio'], ['_ipcm2_exp']),
-        oh.make_node('Sub', ['_ipcm2_one', '_ipcm2_exp'], ['_ipcm2_one_m']),
-        oh.make_node('Mul', ['_ipcm2_gamma', '_ipcm2_one_m'],
-                     ['_ipcm2_mod_raw']),
-        oh.make_node('Max', ['_ipcm2_mod_raw', '_ipcm2_eps'],
-                     ['_ipcm2_mod']),
-        oh.make_node('Div', ['_ipcm2_one', '_ipcm2_mod'], ['_ipcm2_base']),
-        oh.make_node('Pow', ['_ipcm2_base', '_ipcm2_u_power'],
-                     ['_ipcm2_powered']),
-    ]
-    arg_nodes, arg_inits = _fuzzy_membership_argmax_onnx(
-        '_ipcm2', '_ipcm2_powered')
+    inits = [oh.make_tensor('_ipcm2_gamma', TensorProto.FLOAT,
+                            list(gamma.shape), gamma.flatten().tolist())]
+    nodes = [oh.make_node('Div', [dist_name, '_ipcm2_gamma'],
+                          ['_ipcm2_ratio'])]
+    arg_nodes, arg_inits = _argmin_onnx_nodes('_ipcm2_ratio')
     return nodes + arg_nodes, inits + arg_inits
 
 
@@ -3440,7 +3453,7 @@ def _identify_model_type(model):
     """
     # --- Determine model type ---
 
-    # IPCM / IPCM2: the cluster of largest typicality-weighted membership
+    # IPCM: the cluster of largest membership; IPCM2: of largest typicality
     from prosemble.models.ipcm import IPCM
     from prosemble.models.ipcm2 import IPCM2
     if isinstance(model, (IPCM, IPCM2)):
@@ -3675,11 +3688,6 @@ def _check_model_exportable(model):
     from prosemble.models.soft_dtw_rslvq import SoftDTWRSLVQ
     if isinstance(model, SoftDTWRSLVQ):
         return
-    from prosemble.models.soft_dtw_gmlvq import SoftDTWGMLVQ
-    if isinstance(model, SoftDTWGMLVQ):
-        raise NotImplementedError(
-            "SoftDTWGMLVQ cannot be exported to ONNX yet; use predict, or save "
-            "the model with save()")
 
     # Soft models classify by the class posterior, summed over the
     # prototypes of a class; the exported graphs use the closest prototype.
@@ -4033,7 +4041,7 @@ def export_onnx(
                 list(omega_hat.shape), omega_hat.flatten().tolist(),
             ),
         )
-        nodes, extra_inits, dist_out = _kernel_exponential_onnx(
+        nodes, extra_inits, dist_out, winner_out = _kernel_exponential_onnx(
             None, X_for_distance, 'prototypes', 'omega_hat',
         )
     else:

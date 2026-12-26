@@ -15,10 +15,11 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit, lax
+from jax import jit
 
 from prosemble.models.prototype_base import UnsupervisedPrototypeModel, scan_iterations
 from prosemble.core.distance import squared_euclidean_distance_matrix
+from prosemble.core.progress import scan_epochs
 
 
 class SOMState(NamedTuple):
@@ -54,13 +55,17 @@ class KohonenSOM(UnsupervisedPrototypeModel):
     max_iter : int
         Maximum training iterations.
     lr : float
-        Initial learning rate.
+        Not used. The step size is set by ``lr_init`` and ``lr_final``.
     epsilon : float
         Convergence threshold.
     random_seed : int
         Random seed.
     distance_fn : callable, optional
-        Distance function.
+        Distance that ``predict``, ``transform`` and the exported model
+        assign samples with. Default: squared Euclidean, the distance of the
+        training. The training does not use another one: its update moves
+        the prototypes towards a mean, which belongs to the squared Euclidean
+        distance. ``fit`` gives a warning for another function.
     callbacks : list, optional
         Callback objects. Each is called with ``on_fit_start(model, X)``,
         with ``on_iteration_end(model, info)`` after every epoch and with
@@ -80,6 +85,9 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         If True, end with the prototypes of the lowest loss in
         ``loss_history_``, the prototypes the epoch started from, and keep
         that loss in ``best_loss_``. Default: False.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of the warning. Default: False.
     """
 
     def __init__(self, grid_height=10, grid_width=10,
@@ -87,7 +95,8 @@ class KohonenSOM(UnsupervisedPrototypeModel):
                  lr_init=0.5, lr_final=0.01,
                  max_iter=100, lr=0.01, epsilon=1e-6, random_seed=42,
                  distance_fn=None, callbacks=None, use_scan=True,
-                 patience=None, restore_best=False):
+                 patience=None, restore_best=False,
+                 strict_distance=False):
         n_prototypes = grid_height * grid_width
         super().__init__(
             n_prototypes=n_prototypes, max_iter=max_iter, lr=lr,
@@ -95,6 +104,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
             callbacks=callbacks, use_scan=use_scan, patience=patience,
             restore_best=restore_best,
         )
+        self.strict_distance = strict_distance
         self.grid_height = grid_height
         self.grid_width = grid_width
         self.sigma_init = sigma_init  # default: max(h, w) / 2
@@ -108,9 +118,8 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         )
         self._grid_positions = jnp.stack([rows.ravel(), cols.ravel()], axis=1).astype(jnp.float32)
 
-    @partial(jit, static_argnums=(0,))
     def _som_step(self, state, X, grid_dist_sq, sigma_init):
-        """Single JIT-compiled Kohonen SOM training step."""
+        """Single Kohonen SOM training step, compiled with the loop."""
         t = state.iteration
         max_t = jnp.array(max(self.max_iter - 1, 1), dtype=jnp.float32)
         frac = t.astype(jnp.float32) / max_t
@@ -158,8 +167,8 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         )
         return new_state, frozen_qe
 
-    @partial(jit, static_argnums=(0,))
-    def _fit_scan(self, X, prototypes, grid_dist_sq, sigma_init):
+    @partial(jit, static_argnums=(0, 1))
+    def _fit_scan(self, trace_key, X, prototypes, grid_dist_sq, sigma_init):
         """Scan-based training loop."""
         initial_state = SOMState(
             prototypes=prototypes,
@@ -172,13 +181,14 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         def scan_fn(state, _):
             return self._som_step(state, X, grid_dist_sq, sigma_init)
 
-        final_state, loss_history = lax.scan(
-            scan_fn, initial_state, None, length=self.max_iter
-        )
+        final_state, loss_history = scan_epochs(
+            self, scan_fn, initial_state, None, length=self.max_iter,
+            report=self._scan_report)
         return final_state, loss_history
 
     def fit(self, X):
         """Fit KohonenSOM."""
+        self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples = X.shape[0]
 
@@ -202,7 +212,9 @@ class KohonenSOM(UnsupervisedPrototypeModel):
     def _fit_with_scan(self, X, prototypes, grid_dist_sq, sigma_init_val):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         sigma_init = jnp.array(sigma_init_val, dtype=jnp.float32)
-        final_state, loss_history = self._fit_scan(X, prototypes, grid_dist_sq, sigma_init)
+        self._notify_fit_start(X)
+        final_state, loss_history = self._fit_scan(
+            self._trace_key(), X, prototypes, grid_dist_sq, sigma_init)
 
         n_iter = scan_iterations(loss_history, self.max_iter, self.epsilon)
 
@@ -210,6 +222,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         self.n_iter_ = int(n_iter)
         self.loss_ = float(final_state.loss)
         self.loss_history_ = loss_history
+        self._notify_scan_end(final_state)
         return self
 
     def _fit_with_python_loop(self, X, prototypes, grid_dist_sq, sigma_init_val):

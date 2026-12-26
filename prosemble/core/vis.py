@@ -498,6 +498,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
     X, y = np.asarray(X, dtype=float), np.asarray(y)
     if X.shape[0] != y.shape[0]:
         raise ValueError(f"X has {X.shape[0]} samples and y has {y.shape[0]}")
+    from prosemble.models.matrix_lvq import GMLVQ
     from prosemble.models.oc_glvq import OCGLVQ
     one_class = isinstance(model, OCGLVQ)
     if one_class:                            # normal against outlier, whatever the outliers' labels
@@ -599,7 +600,7 @@ def plot_irma_directions(model, X, y, *, feature_names=None, class_names=None,
                 va="bottom", fontsize=10, color=ink, annotation_clip=False)
     round_weights = np.bincount(rounds, weights=np.asarray(model.direction_weights_, dtype=float))
     listed = [" ".join(f"{w:.2f}" for w in round_weights[q:q + 4]) for q in range(0, len(round_weights), 4)]
-    ax.annotate(("OCGMLVQ" if one_class else "IRMA-GLVQ") + "\nround weights\n" + "\n".join(listed[:2]) + (" ..." if len(listed) > 2 else ""),
+    ax.annotate(("IRMA-GLVQ" if model._family is GMLVQ else model._family.__name__) + "\nround weights\n" + "\n".join(listed[:2]) + (" ..." if len(listed) > 2 else ""),
                 (-3.7, total), xytext=(-8, -3), textcoords="offset points", ha="right",
                 va="top", fontsize=6.5, color=muted, annotation_clip=False, linespacing=1.3)
     ax.set_xlim(-3.7, 3.7)

@@ -112,8 +112,9 @@ def test_training_ends_where_the_rule_says(iris, loop):
     assert GLVQ(convergence_epochs=1, **settings).fit(X, y).n_iter_ == one
     by_default = GLVQ(**settings).fit(X, y)
     assert by_default.n_iter_ == five
-    # the model is the one of the free run at that epoch: same losses up to there
-    np.testing.assert_array_equal(np.asarray(by_default.loss_history_)[:five], losses[:five])
+    # the model is the one of the free run at that epoch: same losses up to there,
+    # up to float32 rounding, because the two fits are separately compiled programs
+    np.testing.assert_allclose(np.asarray(by_default.loss_history_)[:five], losses[:five], rtol=1e-5)
 
 
 def test_patience_ends_training_after_that_many_epochs_without_a_new_best(iris):

@@ -1,8 +1,8 @@
 """
 Growing Neural Gas (GNG).
 
-An incremental self-organizing network that can grow and shrink
-by adding/removing nodes based on accumulated error.
+An incremental self-organizing network. It adds nodes where the
+accumulated error is largest and removes nodes that have lost all edges.
 
 References
 ----------
@@ -22,8 +22,26 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
     """Growing Neural Gas.
 
     Starts with 2 nodes and grows by inserting nodes near the
-    highest-error units. Connections between nodes have ages;
-    old connections are removed.
+    highest-error units. Connections between nodes have ages; old
+    connections are removed, and nodes left without a connection with them.
+
+    Each sample :math:`x` is one step of the algorithm of Fritzke (1995):
+
+    1. find the nearest node :math:`s_1` and the second nearest :math:`s_2`;
+    2. increase the age of every edge of :math:`s_1` by one;
+    3. add :math:`\\|x - w_{s_1}\\|^2` to the error of :math:`s_1`;
+    4. move :math:`s_1` and the nodes it is connected with towards
+       :math:`x`, by the fractions ``lr_winner`` and ``lr_neighbor``;
+    5. set the age of the edge between :math:`s_1` and :math:`s_2` to 0,
+       creating the edge if there is none;
+    6. remove the edges older than ``max_age``, then the nodes that have no
+       edge left;
+    7. every ``insert_interval`` steps, while there are fewer than
+       ``max_nodes`` nodes, insert a node halfway between the node with the
+       largest error and its neighbour with the largest error. It replaces
+       the edge between them by one to each; both errors are halved, and the
+       new node takes the halved error of the first;
+    8. multiply all errors by ``error_decay``.
 
     Parameters
     ----------
@@ -34,23 +52,28 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
     lr_neighbor : float
         Learning rate for neighbors of the winner.
     max_age : int
-        Maximum age before an edge is removed.
+        Maximum age of an edge. An older edge is removed.
     insert_interval : int
         Insert a new node every this many steps.
     error_decay : float
         Error decay factor applied to all nodes.
     n_prototypes : int
-        Number of prototypes/nodes.
+        Not used: the network starts with two nodes and grows up to
+        ``max_nodes``.
     max_iter : int
         Maximum training iterations.
     lr : float
-        Initial learning rate.
+        Not used. The step sizes are ``lr_winner`` and ``lr_neighbor``.
     epsilon : float
         Convergence threshold.
     random_seed : int
         Random seed.
     distance_fn : callable, optional
-        Distance function.
+        Distance that ``predict``, ``transform`` and the exported model
+        assign samples with. Default: squared Euclidean, the distance of the
+        training. The training does not use another one: its update moves
+        the prototypes towards a mean, which belongs to the squared Euclidean
+        distance. ``fit`` gives a warning for another function.
     callbacks : list, optional
         Callback objects. Each is called with ``on_fit_start(model, X)``,
         with ``on_iteration_end(model, info)`` after every epoch and with
@@ -69,19 +92,36 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
         nodes) as it was after the epoch of the lowest mean error in
         ``loss_history_``, and keep that error in ``best_loss_``.
         Default: False.
+    strict_distance : bool
+        If True, ``fit`` raises a ValueError for a ``distance_fn`` other than
+        the squared Euclidean one, instead of the warning. Default: False.
+
+    Attributes
+    ----------
+    prototypes_ : array of shape (n_nodes, n_features)
+        Positions of the nodes.
+    edges_ : integer array of shape (n_nodes, n_nodes)
+        Ages of the edges, -1 where two nodes are not connected;
+        ``edges_ >= 0`` is the adjacency of the learned graph.
+    n_active_ : int
+        Number of nodes, ``n_nodes`` above.
+    loss_history_ : array
+        Mean squared distance of a sample to its winner, per epoch.
     """
 
     def __init__(self, max_nodes=100, lr_winner=0.1, lr_neighbor=0.01,
                  max_age=50, insert_interval=100, error_decay=0.995,
                  n_prototypes=2, max_iter=100, lr=0.01, epsilon=1e-6,
                  random_seed=42, distance_fn=None, callbacks=None,
-                 use_scan=True, patience=None, restore_best=False):
+                 use_scan=True, patience=None, restore_best=False,
+                 strict_distance=False):
         super().__init__(
             n_prototypes=n_prototypes, max_iter=max_iter, lr=lr,
             epsilon=epsilon, random_seed=random_seed, distance_fn=distance_fn,
             callbacks=callbacks, use_scan=use_scan, patience=patience,
             restore_best=restore_best,
         )
+        self.strict_distance = strict_distance
         self.max_nodes = max_nodes
         self.lr_winner = lr_winner
         self.lr_neighbor = lr_neighbor
@@ -95,8 +135,10 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
 
     def fit(self, X):
         """Fit Growing Neural Gas."""
+        self._check_distance_fn()
         X = jnp.asarray(X, dtype=jnp.float32)
         n_samples, n_features = X.shape
+        samples = np.asarray(X)     # reading rows of a JAX array one by one is slow
 
         # Pre-allocate for max_nodes
         key = self.key
@@ -120,10 +162,9 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
             epoch_error = 0.0
             # Shuffle data
             perm_key = jax.random.fold_in(key2, epoch)
-            perm = jax.random.permutation(perm_key, n_samples)
+            perm = np.asarray(jax.random.permutation(perm_key, n_samples))
 
-            for i in range(n_samples):
-                x = np.array(X[perm[i]])
+            for x in samples[perm]:
                 step += 1
 
                 # Find two closest nodes
@@ -136,28 +177,24 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
                 errors[s1] += dists[s1]
                 epoch_error += dists[s1]
 
-                # Create/refresh edge between s1 and s2
-                edges[s1, s2] = 0
-                edges[s2, s1] = 0
-
-                # Move winner and its neighbors
+                neighbors = np.where(edges[s1, :n_active] >= 0)[0]
+                edges[s1, neighbors] += 1
+                edges[neighbors, s1] += 1
                 prototypes[s1] += self.lr_winner * (x - prototypes[s1])
-                for j in range(n_active):
-                    if edges[s1, j] >= 0:  # neighbor
-                        prototypes[j] += self.lr_neighbor * (x - prototypes[j])
+                prototypes[neighbors] += self.lr_neighbor * (x - prototypes[neighbors])
+                edges[s1, s2] = edges[s2, s1] = 0
+                edges[edges > self.max_age] = -1
 
-                # Age all edges from s1
-                for j in range(n_active):
-                    if edges[s1, j] >= 0:
-                        edges[s1, j] += 1
-                        edges[j, s1] += 1
-
-                # Remove old edges
-                old_mask = edges >= self.max_age
-                edges[old_mask] = -1
-
-                # Remove isolated nodes (no edges)
-                # Skip for simplicity — just mark for potential cleanup
+                # Remove the nodes that have no edge left
+                connected = (edges[:n_active, :n_active] >= 0).any(axis=1)
+                if not connected.all():
+                    kept = np.where(connected)[0]
+                    kept_edges = edges[np.ix_(kept, kept)]
+                    n_active = len(kept)
+                    prototypes[:n_active] = prototypes[kept]
+                    errors[:n_active] = errors[kept]
+                    edges[:] = -1
+                    edges[:n_active, :n_active] = kept_edges
 
                 # Insert new node
                 if step % self.insert_interval == 0 and n_active < self.max_nodes:
@@ -178,9 +215,9 @@ class GrowingNeuralGas(UnsupervisedPrototypeModel):
                         edges[f, new_idx] = 0
                         edges[new_idx, f] = 0
                         # Distribute error
-                        errors[new_idx] = 0.5 * (errors[q] + errors[f])
                         errors[q] *= 0.5
                         errors[f] *= 0.5
+                        errors[new_idx] = errors[q]
                         n_active += 1
 
                 # Decay all errors

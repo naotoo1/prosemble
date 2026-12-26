@@ -21,15 +21,19 @@ and the leading eigenvectors of :math:`\\Lambda = \\Omega \\Omega^T` are the
 new directions, orthogonal to all earlier ones. The rounds end when the
 classifier no longer predicts better than chance.
 
-With :class:`~prosemble.models.soft_dtw_gmlvq.SoftDTWGMLVQ`
-(``IRMA(estimator=SoftDTWGMLVQ(...))``) the rounds learn a map over the
-channels of multivariate time series, used in the ground cost of soft-DTW,
-and the directions are combinations of channels. That use is not part of
-[1] either.
-
 The rounds can also run with :class:`~prosemble.models.oc_gmlvq.OCGMLVQ`
 (``IRMA(estimator=OCGMLVQ(...))``): the directions are then those in which
-labelled outliers differ from the normal class. That use is not part of [1].
+labelled outliers differ from the normal class. Or with
+:class:`~prosemble.models.wasserstein_gmlvq.WGMLVQ`, whose distance adds the
+variance of the prototype,
+
+.. math::
+
+    d(x, k) = \\|\\Omega^T (x - \\mu_k)\\|^2 + \\sum_j \\sigma_{kj}^2 .
+
+The variance does not depend on :math:`x`, so a map that ignores the
+directions found makes the distance independent of them, as for GMLVQ.
+Neither use is part of [1].
 
 References
 ----------
@@ -51,7 +55,7 @@ from prosemble.models.matrix_lvq import GMLVQ
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.models.oc_glvq import _init_radii, _voronoi_mean_distances
 from prosemble.models.oc_gmlvq import OCGMLVQ
-from prosemble.models.soft_dtw_gmlvq import SoftDTWGMLVQ
+from prosemble.models.wasserstein_gmlvq import WGMLVQ
 
 
 def balanced_accuracy_chance_test(y_true, y_pred, n_folds=None):
@@ -260,19 +264,30 @@ class _FixedMetricOCGMLVQ(_FixedMetric, OCGMLVQ):
     _scales_metric = True
 
 
-class _RoundSoftDTWGMLVQ(_ProjectedMetric, SoftDTWGMLVQ):
-    """SoftDTWGMLVQ whose map over the channels stays orthogonal to given directions.
+class _HeldTrace:
+    """The trace of :math:`\\Lambda` stays at the number of features.
 
-    The map is projected after every update and used as the model uses its
-    own, scaled to a trace of :math:`\\Lambda` equal to the number of
-    channels, so that ``gamma`` keeps its meaning.
+    WGMLVQ adds the variances of a prototype to the distance of the map.
+    Their sum has the size of the number of features for standardised data,
+    so the map keeps the trace it has as the identity matrix WGMLVQ starts
+    from. With unit norm the variances would outweigh the distance.
     """
+
+    def _post_update(self, params):
+        params = super()._post_update(params)
+        omega = params['omega']
+        scale = jnp.sqrt(omega.shape[0]) / jnp.maximum(jnp.linalg.norm(omega), 1e-12)
+        return {**params, 'omega': omega * scale}
+
+
+class _RoundWGMLVQ(_ProjectedMetric, _HeldTrace, WGMLVQ):
+    """WGMLVQ whose map stays orthogonal to given directions."""
 
     _scales_metric = True
 
 
-class _FixedMetricSoftDTWGMLVQ(_FixedMetric, SoftDTWGMLVQ):
-    """SoftDTWGMLVQ whose map over the channels is given: only the prototypes are trained."""
+class _FixedMetricWGMLVQ(_FixedMetric, _HeldTrace, WGMLVQ):
+    """WGMLVQ whose map is given: the means and variances are trained."""
 
     _scales_metric = True
 
@@ -287,6 +302,7 @@ _UNSUPPORTED = {
     'latent_dim': "the rounds learn a full square map and take one direction "
                   "out of it at a time",
     'distance_fn': "the rounds use the distance of the learned map",
+    'normalize_metric': "the rounds hold the scale of the map themselves",
 }
 
 
@@ -412,15 +428,11 @@ class _IteratedRelevance:
             X_ = np.asarray(X, dtype=np.float32)
             self._find_directions(X_, np.asarray(y),
                                   None if sample_weight is None else np.asarray(sample_weight),
-                                  self._blocked_basis(initial_directions, self._metric_size(X_)))
+                                  self._blocked_basis(initial_directions, X_.shape[-1]))
         return super().fit(X, y, initial_prototypes=initial_prototypes,
                            initial_labels=initial_labels,
                            validation_data=validation_data,
                            sample_weight=sample_weight, resume=resume)
-
-    def _metric_size(self, X):
-        """Dimension of the space the map acts on: the number of features."""
-        return X.shape[-1]
 
     @staticmethod
     def _blocked_basis(directions, n_features):
@@ -448,7 +460,7 @@ class _IteratedRelevance:
             raise ValueError(f"X must be 2D, got shape {X.shape}")
         labels, settings = self._test_labels(y)  # what the test against chance compares
         classes, counts = np.unique(labels, return_counts=True)
-        d, chance = self._metric_size(X), 1.0 / len(classes)
+        d, chance = X.shape[1], 1.0 / len(classes)
         folds = list(StratifiedKFold(
             min(self.cv, int(counts.min())), shuffle=True,
             random_state=self.random_seed).split(X, labels))
@@ -559,6 +571,29 @@ class _IteratedRelevance:
         for name, values in extra.items():
             setattr(self, name, jnp.asarray(np.stack(values), dtype=jnp.float32))
 
+    def _test_labels(self, y):
+        classes, counts = np.unique(y, return_counts=True)
+        if len(classes) < 2:
+            raise ValueError("IRMA needs at least two classes")
+        if counts.min() < 2:
+            raise ValueError("IRMA needs at least two samples of every class "
+                             "to measure the accuracy of a round")
+        return y, self._round_settings
+
+    def _as_test_labels(self, predicted):
+        return predicted
+
+    def _round_record(self, model):
+        return {}
+
+    def _round_model_settings(self):
+        return self._round_settings
+
+    def _round_model_arrays(self, index):
+        return {'prototypes_': self.round_prototypes_[index],
+                'prototype_labels_': self.prototype_labels_,
+                'omega_': self.round_omegas_[index]}
+
     # ------------------------------------------------------------------
     # One round as a classifier
     # ------------------------------------------------------------------
@@ -566,11 +601,11 @@ class _IteratedRelevance:
     def round_model(self, number):
         """The classifier of one round, as a fitted model of the kind the rounds use.
 
-        A :class:`GMLVQ`, or the model of the estimator: an :class:`OCGMLVQ`
-        or a :class:`SoftDTWGMLVQ`. It was trained on all the data with the
-        directions of the earlier rounds blocked, so it classifies by what
-        those rounds left out. Use it when the features of a later round
-        suit better, for instance because they are easier to measure. Its
+        A :class:`GMLVQ`, or a model of the kind given as ``estimator``. It
+        was trained on all the data with the directions of the earlier
+        rounds blocked, so it classifies by what those rounds left out. Use
+        it when the features of a later round suit better, for instance
+        because they are easier to measure. Its
         accuracy is ``round_accuracies_[number - 1]``, estimated by
         cross-validation. Choosing the round with the highest of these
         makes that number optimistic: check the chosen one on separate
@@ -584,7 +619,7 @@ class _IteratedRelevance:
 
         Returns
         -------
-        GMLVQ, OCGMLVQ or SoftDTWGMLVQ
+        GMLVQ, OCGMLVQ or WGMLVQ
         """
         self._check_fitted()
         kept = len(self.round_omegas_)
@@ -729,6 +764,14 @@ class IRMA(_IteratedRelevance, _FixedMetricGMLVQ):
     round can be significantly better than chance by a negligible margin;
     ``min_accuracy`` ends the rounds there.
 
+    **Prototypes with variances.** With ``estimator=WGMLVQ(...)`` every
+    round is a :class:`WGMLVQ`, whose distance adds the variance of the
+    prototype, a trained constant that shifts the borders between the
+    classes. This use of the procedure is not part of [1]_ either. The rounds
+    and the final classifier hold the trace of :math:`\\Lambda` at the
+    number of features, so that distance and variances keep their
+    proportion; ``relevances_`` sums to 1.
+
     **How far to trust the relevances.** They are estimates. Report them
     with ``round_relevances_std_``, and check that the conclusion holds for
     a longer training (``max_iter``): among strongly correlated features the
@@ -770,7 +813,7 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         direction that accounts for correlated features as well, so with
         longer training each round uses up less of the redundant
         information and more rounds stay above chance.
-    estimator : GMLVQ or OCGMLVQ, optional
+    estimator : GMLVQ, OCGMLVQ or WGMLVQ, optional
         The model the rounds run with, and the kind of the fitted model:
         its settings are used, not what it has learned. Default: a
         :class:`GMLVQ` with the settings above. A setting given to IRMA as
@@ -808,6 +851,10 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         :meth:`round_model`.
     round_thetas_ : array of shape (n_kept_rounds, n_prototypes)
         With ``estimator=OCGMLVQ(...)`` only: the radii of each kept round.
+    round_variances_ : array of shape (n_kept_rounds, n_prototypes, n_features)
+        With ``estimator=WGMLVQ(...)`` only: the variances of the prototypes
+        of each kept round. Only their sum over the features enters the
+        distance, so they are not a spread per feature.
     relevances_ : array of shape (n_features,)
         Combined relevance of each feature over the rounds, the diagonal of
         ``lambda_matrix``; sums to 1.
@@ -884,31 +931,21 @@ freeze_params, lookahead, mixed_precision, gradient_checkpointing, devices
         options = {name: settings.pop(name) for name in _OPTIONS}
         self._set_up(options, settings, estimator)
 
-    def _test_labels(self, y):
-        classes, counts = np.unique(y, return_counts=True)
-        if len(classes) < 2:
-            raise ValueError("IRMA needs at least two classes")
-        if counts.min() < 2:
-            raise ValueError("IRMA needs at least two samples of every class "
-                             "to measure the accuracy of a round")
-        return y, self._round_settings
 
-    def _as_test_labels(self, predicted):
-        return predicted
+class _WithEstimator(_IteratedRelevance):
+    """An IRMA built with ``estimator=...`` for another model than GMLVQ."""
 
-    def _round_record(self, model):
-        return {}
+    _shown_name = 'IRMA'        # in the progress bar
 
-    def _round_model_settings(self):
-        return self._round_settings
-
-    def _round_model_arrays(self, index):
-        return {'prototypes_': self.round_prototypes_[index],
-                'prototype_labels_': self.prototype_labels_,
-                'omega_': self.round_omegas_[index]}
+    def __repr__(self):
+        accepted = type(self)._constructor_parameters()
+        settings = {name: getattr(self, name) for name in self._family._constructor_parameters()
+                    if name in accepted}
+        options = ', '.join(f'{name}={getattr(self, name)!r}' for name in _OPTIONS)
+        return f'IRMA(estimator={self._family(**settings)!r}, {options})'
 
 
-class _OneClassIRMA(_IteratedRelevance, _FixedMetricOCGMLVQ):
+class _OneClassIRMA(_WithEstimator, _FixedMetricOCGMLVQ):
     """IRMA with an OCGMLVQ in every round: ``IRMA(estimator=OCGMLVQ(...))``.
 
     See :class:`IRMA`, section *One-class data*. The settings are those of
@@ -937,13 +974,6 @@ class _OneClassIRMA(_IteratedRelevance, _FixedMetricOCGMLVQ):
         del settings['self'], settings['estimator']
         options = {name: settings.pop(name) for name in _OPTIONS}
         self._set_up(options, settings, estimator)
-
-    def __repr__(self):
-        accepted = type(self)._constructor_parameters()
-        settings = {name: getattr(self, name) for name in self._family._constructor_parameters()
-                    if name in accepted}
-        options = ', '.join(f'{name}={getattr(self, name)!r}' for name in _OPTIONS)
-        return f'IRMA(estimator={self._family(**settings)!r}, {options})'
 
     def _test_labels(self, y):
         values, counts = np.unique(y, return_counts=True)
@@ -979,36 +1009,28 @@ class _OneClassIRMA(_IteratedRelevance, _FixedMetricOCGMLVQ):
                 '_n_features': self._n_features}
 
 
-class _SoftDTWIRMA(_IteratedRelevance, _FixedMetricSoftDTWGMLVQ):
-    """IRMA with a SoftDTWGMLVQ in every round: ``IRMA(estimator=SoftDTWGMLVQ(...))``.
+class _WassersteinIRMA(_WithEstimator, _FixedMetricWGMLVQ):
+    """IRMA with a WGMLVQ in every round: ``IRMA(estimator=WGMLVQ(...))``.
 
-    For multivariate time series. Every round is a :class:`SoftDTWGMLVQ`
-    whose map :math:`\\Omega` over the :math:`C` channels ignores the
-    channel directions of the earlier rounds, so the directions are
-    combinations of channels, not of time steps: the alignment in time is
-    left to soft-DTW. At most :math:`C` directions can be found. This use
-    of the procedure is not part of the IRMA paper.
-
-    The fitted model is a :class:`SoftDTWGMLVQ` with the combined metric
-    over the channels; ``relevances_`` equals its ``channel_relevances``.
-    :meth:`transform` maps each time point of a series onto the
-    directions. The settings are those of :class:`SoftDTWGMLVQ` apart from
-    ``latent_dim``; ``n_channels`` must be at least 2.
+    See :class:`IRMA`, section *Prototypes with variances*. The settings are
+    those of :class:`WGMLVQ` apart from ``latent_dim`` and
+    ``normalize_metric``.
     """
 
-    _family = SoftDTWGMLVQ
-    _round_class = _RoundSoftDTWGMLVQ
-    _fixed_class = _FixedMetricSoftDTWGMLVQ
+    _family = WGMLVQ
+    _round_class = _RoundWGMLVQ
+    _fixed_class = _FixedMetricWGMLVQ
     _prototype_count = 'n_prototypes_per_class'
+    _ARRAYS = _IteratedRelevance._ARRAYS + ('round_variances_',)
 
     def __init__(self, max_rounds=10, directions_per_round=1, alpha=0.05, cv=5,
                  min_accuracy=None,
-                 gamma=0.1, band=None, n_channels=1, beta=10.0,
-                 n_prototypes_per_class=1, max_iter=100, lr=0.01, epsilon=1e-6,
-                 random_seed=42, optimizer='adam', transfer_fn=None, margin=0.0,
-                 callbacks=None, use_scan=True, batch_size=None, lr_scheduler=None,
-                 lr_scheduler_kwargs=None, prototypes_initializer=None, patience=None,
-                 convergence_epochs=5, restore_best=False, class_weight=None,
+                 beta=10.0, n_prototypes_per_class=1, max_iter=100, lr=0.01,
+                 epsilon=1e-6, random_seed=42, optimizer='adam',
+                 transfer_fn=None, margin=0.0, callbacks=None, use_scan=True,
+                 batch_size=None, lr_scheduler=None, lr_scheduler_kwargs=None,
+                 prototypes_initializer=None, patience=None, convergence_epochs=5,
+                 restore_best=False, class_weight=None,
                  gradient_accumulation_steps=None, ema_decay=None,
                  freeze_params=None, lookahead=None, mixed_precision=None,
                  gradient_checkpointing=False, devices=None, estimator=None):
@@ -1016,37 +1038,16 @@ class _SoftDTWIRMA(_IteratedRelevance, _FixedMetricSoftDTWGMLVQ):
         del settings['self'], settings['estimator']
         options = {name: settings.pop(name) for name in _OPTIONS}
         self._set_up(options, settings, estimator)
-        if self.n_channels < 2:
-            raise ValueError(
-                "IRMA with SoftDTWGMLVQ needs n_channels >= 2: with one channel the "
-                "map over the channels is a single number and there is no direction "
-                "to find.")
 
-    __repr__ = _OneClassIRMA.__repr__
-    _test_labels = IRMA._test_labels
-    _as_test_labels = IRMA._as_test_labels
-    _round_record = IRMA._round_record
-    _round_model_settings = IRMA._round_model_settings
-    _round_model_arrays = IRMA._round_model_arrays
+    def _round_record(self, model):
+        return {'round_variances_': np.asarray(model.prototype_variances_)}
 
-    def _metric_size(self, X):
-        """Dimension of the space the map acts on: the number of channels."""
-        self._series(X)                   # checks that the row length fits n_channels
-        return self.n_channels
-
-    def transform(self, X):
-        """Each time point of each series on the directions, :math:`x_t^T v_i`.
-
-        Returns
-        -------
-        array of shape (n_samples, length, n_directions)
-            Unweighted, as for :meth:`IRMA.transform`.
-        """
-        self._check_fitted()
-        return self._series(jnp.asarray(X, dtype=jnp.float32)) @ self.directions_.T
+    def _round_model_arrays(self, index):
+        return {**super()._round_model_arrays(index),
+                'prototype_variances_': self.round_variances_[index]}
 
 
 # Models IRMA runs with besides GMLVQ, and the class it then builds.
-_FAMILIES = {OCGMLVQ: _OneClassIRMA, SoftDTWGMLVQ: _SoftDTWIRMA}
-IRMA.register(_OneClassIRMA)
-IRMA.register(_SoftDTWIRMA)
+_FAMILIES = {OCGMLVQ: _OneClassIRMA, WGMLVQ: _WassersteinIRMA}
+for _variant in _FAMILIES.values():
+    IRMA.register(_variant)

@@ -22,25 +22,18 @@ References
 
 import jax
 import jax.numpy as jnp
-from jax import jit
 import numpy as np
 
+from prosemble.models.kernel_winner_mixin import ExponentialKernelWinnerMixin
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.utils import scale_gradient
-from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.kernel import exponential_kernel_distance_squared
 from prosemble.core.losses import glvq_mu
+from prosemble.core.progress import as_number
 
 
-@jit
-def _predict_dkgmlvq_ng_jit(X, prototypes, omega_hat, proto_labels):
-    """JIT-compiled prediction with exponential kernel distance."""
-    distances = exponential_kernel_distance_squared(X, prototypes, omega_hat)
-    return wtac(distances, proto_labels)
-
-
-class DKGMLVQ_NG(SupervisedPrototypeModel):
+class DKGMLVQ_NG(ExponentialKernelWinnerMixin, SupervisedPrototypeModel):
     """Differentiating Kernel GMLVQ with Neural Gas cooperation.
 
     Combines exponential kernel distance with a learnable transformation
@@ -313,19 +306,11 @@ class DKGMLVQ_NG(SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.omega_hat_ = params['omega_hat']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _compute_distances_for_rejection(self, X):
         """Exponential kernel distances for reject option."""
         return exponential_kernel_distance_squared(X, self.prototypes_, self.omega_hat_)
-
-    def predict(self, X):
-        """Predict using learned exponential kernel distance."""
-        self._check_fitted()
-        X = jnp.asarray(X, dtype=jnp.float32)
-        return _predict_dkgmlvq_ng_jit(
-            X, self.prototypes_, self.omega_hat_, self.prototype_labels_
-        )
 
     @property
     def omega_hat_matrix(self):

@@ -138,11 +138,12 @@ guaranteeing convergence.
 Growing Neural Gas
 ------------------
 
-Starts with 2 nodes and adds one every ``insert_interval`` steps until
-``max_nodes`` is reached; nodes are not removed, only edges older than
-``max_age``. The learned graph is ``edges_``, a matrix of edge ages with
--1 where two nodes are not connected; ``n_active_`` is the number of
-nodes.
+Starts with 2 nodes and adds one every ``insert_interval`` steps while
+there are fewer than ``max_nodes``; edges older than ``max_age`` are
+removed, and with them the nodes that have no edge left. This is the
+algorithm of Fritzke (1995). The learned graph is ``edges_``, a matrix of
+edge ages with -1 where two nodes are not connected; ``n_active_`` is the
+number of nodes.
 
 .. code-block:: python
 
@@ -160,8 +161,7 @@ nodes.
    )
    model.fit(X)
 
-   print(f"Final nodes: {model.prototypes_.shape[0]}")  # < max_nodes only if
-                                                        # training ends first
+   print(f"Final nodes: {model.prototypes_.shape[0]}")  # at most max_nodes
 
 **Node insertion** places new prototypes where the representation error
 is highest, automatically focusing model capacity on complex data regions.

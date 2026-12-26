@@ -1,0 +1,79 @@
+name: Compare with the last release
+
+# Trains every model with the last release on PyPI and with this version.
+# See benchmarks/releases/README.md.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - benchmarks/releases/**
+      - .github/workflows/compare-releases.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Train (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install both versions
+        run: |
+          python -m pip install --upgrade pip uv
+          uv venv old && uv pip install -p old prosemble scipy
+          uv venv new && uv pip install -p new .
+      - name: Train every model with both versions
+        run: |
+          for version in old new; do
+            $version/bin/python benchmarks/releases/run.py \
+              --out $version-${{ matrix.shard }}.jsonl \
+              --shard ${{ matrix.shard }} --shards 8 &
+            pids="$pids $!"
+          done
+          for pid in $pids; do wait $pid; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scores-${{ matrix.shard }}
+          path: '*-${{ matrix.shard }}.jsonl'
+
+  compare:
+    name: Compare
+    needs: run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: scores-*
+          path: scores
+          merge-multiple: true
+      - name: Compare
+        run: |
+          pip install numpy
+          cat scores/old-*.jsonl > old.jsonl
+          cat scores/new-*.jsonl > new.jsonl
+          status=0
+          python benchmarks/releases/compare.py old.jsonl new.jsonl \
+            --accepted benchmarks/releases/accepted.txt > report.md || status=$?
+          cat report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status

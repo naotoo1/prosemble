@@ -44,16 +44,14 @@ References:
 # License: MIT
 
 from typing import NamedTuple, Self
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit
 import chex
 
 from .fcm import FCM
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin
+from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 
 
 class PCMState(NamedTuple):
@@ -267,7 +265,8 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
         n_samples, n_features = X.shape
 
         # Random centroids from data points
-        key1, key2, self.key = jax.random.split(self.key, 3)
+        # self.key stays as it is: a second fit starts as the first did
+        key1, key2, _ = jax.random.split(self.key, 3)
         indices = jax.random.choice(key1, n_samples, shape=(self.n_clusters,), replace=False)
         centroids = X[indices]
 
@@ -277,7 +276,7 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids, T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(self, X: chex.Array, T: chex.Array) -> chex.Array:
         """
         Compute cluster centroids from typicality matrix.
@@ -312,7 +311,7 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
 
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma(self, X: chex.Array, T: chex.Array, centroids: chex.Array) -> chex.Array:
         """
         Compute :math:`\\gamma` parameters for each cluster.
@@ -349,7 +348,7 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
 
         return gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_typicality(
         self,
         X: chex.Array,
@@ -392,7 +391,7 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
 
         return T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self,
         X: chex.Array,
@@ -431,7 +430,7 @@ class PCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: PCMState, X: chex.Array) -> tuple[PCMState, dict]:
         """
         Perform a single iteration of PCM.

@@ -27,6 +27,7 @@ import chex
 
 from prosemble.core.utils import k_fold_split_jax, accuracy_score_jax, balanced_accuracy_score_jax
 from prosemble.core.pipeline import NotFittedError
+from prosemble.core.progress import inner_fits
 
 
 def clone(estimator, **override_params):
@@ -523,9 +524,11 @@ def _fit_and_score(estimator, X, y, train, test, scorer):
     if _is_supervised(estimator):
         if y is None:
             raise ValueError("y must be provided for supervised estimators.")
-        estimator.fit(X[train], y[train])
+        with inner_fits():
+            estimator.fit(X[train], y[train])
         return float(scorer(y[test], estimator.predict(X[test])))
-    estimator.fit(X[train])
+    with inner_fits():
+        estimator.fit(X[train])
     if y is not None:
         return float(scorer(y[test], estimator.predict(X[test])))
     # Unsupervised custom scorer: scorer(estimator, X_test)
@@ -653,9 +656,11 @@ def cross_val_predict(
         if _is_supervised(model):
             if y is None:
                 raise ValueError("y must be provided for supervised estimators.")
-            model.fit(X[train], y[train])
+            with inner_fits():
+                model.fit(X[train], y[train])
         else:
-            model.fit(X[train])
+            with inner_fits():
+                model.fit(X[train])
         parts.append(np.asarray(getattr(model, method)(X[test])))
     order = np.concatenate([np.asarray(test) for _, test in splits])
     predictions = np.concatenate(parts)
@@ -685,7 +690,8 @@ class GridSearchCV:
     refit : bool, default=True
         If True, refit the best model on the full dataset after search.
     verbose : int, default=0
-        0=silent, 1=per-combo summary, 2=per-fold detail.
+        0 prints nothing, 1 prints the mean and standard deviation of the
+        scores of each combination, 2 also prints the score of each fold.
 
     Attributes
     ----------
@@ -788,11 +794,28 @@ class GridSearchCV:
                     f"[{combo_idx + 1}/{len(param_combos)}] "
                     f"{params} -> {mean_score:.4f} +/- {std_score:.4f}"
                 )
+            if self.verbose >= 2:
+                print("    folds: " + ", ".join(
+                    f"{score:.4f}" for score in all_results[-1]['fold_scores']))
 
-        # Rank by mean score (descending)
+        # Rank by mean score (descending). NaN compares as neither larger
+        # nor smaller and would leave the list unsorted: such settings
+        # come last.
+        without_score = [r['params'] for r in all_results
+                         if math.isnan(r['mean_score'])]
+        if len(without_score) == len(all_results):
+            raise ValueError(
+                "The score of every parameter setting is NaN, so none can be "
+                "chosen. Check the scoring function.")
+        if without_score:
+            warnings.warn(
+                f"The score of {len(without_score)} of {len(all_results)} "
+                f"parameter settings is NaN; they are ranked last. The first "
+                f"is {without_score[0]}.", RuntimeWarning, stacklevel=2)
         sorted_indices = sorted(
             range(len(all_results)),
-            key=lambda i: all_results[i]['mean_score'],
+            key=lambda i: (not math.isnan(all_results[i]['mean_score']),
+                           all_results[i]['mean_score']),
             reverse=True,
         )
         ranks = [0] * len(all_results)
@@ -885,7 +908,8 @@ class RandomizedSearchCV(GridSearchCV):
     refit : bool, default=True
         If True, refit the best model on the full dataset after search.
     verbose : int, default=0
-        0=silent, 1=per-setting summary.
+        0 prints nothing, 1 prints the mean and standard deviation of the
+        scores of each setting, 2 also prints the score of each fold.
 
     Attributes
     ----------
@@ -1355,10 +1379,10 @@ def mutation_validation_score(
     mutated = mutate_labels(original, ratio, distribution=distribution, method=method,
                             random_seed=random_seed)
 
-    model = clone(estimator)
-    model.fit(X, jnp.asarray(original))
-    mutant = clone(estimator)
-    mutant.fit(X, jnp.asarray(mutated))
+    model, mutant = clone(estimator), clone(estimator)
+    with inner_fits():
+        model.fit(X, jnp.asarray(original))
+        mutant.fit(X, jnp.asarray(mutated))
     predicted, predicted_by_mutant = model.predict(X), mutant.predict(X)
 
     training = float(scorer(jnp.asarray(original), predicted))

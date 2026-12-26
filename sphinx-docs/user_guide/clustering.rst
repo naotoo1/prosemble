@@ -4,7 +4,8 @@ Fuzzy Clustering
 Prosemble provides 14 fuzzy clustering algorithms in JAX, and two hard
 ones (HCM, KMeansPlusPlus). Most train in a compiled ``lax.scan`` loop;
 IPCM, IPCM2, KIPCM and KIPCM2 run a Python loop over a compiled step, and
-every model switches to the Python loop with ``callbacks``, ``patience``,
+every model switches to the Python loop with ``callbacks`` (other than a
+:ref:`progress bar <training-progress-bar>`), ``patience``,
 ``restore_best`` or ``plot_steps``. The fuzzy models share the ``fit`` /
 ``predict`` / ``predict_proba`` API; for PCM and KPCM ``predict_proba``
 returns typicalities, whose rows do not sum to 1. KMeansPlusPlus has no
@@ -159,6 +160,11 @@ applies to each phase, so the training can run up to twice ``max_iter``
 iterations, and ``n_iter_`` counts those of the first phase only. The
 option ``tipifier`` (default 2.0, greater than 1) is the exponent on
 the typicalities, as ``fuzzifier`` is on the memberships.
+
+``predict`` of IPCM returns the cluster of the largest membership. IPCM2
+and KIPCM2 return the cluster of the largest typicality, which can differ
+from the largest value of ``predict_proba``: far from a cluster, the cost
+in their memberships no longer grows with the distance.
 
 .. code-block:: python
 

@@ -24,11 +24,16 @@ References
        Curriculum learning. ICML.
 """
 
+import jax
 import jax.numpy as jnp
 
 
 def curriculum_weights(per_sample_loss, threshold, mode='hard', width=None):
     """Compute per-sample curriculum weights based on loss magnitude.
+
+    The weights choose the samples of a step and are constants for the
+    gradient. If they were differentiated too, raising the loss of a hard
+    sample would lower its weight, and a gradient step could increase it.
 
     Parameters
     ----------
@@ -58,6 +63,8 @@ def curriculum_weights(per_sample_loss, threshold, mode='hard', width=None):
         Per-sample weights in [0, 1]. Weights sum is used to normalize
         the loss.
     """
+    per_sample_loss = jax.lax.stop_gradient(per_sample_loss)
+    threshold = jax.lax.stop_gradient(threshold)
     if mode == 'hard':
         return jnp.where(per_sample_loss <= threshold, 1.0, 0.0)
     # The fall-off needs a positive scale: with the signed threshold a

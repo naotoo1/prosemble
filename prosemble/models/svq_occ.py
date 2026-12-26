@@ -53,6 +53,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.input_checks import caller_stacklevel
 from prosemble.core.initializers import stratified_selection_init
+from prosemble.core.progress import as_number
 
 
 class SVQOCC(SupervisedPrototypeModel):
@@ -105,9 +106,9 @@ class SVQOCC(SupervisedPrototypeModel):
         Optimizer name ('adam', 'sgd') or optax GradientTransformation.
         Default: 'adam'.
     transfer_fn : callable, optional
-        Transfer function for loss shaping (default: identity).
+        Not used: the SVQ-OCC cost has no transfer function.
     margin : float
-        Margin for loss computation.
+        Not used: the SVQ-OCC cost has no margin.
     callbacks : list, optional
         List of Callback objects.
     use_scan : bool
@@ -344,9 +345,15 @@ class SVQOCC(SupervisedPrototypeModel):
         if self.lambda_decay is not None:
             self._lambda_decay = self.lambda_decay
         else:
+            # one factor per update: lambda_final is reached after max_iter
+            # epochs, also when an epoch has several mini-batches
+            steps_per_epoch = (
+                1 if self.batch_size is None
+                else -(-X.shape[0] // self.batch_size)
+            )
             self._lambda_decay = (
                 self.lambda_final / lambda_init
-            ) ** (1.0 / self.max_iter)
+            ) ** (1.0 / (self.max_iter * steps_per_epoch))
 
         params = {
             'prototypes': prototypes,
@@ -475,7 +482,7 @@ class SVQOCC(SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.thetas_ = jnp.maximum(params['thetas'], 1e-6)
-        self.lambda_ = float(params['lambda_ng'])
+        self.lambda_ = as_number(params['lambda_ng'])
 
     def predict(self, X):
         """Predict target or non-target labels.

@@ -46,6 +46,7 @@ from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.losses import glvq_mu
 from prosemble.core.utils import scale_gradient
+from prosemble.core.progress import as_number
 
 
 @jit
@@ -359,7 +360,7 @@ class SLNG(SupervisedPrototypeModel):
     def _extract_results(self, params, proto_labels, loss_history, n_iter, **kwargs):
         super()._extract_results(params, proto_labels, loss_history, n_iter, **kwargs)
         self.omegas_ = params['omegas']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _compute_distances_for_rejection(self, X):
         """Distances between ``X`` and the prototypes under the trained

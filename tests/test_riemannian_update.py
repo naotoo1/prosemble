@@ -142,7 +142,7 @@ class TestHyperbolicIsUnbiased:
     def test_mobius_addition_of_zero(self):
         from prosemble.core.manifolds import _mobius_add
         x = jnp.array([0.6, -0.3, 0.2])
-        np.testing.assert_allclose(_mobius_add(x, jnp.zeros(3), eps=1e-5), x, atol=1e-7)
+        np.testing.assert_allclose(_mobius_add(x, jnp.zeros(3)), x, atol=1e-7)
 
     def test_log_map_inverts_exp_map(self):
         hyp = HyperbolicPoincare(3)

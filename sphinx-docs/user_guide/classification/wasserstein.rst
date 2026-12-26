@@ -59,6 +59,31 @@ initial values and must not be read as a spread per feature.
    print(model.omega_matrix.shape)   # (n_features, latent_dim)
    print(model.lambda_matrix)        # Omega @ Omega^T
 
+.. _wasserstein-irma:
+
+**IRMA with WGMLVQ.** :class:`IRMA` (see :ref:`irma`) can run with a WGMLVQ
+in every round:
+
+.. code-block:: python
+
+   from prosemble.models import IRMA, WGMLVQ
+
+   model = IRMA(estimator=WGMLVQ(max_iter=300, lr=0.02))
+   model.fit(X_train, y_train)
+
+   model.round_accuracies_    # balanced accuracy, round by round
+   model.relevances_          # combined over the rounds, sums to 1
+   model.round_variances_     # variances of the prototypes of every round
+   model.round_model(2)       # the WGMLVQ of round 2
+
+The variance term does not depend on the sample. When :math:`\Omega`
+ignores a direction :math:`v`, that is :math:`\Omega^T v = 0`, the distance
+therefore does not change along :math:`v`, and the rounds work as they do
+with GMLVQ. The trace of :math:`\Lambda` is held at the number of features,
+its value for the identity matrix WGMLVQ starts from, so that the distance
+and the variances keep their proportion. Lövdal and Biehl (2024) describe
+IRMA for GMLVQ; running it with WGMLVQ is an extension of it.
+
 **WGRLVQ** — Adds per-feature relevance weighting:
 
 .. math::

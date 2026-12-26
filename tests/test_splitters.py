@@ -653,6 +653,26 @@ class TestRandomizedSearch:
             X, y, groups=np.arange(75) % 9)
         assert capsys.readouterr().out.count('->') == 4
 
+    @pytest.mark.parametrize('randomized', [False, True])
+    def test_verbose_levels(self, blobs, capsys, randomized):
+        """0 prints nothing, 1 a line per setting, 2 also the score of each fold."""
+        from prosemble.core.model_selection import RandomizedSearchCV
+        X, y = blobs
+
+        def printed(verbose):
+            common = dict(cv=3, refit=False, verbose=verbose)
+            search = (RandomizedSearchCV(NearestMean(), self.GRID, n_iter=4, **common) if randomized
+                      else GridSearchCV(NearestMean(), {'feature': [0, 1]}, **common)).fit(X, y)
+            return capsys.readouterr().out.splitlines(), search.cv_results_['fold_scores']
+
+        assert printed(0)[0] == []
+        summary, fold_scores = printed(1)
+        assert len(summary) == len(fold_scores) and all('->' in line for line in summary)
+        detail, fold_scores = printed(2)
+        assert detail[0::2] == summary
+        assert detail[1::2] == ['    folds: ' + ', '.join(f'{score:.4f}' for score in scores)
+                                for scores in fold_scores]
+
     def test_invalid(self):
         from prosemble.core.model_selection import RandomizedSearchCV
         for bad in (0, -3, 2.5, True):

@@ -45,13 +45,11 @@ License: MIT
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit
-from functools import partial
 from typing import NamedTuple, Self
 import chex
 
 from .fcm import FCM
-from .base import FuzzyClusteringBase, ScanFitMixin
+from .base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
 
 
 class PFCMState(NamedTuple):
@@ -200,7 +198,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
         self.gamma_ = None
         self.history_ = None
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _initialize_matrices(self, X: chex.Array, key: chex.PRNGKey) -> tuple[chex.Array, chex.Array]:
         """Initialize :math:`U` and :math:`T` matrices."""
         n_samples = X.shape[0]
@@ -212,7 +210,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U, T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_centroids(self, X: chex.Array, U: chex.Array, T: chex.Array) -> chex.Array:
         """
         Compute centroids using weighted combination of U and T.
@@ -234,7 +232,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
         centroids = numerator / denominator
         return centroids
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_U(self, X: chex.Array, centroids: chex.Array) -> chex.Array:
         """
         Update fuzzy membership matrix (same as FCM).
@@ -254,7 +252,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return U
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_gamma(self, X: chex.Array, U: chex.Array, centroids: chex.Array) -> chex.Array:
         """
         Compute gamma parameters using fuzzy membership.
@@ -275,7 +273,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return gamma
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _update_T(self, X: chex.Array, centroids: chex.Array, gamma: chex.Array) -> chex.Array:
         """
         Update typicality matrix.
@@ -294,7 +292,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return T
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _compute_objective(
         self,
         X: chex.Array,
@@ -318,7 +316,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
 
         return objective
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _check_convergence(
         self,
         centroids_old: chex.Array,
@@ -328,7 +326,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
         diff = jnp.linalg.norm(centroids_new - centroids_old, ord='fro')
         return diff < self.epsilon
 
-    @partial(jit, static_argnums=(0,))
+    @compiled_per_settings
     def _iteration_step(self, state: PFCMState, X: chex.Array) -> tuple[PFCMState, dict]:
         """Single iteration of PFCM."""
         # Update U (membership)
@@ -431,7 +429,8 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
             if self.init_method == 'fcm':
                 centroids_init, U_init, T_init = self._initialize_from_fcm(X)
             else:
-                self.key, subkey = jax.random.split(self.key)
+                # self.key stays: a second fit starts as the first did
+                _, subkey = jax.random.split(self.key)
                 U_init, T_init = self._initialize_matrices(X, subkey)
                 centroids_init = self._compute_centroids(X, U_init, T_init)
             gamma_init = self._compute_gamma(X, U_init, centroids_init)

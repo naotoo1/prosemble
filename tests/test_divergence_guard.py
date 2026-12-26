@@ -7,13 +7,14 @@ or without callbacks) independently of any model's numerics.
 """
 import warnings
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import optax
 import pytest
 
 from prosemble.core.manifolds import SPD
-from prosemble.models import GLVQ, RiemannianRSLVQ
+from prosemble.models import GLVQ, GMLVQ, RiemannianRSLVQ
 
 
 def _blobs(n_per_class=20, seed=0):
@@ -100,3 +101,36 @@ def test_riemannian_rslvq_suggests_the_prototype_prior():
     with pytest.warns(RuntimeWarning, match='prototype_prior=True'):
         model.fit(X, y)
     assert np.all(np.isfinite(np.asarray(model.prototypes_)))
+
+
+@pytest.mark.parametrize('loop', LOOPS)
+def test_training_continues_after_a_divergence(loop):
+    """The optimizer state kept with the best parameters is finite too, so
+    the next partial_fit can start from it."""
+    X, y = _blobs()
+    model = GMLVQ(max_iter=30, lr=1e25, epsilon=0.0, random_seed=1, **LOOPS[loop])
+    with pytest.warns(RuntimeWarning, match='diverged'):
+        model.fit(X, y)
+    assert all(np.isfinite(leaf).all() for leaf in jax.tree.leaves(model._opt_state))
+    before = np.asarray(model.prototypes_)
+    assert np.isfinite(before).all()
+    model.set_params(lr=0.01).partial_fit(X, y)
+    assert np.isfinite(model.prototypes_).all()
+    assert (np.asarray(model.prototypes_) != before).any()
+
+
+def test_partial_fit_does_not_apply_an_update_that_is_not_finite():
+    X, y = _blobs()
+    model = GLVQ(max_iter=5, lr=0.05, random_seed=1)
+    model.fit(X, y)
+    before, n_iter = np.asarray(model.prototypes_), model.n_iter_
+    working = model._active_optimizer
+    model._active_optimizer = optax.chain(working, optax.scale(float('nan')))
+    with pytest.warns(RuntimeWarning, match='model is unchanged'):
+        model.partial_fit(X, y)
+    np.testing.assert_array_equal(model.prototypes_, before)
+    assert model.n_iter_ == n_iter
+    model._active_optimizer = working
+    model.partial_fit(X, y)
+    assert np.isfinite(model.prototypes_).all()
+    assert (np.asarray(model.prototypes_) != before).any()

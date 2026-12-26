@@ -28,6 +28,7 @@ import numpy as np
 from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rule
 from prosemble.core.losses import gaussian_mixture_class_proba, ng_rslvq_loss
+from prosemble.core.progress import as_number
 
 
 class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
@@ -53,6 +54,8 @@ class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         Default: max prototypes per class / 2.
     gamma_final : float
         Final neighborhood range. Default: 0.01.
+        ``patience`` and ``restore_best`` compare the epochs, and
+        ``validation_data`` is evaluated, at this range.
     gamma_decay : float, optional
         Per-step multiplicative decay factor for gamma.
         Default: computed from max_iter so gamma reaches gamma_final.
@@ -257,6 +260,10 @@ class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         return ng_rslvq_loss(distances, y, proto_labels,
                              sigma=self.sigma, gamma=gamma)
 
+    # a smaller range raises the loss of the samples that are still
+    # misclassified, whatever the prototypes do
+    _compare_at_final_range = True
+
     def _post_update(self, params):
         new_gamma = params['gamma'] * self._gamma_decay
         new_gamma = jnp.maximum(new_gamma, self.gamma_final)
@@ -267,7 +274,7 @@ class RSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         super()._extract_results(
             params, proto_labels, loss_history, n_iter, **kwargs
         )
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def predict_proba(self, X):
         """Class posteriors :math:`P(c \\mid x)` of the trained mixture.

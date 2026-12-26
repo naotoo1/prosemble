@@ -7,6 +7,7 @@ import numpy as np
 from prosemble.core.model_selection import clone, cross_val_score, GridSearchCV
 from prosemble.core.pipeline import Pipeline, StandardScaler, PCA
 from prosemble.core.pipeline import NotFittedError
+from prosemble.models import GLVQ
 
 
 @pytest.fixture(scope="module")
@@ -226,3 +227,32 @@ class TestGridSearchCV:
         r = repr(gs)
         assert 'GridSearchCV' in r
         assert 'GLVQ' in r
+
+
+class TestScoresThatAreNaN:
+
+    def _search(self, scores):
+        """A grid search whose settings get the given scores."""
+        rng = np.random.default_rng(0)
+        X = rng.normal(size=(30, 2)).astype('float32')
+        y = np.repeat([0, 1], 15)
+        values = iter([s for s in scores for _ in range(2)])
+        return GridSearchCV(
+            GLVQ(max_iter=1), {'lr': [0.01 * (i + 1) for i in range(len(scores))]},
+            cv=2, scoring=lambda y_true, y_pred: next(values)), X, y
+
+    @pytest.mark.parametrize('scores', [
+        [0.5, np.nan, 0.9], [np.nan, 0.9, 0.5], [0.9, np.nan, np.nan, 0.95]])
+    def test_nan_is_ranked_last(self, scores):
+        search, X, y = self._search(scores)
+        with pytest.warns(RuntimeWarning, match='is NaN'):
+            search.fit(X, y)
+        assert search.best_score_ == pytest.approx(np.nanmax(scores))
+        rank = np.array(search.cv_results_['rank'])
+        assert rank[np.nanargmax(scores)] == 1
+        assert rank[np.isnan(scores)].min() > rank[~np.isnan(scores)].max()
+
+    def test_no_choice_without_a_score(self):
+        search, X, y = self._search([np.nan, np.nan])
+        with pytest.raises(ValueError, match='every parameter setting is NaN'):
+            search.fit(X, y)

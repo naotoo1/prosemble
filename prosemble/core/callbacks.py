@@ -21,7 +21,7 @@ class Callback:
 
         Parameters
         ----------
-        model : FuzzyClusteringBase
+        model : object
             The model being trained
         X : array-like
             Training data
@@ -33,16 +33,17 @@ class Callback:
 
         Parameters
         ----------
-        model : FuzzyClusteringBase
+        model : object
             The model being trained
         info : dict
-            Standardized iteration info with keys:
-            - centroids: np.ndarray (n_clusters, n_features)
-            - labels: np.ndarray (n_samples,) int
-            - weights: np.ndarray (n_samples,) float
-            - iteration: int
-            - objective: float
-            - max_iter: int
+            What the model reports. Every model gives ``iteration``
+            (counted from 0) and ``max_iter``, and further
+
+            - supervised models: ``prototypes``, ``prototype_labels``,
+              ``params``, ``loss``, and ``val_loss`` with validation data
+            - neural gas models and maps: ``prototypes``, ``loss``
+            - clustering models: ``centroids``, ``labels``, ``weights``,
+              ``objective``, as they are before the iteration
         """
         pass
 
@@ -51,7 +52,7 @@ class Callback:
 
         Parameters
         ----------
-        model : FuzzyClusteringBase
+        model : object
             The model being trained
         info : dict
             Same format as on_iteration_end

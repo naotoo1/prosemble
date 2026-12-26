@@ -325,7 +325,7 @@ def topology():
         fig, (a, b) = plt.subplots(1, 2, figsize=(10.5, 4.8))
         a.scatter(spiral[:, 0], spiral[:, 1], s=6, color=t['muted'], alpha=0.45, linewidths=0)
         if E.ndim == 2 and E.shape[0] == E.shape[1]:
-            pairs = np.argwhere(np.triu(E > 0, 1))
+            pairs = np.argwhere(np.triu(E >= 0, 1))     # -1: no edge
         else:
             pairs = E.astype(int)
         for i, j in pairs:

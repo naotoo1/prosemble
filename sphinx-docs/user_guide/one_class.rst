@@ -453,11 +453,10 @@ SVQ-OCC and its variants need labelled outliers in ``y`` as well: only
 outliers tell the classification cost where to place the thresholds.
 Without them the contrastive cost does not change at all, so the
 thresholds keep their start values, and the other costs let them grow.
-The variants with a learned metric then adapt it until outliers are
-accepted too: on 4-D Gaussian data with a far-away outlier group left out
-of training, SVQOCC_R and SVQOCC_T came to accept up to 80 % and 93 % of
-the group after 3000 steps, and SVQOCC_M and SVQOCC_LM 5 % to 38 % with
-the fixed scale of their matrices (below) and all of it without.
+The variants with a learned metric can then adapt it until outliers are
+accepted too, because nothing in the training data speaks against it. The
+fixed scale of the matrices of SVQOCC_M and SVQOCC_LM (below) limits this,
+but does not rule it out.
 ``fit`` warns when ``y`` holds no outliers.
 
 SVQ-OCC Metric Variants

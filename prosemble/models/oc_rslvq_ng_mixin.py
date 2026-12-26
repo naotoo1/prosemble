@@ -29,6 +29,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from prosemble.core.losses import glvq_mu
+from prosemble.core.progress import as_number
 
 
 class OCRSLVQNGMixin:
@@ -275,7 +276,7 @@ class OCRSLVQNGMixin:
         super()._extract_results(
             params, proto_labels, loss_history, n_iter, **kwargs
         )
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def decision_function(self, X):
         """Compute target-likeness scores using combined Gaussian+NG weights.

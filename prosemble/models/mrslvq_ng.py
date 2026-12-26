@@ -35,6 +35,7 @@ from prosemble.models.decision_rule import DecisionRuleMixin, check_decision_rul
 from prosemble.core.competitions import wtac
 from prosemble.core.initializers import identity_omega_init
 from prosemble.core.losses import gaussian_mixture_class_proba, ng_rslvq_loss
+from prosemble.core.progress import as_number
 
 
 @jit
@@ -98,6 +99,8 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         Default: max prototypes per class / 2.
     gamma_final : float
         Final neighborhood range. Default: 0.01.
+        ``patience`` and ``restore_best`` compare the epochs, and
+        ``validation_data`` is evaluated, at this range.
     gamma_decay : float, optional
         Per-step multiplicative decay factor for gamma.
         Default: computed from max_iter so gamma reaches gamma_final.
@@ -320,6 +323,10 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         return ng_rslvq_loss(distances, y, proto_labels,
                              sigma=self.sigma, gamma=gamma)
 
+    # a smaller range raises the loss of the samples that are still
+    # misclassified, whatever the prototypes do
+    _compare_at_final_range = True
+
     def _post_update(self, params):
         new_gamma = params['gamma'] * self._gamma_decay
         new_gamma = jnp.maximum(new_gamma, self.gamma_final)
@@ -331,7 +338,7 @@ class MRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.omega_ = params['omega']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     @property
     def omega_matrix(self):
@@ -423,6 +430,8 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         Default: max prototypes per class / 2.
     gamma_final : float
         Final neighborhood range. Default: 0.01.
+        ``patience`` and ``restore_best`` compare the epochs, and
+        ``validation_data`` is evaluated, at this range.
     gamma_decay : float, optional
         Per-step multiplicative decay factor for gamma.
         Default: computed from max_iter so gamma reaches gamma_final.
@@ -647,6 +656,10 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
         return ng_rslvq_loss(distances, y, proto_labels,
                              sigma=self.sigma, gamma=gamma)
 
+    # a smaller range raises the loss of the samples that are still
+    # misclassified, whatever the prototypes do
+    _compare_at_final_range = True
+
     def _post_update(self, params):
         new_gamma = params['gamma'] * self._gamma_decay
         new_gamma = jnp.maximum(new_gamma, self.gamma_final)
@@ -658,7 +671,7 @@ class LMRSLVQ_NG(DecisionRuleMixin, SupervisedPrototypeModel):
             params, proto_labels, loss_history, n_iter, **kwargs
         )
         self.omegas_ = params['omegas']
-        self.gamma_ = float(params['gamma'])
+        self.gamma_ = as_number(params['gamma'])
 
     def _compute_distances_for_rejection(self, X):
         """Distances between ``X`` and the prototypes under the trained

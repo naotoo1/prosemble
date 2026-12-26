@@ -1323,6 +1323,10 @@ def mutation_validation_score(
     to 1, :math:`TA - MTA` is close to :math:`\varphi`, and the score is
     close to 1 [1]_ [2]_.
 
+    Interpret the score jointly with its three components. It can also be
+    high, and for more than two classes exceed 1, when the second model
+    degenerates to chance level; :math:`RMTA` is then low.
+
     The score depends on which labels were drawn; ``random_seed`` fixes
     them. Each call fits the model twice.
 

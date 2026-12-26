@@ -221,11 +221,16 @@ dictionary may hold distributions.
 Mutation validation
 -------------------
 
-Cross-validation and a held-out set both keep samples away from training.
-Mutation validation uses every sample for training and for the score
-(Otoo, 2023, after Zhang et al., 2021). The model is trained twice with
-the same settings: once on the labels, and once on labels of which a share
-:math:`\varphi` has been changed. The score is
+Mutation validation is based on a single interpretable score which measures
+the ability of a learner to withstand perturbation in the target space
+while the input space remains unadulterated (Otoo, 2023; Zhang et al.,
+2021). It uses the whole data set in training and evaluation, and is
+therefore suited to problems where training data is diminutive and
+inadequate for the cross-validation and holdout evaluation schemes.
+
+The model is trained twice with the same settings: once on the labels, and
+once on labels of which a share :math:`\varphi` has been changed. The score
+is
 
 .. math::
 
@@ -233,17 +238,27 @@ the same settings: once on the labels, and once on labels of which a share
 
 with three accuracies on the training samples:
 
-* :math:`TA`, of the model trained on the original labels, against the
-  original labels;
-* :math:`RMTA`, of the model trained on the mutated labels, against the
-  original labels;
-* :math:`MTA`, of the model trained on the mutated labels, against the
-  mutated labels.
+* :math:`TA`, the training accuracy: the model trained on the original
+  labels, evaluated against the original labels. It shows how well the
+  model fits the data.
+* :math:`RMTA`, the robust mutation training accuracy: the model trained on
+  the mutated labels, evaluated against the original labels. A high value
+  means that the model recovers the original classes although a share of its
+  training labels was wrong.
+* :math:`MTA`, the mutation training accuracy: the model trained on the
+  mutated labels, evaluated against the mutated labels. A value close to 1
+  means that the model has also reproduced the mutated labels, that is,
+  memorised them. A model that recovers the original classes stays near
+  :math:`1 - \varphi`.
 
-The score measures how well the model withstands the changed labels. In
-the best case the second model is hardly affected by them: :math:`RMTA`
-is close to 1, :math:`TA - MTA` is close to :math:`\varphi`, and the score
-is close to 1.
+In the best case the second model is hardly affected by the mutated labels:
+:math:`RMTA` is close to 1, :math:`TA - MTA` is close to :math:`\varphi`,
+and the score is close to 1.
+
+The score should be interpreted jointly with its three components. It can
+also be high, and for more than two classes exceed 1, when the model fitted
+on the mutated labels degenerates to chance level; this case is identified
+by a low :math:`RMTA`.
 
 .. code-block:: python
 
@@ -284,14 +299,18 @@ is the number that did. The ratio lies between 0 and 0.5 and is fixed
 before the run.
 
 ``scoring`` takes ``"accuracy"``, ``"balanced_accuracy"`` or a function
-``scorer(y_true, y_pred)``, as in cross-validation; the metric should suit
-the cost function of the model and the class sizes. The score depends on
-which labels were drawn, so fix ``random_seed`` when comparing models.
+``scorer(y_true, y_pred)``, as in cross-validation. The evaluation metric
+must be cautiously chosen based on model cost function type, target space
+distribution and learning goals. The score depends on which labels were
+drawn, so fix ``random_seed`` when comparing models.
 
 The paper reads the score beside the cross-validated accuracy :math:`CV`
-of the same model: with :math:`MV \geq CV` the decision boundary is taken
-to be insensitive to the mutated labels, with :math:`MV < CV` sensitive
-to them, and :math:`|MV - CV|` is the extent.
+of the same model: with :math:`MV \geq CV` the decision boundary is
+insensitive to mutant labels in the target space, with :math:`MV < CV` it
+is sensitive to them, and :math:`|MV - CV|` accounts for the extent of the
+observed sensitivity. Cross-validation estimates the generalisation
+accuracy; the MV score offers an interpretable reflection of the goodness of
+fit during the model selection process.
 
 Evaluating one classifier
 -------------------------

@@ -20,12 +20,14 @@ details on GitHub.
 
 *Model selection and evaluation*
 
-* Mutation validation: ``mutation_validation_score`` validates a classifier
-  without held-out samples. The model is trained on the labels and on
-  labels of which a share has been changed, and the score is built from
-  three training scores; ``mutate_labels`` does the mutation (global,
-  uniform or balanced over the classes). After Otoo (2023),
-  viXra:2308.0112. See :doc:`/user_guide/model_selection`.
+* Mutation validation (Otoo, 2023, viXra:2308.0112):
+  ``mutation_validation_score`` gives a single interpretable score which
+  measures the ability of a learner to withstand perturbation in the target
+  space while the input space remains unadulterated. It uses the whole data
+  set in training and evaluation and complements existing validation schemes
+  such as cross-validation and holdout. ``mutate_labels`` implements the
+  global, uniformly class-aware and balanced class-aware perturbation of
+  the labels. See :doc:`/user_guide/model_selection`.
 
 2.5.1 (2026-12-25)
 ------------------

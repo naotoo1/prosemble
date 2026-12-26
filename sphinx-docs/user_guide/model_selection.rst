@@ -304,13 +304,50 @@ must be cautiously chosen based on model cost function type, target space
 distribution and learning goals. The score depends on which labels were
 drawn, so fix ``random_seed`` when comparing models.
 
-The paper reads the score beside the cross-validated accuracy :math:`CV`
-of the same model: with :math:`MV \geq CV` the decision boundary is
-insensitive to mutant labels in the target space, with :math:`MV < CV` it
-is sensitive to them, and :math:`|MV - CV|` accounts for the extent of the
-observed sensitivity. Cross-validation estimates the generalisation
-accuracy; the MV score offers an interpretable reflection of the goodness of
-fit during the model selection process.
+**Interpreting the score.** The paper reads the score in relation to the best
+case, to cross-validation and to the complexity of the model:
+
+* *The score itself.* In the best case the learner has two properties, good
+  generalisation and numerical stability. It is then almost not susceptible
+  to the perturbation of the target space, and the score is close to 1. The
+  further the score falls below 1, the less this holds.
+* *Against cross-validation.* The signed delta significance compares the
+  score with the cross-validated accuracy :math:`CV` of the same model:
+
+  .. math::
+
+     \delta_d = \begin{cases} +v & \text{if } MV \geq CV \\
+                              -v & \text{otherwise} \end{cases}
+     \qquad v = |MV - CV| .
+
+  With :math:`\delta_d > 0` the decision boundary is insensitive to mutant
+  labels in the target space, with :math:`\delta_d < 0` it is sensitive to
+  them, and :math:`v` accounts for the extent of the observed sensitivity.
+* *Against the model complexity.* The score is computed for an increasing
+  number of prototypes per class. A rising score indicates that the goodness
+  of fit rises with the number of prototypes, a stable score that it hardly
+  depends on it, and a falling score that it decreases. If a learner with
+  fewer prototypes has a similar score, the less complex learner is
+  preferred.
+* *With a holdout score.* In the cases analysed in the paper, a holdout score
+  that decreases, stabilises and is less than the :math:`CV` score went with
+  a less complex learner of better MV score, and a holdout score that rises
+  and stabilises with a more complex learner of better MV score.
+
+.. code-block:: python
+
+   from prosemble.core.model_selection import cross_val_score
+
+   for k in (1, 3, 5):
+       model = GLVQ(n_prototypes_per_class=k, max_iter=100, lr=0.01)
+       mv = mutation_validation_score(model, X, y, ratio=0.2).score
+       cv = float(cross_val_score(model, X, y, cv=5).mean())
+       print(k, mv, cv, mv - cv)      # the last value is delta_d
+
+Cross-validation estimates the generalisation accuracy; the MV score offers an
+interpretable reflection of the goodness of fit during the model selection
+process. The model to deploy is the one trained on the entire data set with
+the original labels, ``result.estimator``.
 
 Evaluating one classifier
 -------------------------

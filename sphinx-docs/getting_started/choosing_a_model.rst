@@ -804,6 +804,11 @@ Settings that matter
   the accuracy of the tuned model from
   :func:`~prosemble.core.model_selection.nested_cross_val_score`; see
   :doc:`/user_guide/model_selection`.
+* **Validate without a held-out set.**
+  :func:`~prosemble.core.model_selection.mutation_validation_score`
+  measures the ability of a learner to withstand perturbation in the target
+  space. The entire data set is used for training without compromise, which
+  suits small data sets.
 * **Look past the accuracy.**
   :func:`~prosemble.core.evaluation.evaluate` gives the confusion matrix
   with recall and precision per class, which shows what an accuracy hides.

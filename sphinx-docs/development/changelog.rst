@@ -6,6 +6,29 @@ Changelog
 Notable changes in each release. Pull request numbers link to the
 details on GitHub.
 
+2.5.2 (unreleased)
+------------------
+
+**New models and features**
+
+*Models*
+
+* The ``estimator`` of :class:`IRMA` also accepts :class:`WGMLVQ`: every
+  round then trains prototypes that have a variance. ``round_variances_``
+  holds the variances of each round, and ``round_model`` returns the
+  :class:`WGMLVQ` of a round.
+
+*Model selection and evaluation*
+
+* Mutation validation (Otoo, 2023, viXra:2308.0112):
+  ``mutation_validation_score`` gives a single interpretable score which
+  measures the ability of a learner to withstand perturbation in the target
+  space while the input space remains unadulterated. It uses the whole data
+  set in training and evaluation and complements existing validation schemes
+  such as cross-validation and holdout. ``mutate_labels`` implements the
+  global, uniformly class-aware and balanced class-aware perturbation of
+  the labels. See :doc:`/user_guide/model_selection`.
+
 2.5.1 (2026-12-25)
 ------------------
 

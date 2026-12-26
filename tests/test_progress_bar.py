@@ -11,7 +11,9 @@ import pytest
 
 from prosemble.core import AccuracyHistory, ProgressBar, set_progress_bar
 from prosemble.core.callbacks import Callback
-from prosemble.core.model_selection import GridSearchCV, cross_val_predict, cross_val_score
+from prosemble.core.model_selection import (
+    GridSearchCV, cross_val_predict, cross_val_score, mutation_validation_score,
+)
 from prosemble.core.progress import accuracy_is_due
 from prosemble.datasets import load_iris_jax
 from prosemble.models import (
@@ -357,6 +359,7 @@ class TestDefault:
         cross_val_score(GLVQ(max_iter=3), X, y, cv=2)
         cross_val_predict(GLVQ(max_iter=3), X, y, cv=2)
         GridSearchCV(GLVQ(max_iter=3), {'lr': [0.01, 0.1]}, cv=2, refit=False).fit(X, y)
+        mutation_validation_score(GLVQ(max_iter=3), X, y)
         assert terminal.getvalue() == ''
 
     def test_models_trained_inside_a_fit_are_silent(self, iris, terminal):

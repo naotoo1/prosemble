@@ -4,7 +4,8 @@ Model selection and evaluation
 .. currentmodule:: prosemble.core
 
 Prosemble includes the tools to preprocess data, estimate a model's
-accuracy, tune its hyperparameters and compare models over many datasets.
+accuracy, tune its hyperparameters, validate it on mutated labels and
+compare models over many datasets.
 They work on JAX arrays and follow the conventions of scikit-learn.
 
 Pipelines
@@ -217,6 +218,137 @@ all the data. With ``n_iter=10`` the inner search is a
 :class:`~model_selection.RandomizedSearchCV` over ten settings, and the
 dictionary may hold distributions.
 
+Mutation validation
+-------------------
+
+Mutation validation is based on a single interpretable score which measures
+the ability of a learner to withstand perturbation in the target space
+while the input space remains unadulterated (Otoo, 2023; Zhang et al.,
+2021). It uses the whole data set in training and evaluation, and is
+therefore suited to problems where training data is diminutive and
+inadequate for the cross-validation and holdout evaluation schemes.
+
+The model is trained twice with the same settings: once on the labels, and
+once on labels of which a share :math:`\varphi` has been changed. The score
+is
+
+.. math::
+
+   mv = (1 - 2\varphi)\, RMTA + TA - MTA + \varphi ,
+
+with three accuracies on the training samples:
+
+* :math:`TA`, the training accuracy: the model trained on the original
+  labels, evaluated against the original labels. It shows how well the
+  model fits the data.
+* :math:`RMTA`, the robust mutation training accuracy: the model trained on
+  the mutated labels, evaluated against the original labels. A high value
+  means that the model recovers the original classes although a share of its
+  training labels was wrong.
+* :math:`MTA`, the mutation training accuracy: the model trained on the
+  mutated labels, evaluated against the mutated labels. A value close to 1
+  means that the model has also reproduced the mutated labels, that is,
+  memorised them. A model that recovers the original classes stays near
+  :math:`1 - \varphi`.
+
+In the best case the second model is hardly affected by the mutated labels:
+:math:`RMTA` is close to 1, :math:`TA - MTA` is close to :math:`\varphi`,
+and the score is close to 1.
+
+The score should be interpreted jointly with its three components. It can
+also be high, and for more than two classes exceed 1, when the model fitted
+on the mutated labels degenerates to chance level; this case is identified
+by a low :math:`RMTA`.
+
+.. code-block:: python
+
+   from prosemble.core.model_selection import mutation_validation_score
+   from prosemble.models import GLVQ
+
+   result = mutation_validation_score(
+       GLVQ(n_prototypes_per_class=2, max_iter=100, lr=0.01),
+       X, y,
+       ratio=0.2,                 # the share of labels to change
+       distribution="balanced",   # from every class in proportion to its size
+   )
+   result.score                   # the mutation validation score
+   result.training_score          # TA
+   result.robust_mutation_score   # RMTA
+   result.mutation_score          # MTA
+   result.estimator               # the model trained on the original labels
+
+The model is fitted twice, whatever the number of samples.
+``result.estimator`` is the model trained on all the samples and the
+original labels: the one to use if the score is accepted.
+
+:func:`~model_selection.mutate_labels` does the mutation and can be called
+on its own. ``distribution`` decides which samples are chosen:
+
+* ``"global"``: among all samples;
+* ``"uniform"``: the same number from every class;
+* ``"balanced"`` (the default): from every class in proportion to its
+  size.
+
+For classes of equal size the paper recommends ``"global"`` or
+``"uniform"``, for classes of unequal size ``"balanced"``. ``method``
+decides how a chosen label is changed: ``"unique"`` (the default) replaces
+it by another class drawn at random, ``"next"`` by the label of the next
+sample. With ``"next"`` a label only changes if the next sample is of
+another class, so fewer labels than asked may change; ``result.n_mutated``
+is the number that did. The ratio lies between 0 and 0.5 and is fixed
+before the run.
+
+``scoring`` takes ``"accuracy"``, ``"balanced_accuracy"`` or a function
+``scorer(y_true, y_pred)``, as in cross-validation. The evaluation metric
+must be cautiously chosen based on model cost function type, target space
+distribution and learning goals. The score depends on which labels were
+drawn, so fix ``random_seed`` when comparing models.
+
+**Interpreting the score.** The paper reads the score in relation to the best
+case, to cross-validation and to the complexity of the model:
+
+* *The score itself.* In the best case the learner has two properties, good
+  generalisation and numerical stability. It is then almost not susceptible
+  to the perturbation of the target space, and the score is close to 1. The
+  further the score falls below 1, the less this holds.
+* *Against cross-validation.* The signed delta significance compares the
+  score with the cross-validated accuracy :math:`CV` of the same model:
+
+  .. math::
+
+     \delta_d = \begin{cases} +v & \text{if } MV \geq CV \\
+                              -v & \text{otherwise} \end{cases}
+     \qquad v = |MV - CV| .
+
+  With :math:`\delta_d > 0` the decision boundary is insensitive to mutant
+  labels in the target space, with :math:`\delta_d < 0` it is sensitive to
+  them, and :math:`v` accounts for the extent of the observed sensitivity.
+* *Against the model complexity.* The score is computed for an increasing
+  number of prototypes per class. A rising score indicates that the goodness
+  of fit rises with the number of prototypes, a stable score that it hardly
+  depends on it, and a falling score that it decreases. If a learner with
+  fewer prototypes has a similar score, the less complex learner is
+  preferred.
+* *With a holdout score.* In the cases analysed in the paper, a holdout score
+  that decreases, stabilises and is less than the :math:`CV` score went with
+  a less complex learner of better MV score, and a holdout score that rises
+  and stabilises with a more complex learner of better MV score.
+
+.. code-block:: python
+
+   from prosemble.core.model_selection import cross_val_score
+
+   for k in (1, 3, 5):
+       model = GLVQ(n_prototypes_per_class=k, max_iter=100, lr=0.01)
+       mv = mutation_validation_score(model, X, y, ratio=0.2).score
+       cv = float(cross_val_score(model, X, y, cv=5).mean())
+       print(k, mv, cv, mv - cv)      # the last value is delta_d
+
+Cross-validation estimates the generalisation accuracy; the MV score offers an
+interpretable reflection of the goodness of fit during the model selection
+process. The model to deploy is the one trained on the entire data set with
+the original labels, ``result.estimator``.
+
 Evaluating one classifier
 -------------------------
 
@@ -316,3 +448,10 @@ Optimization. *Journal of Machine Learning Research*, 13, 281–305.
 
 Demšar, J. (2006). Statistical Comparisons of Classifiers over Multiple
 Data Sets. *Journal of Machine Learning Research*, 7, 1–30.
+
+Otoo, N. A. (2023). Mutation Validation for Learning Vector Quantization.
+viXra:2308.0112.
+
+Zhang, J. M., Harman, M., Guedj, B., Barr, E. T., & Shawe-Taylor, J.
+(2021). Model validation using mutated training labels: An exploratory
+study.

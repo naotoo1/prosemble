@@ -1762,7 +1762,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     #: Numbers a fit takes from the training data and the loss or the update
     #: rule reads. They become constants of the compiled loop.
     _fit_constant_names = ('_target_label', '_gamma_decay', '_lambda_decay',
-                           'n_classes_', '_n_classes', '_n_features')
+                           'n_classes_', '_n_features')
 
     #: True for a model whose loss reads arrays taken from the training data.
     #: Its loop is compiled in every fit and released afterwards.

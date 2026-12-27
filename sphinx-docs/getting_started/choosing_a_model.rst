@@ -525,9 +525,8 @@ in interpretability.
    * - :class:`CBC`
      - You want classes explained by shared parts: components without a
        class, and learned reasoning on how each one speaks for or
-       against each class. Give ``n_classes`` (default 2, not checked against ``y``);
-       ``predict_proba`` rows
-       are scores, not probabilities.
+       against each class. ``predict_proba`` rows are scores, not
+       probabilities.
    * - :class:`ImageCBC`
      - CBC for images, with a convolutional network in front.
 
@@ -746,8 +745,7 @@ Utilities and simple baselines
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Simple reference methods. KNN, NPC, KMeansPlusPlus, SOM and BGPC have no
-``save``, ``get_params`` or ONNX export, and do not work with
-``clone`` or ``GridSearchCV``.
+``save`` or ONNX export.
 
 .. list-table::
    :header-rows: 1

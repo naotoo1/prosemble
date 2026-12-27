@@ -8,13 +8,15 @@ import warnings
 import numpy as np
 import pytest
 from sklearn.base import clone as sklearn_clone
+from sklearn.neighbors import KNeighborsClassifier
 
 import prosemble.models
 from prosemble.core.callbacks import Callback
-from prosemble.core.model_selection import clone, cross_val_score
+from prosemble.core.model_selection import GridSearchCV, StratifiedKFold, clone, cross_val_score
 from prosemble.core.pipeline import Pipeline, StandardScaler
 from prosemble.datasets import load_iris_jax
-from prosemble.models import CBC, GLVQ, GMLVQ, OCGLVQ_NG
+from prosemble.models import (
+    BGPC, CBC, GLVQ, GMLVQ, KNN, NPC, SOM, KMeansPlusPlus, OCGLVQ_NG)
 
 
 @pytest.fixture(scope='module')
@@ -115,7 +117,7 @@ def test_clone_keeps_what_only_some_models_take():
         return -distances
 
     copy = clone(CBC(n_classes=3, similarity_fn=similarity))
-    assert copy.n_classes == 3 and copy._n_classes == 3
+    assert copy.n_classes == 3
     assert copy._similarity_fn is similarity
 
 
@@ -192,3 +194,56 @@ def test_a_misspelled_name_in_freeze_params_is_an_error(iris):
         GLVQ(max_iter=3, freeze_params=['omega']).fit(*iris)
     frozen = GMLVQ(max_iter=3, freeze_params=['omega']).fit(*iris)
     assert np.array_equal(np.asarray(frozen.omega_), np.eye(4, dtype=np.float32))
+
+
+# ---------------------------------------------------------------------------
+# The simple models
+# ---------------------------------------------------------------------------
+
+SIMPLE = {
+    KNN: ({'n_neighbors': 3}, {'n_neighbors': 9}),
+    NPC: ({'n_classes': 3, 'tol': 0.9}, {'max_iter': 3}),
+    SOM: ({'grid_size': 3, 'max_iter': 20, 'random_state': 0}, {'max_iter': 30}),
+    BGPC: ({'n_clusters': 3, 'random_state': 0}, {'max_iter': 5}),
+    KMeansPlusPlus: ({'n_clusters': 3, 'random_seed': 0}, {'n_clusters': 4}),
+}
+
+
+@pytest.mark.parametrize('cls', SIMPLE, ids=lambda cls: cls.__name__)
+def test_a_simple_model_takes_new_settings_like_a_new_one(cls, iris):
+    X, y = iris
+    settings, changed = SIMPLE[cls]
+    data = (X, y) if cls in (KNN, NPC) else (X,)
+    model = cls(**settings).fit(*data)
+    fitted = {name: value for name, value in vars(model).items() if name.endswith('_')}
+    model.set_params(**changed)
+    assert all(vars(model)[name] is value for name, value in fitted.items())
+    for copy in (clone(model), sklearn_clone(model)):
+        assert copy.get_params() == {**cls(**settings).get_params(), **changed}
+    fresh = cls(**{**settings, **changed}).fit(*data)
+    model.fit(*data)
+    for name in fitted:
+        np.testing.assert_array_equal(vars(model)[name], vars(fresh)[name], err_msg=name)
+
+
+def test_knn_in_cross_validation_and_search(iris):
+    X, y = iris
+    folds = list(StratifiedKFold(5).split(X, y))
+    found = cross_val_score(KNN(n_neighbors=5), X, y, cv=folds)
+    known = [KNeighborsClassifier(5, algorithm='brute').fit(X[a], y[a]).score(X[b], y[b])
+             for a, b in folds]
+    np.testing.assert_allclose(found, known, atol=1e-6)
+    search = GridSearchCV(KNN(), {'n_neighbors': [1, 9, 100]}, cv=folds).fit(X, y)
+    assert search.best_params_['n_neighbors'] in (1, 9)
+
+
+def test_som_in_cross_validation_without_labels(iris):
+    X, _ = iris
+
+    def quantisation(model, X_test):
+        units = np.asarray(model.som_).reshape(-1, X_test.shape[1])
+        return -np.mean(((np.asarray(X_test)[:, None] - units) ** 2).sum(-1).min(1))
+
+    scores = cross_val_score(SOM(grid_size=3, max_iter=20, random_state=0), X, cv=3,
+                             scoring=quantisation)
+    assert scores.shape == (3,) and np.isfinite(np.asarray(scores)).all()

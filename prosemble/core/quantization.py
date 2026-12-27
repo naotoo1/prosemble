@@ -130,9 +130,9 @@ class MetadataCollectorMixin:
             raise
         now = vars(self)
         for name, old in before.items():
-            # what fit() has stored: absent after construction, or reset to None by it
-            if name not in now or (now[name] is None and old is not None
-                                   and name not in settings):
+            # what fit() has stored: absent after construction, or reset by it
+            if name not in now or (old is not None and name not in settings
+                                   and (now[name] is None or name.endswith('_'))):
                 now[name] = old
         return self
 

@@ -19,6 +19,7 @@ from jax import jit
 
 from prosemble.models.prototype_base import SupervisedPrototypeModel, NotFittedError
 from prosemble.core.competitions import cbcc
+from prosemble.core.input_checks import class_labels
 from prosemble.core.losses import margin_loss
 from prosemble.core.similarities import gaussian_similarity
 
@@ -39,6 +40,21 @@ def _predict_cbc_jit(X, components, reasonings, sigma_sq):
     return jnp.argmax(probs, axis=1)
 
 
+def check_n_classes(model, y, n_samples=None):
+    """Raise an error if ``n_classes`` is given and is not the number of
+    classes in ``y``: a class without a column in the reasoning matrices
+    can never be predicted, and a column without samples stands for no
+    label."""
+    if model.n_classes is None:
+        return
+    classes = np.unique(np.asarray(class_labels(y, 'y', n_samples)))
+    if len(classes) > 1 and model.n_classes != len(classes):
+        raise ValueError(
+            f"{type(model).__name__}(n_classes={model.n_classes}), but y holds "
+            f"{len(classes)} classes: {classes.tolist()}. Leave n_classes out "
+            f"to take the number from y.")
+
+
 class CBC(SupervisedPrototypeModel):
     """Classification-By-Components.
 
@@ -50,8 +66,10 @@ class CBC(SupervisedPrototypeModel):
     ----------
     n_components : int
         Number of components (analogous to prototypes, but classless).
-    n_classes : int
-        Number of output classes.
+    n_classes : int, optional
+        Number of output classes. Default: None, the number of classes in
+        the ``y`` given to ``fit``. A number that differs from it is an
+        error.
     sigma : float
         Bandwidth for Gaussian similarity in component detection.
     margin : float
@@ -155,7 +173,7 @@ class CBC(SupervisedPrototypeModel):
         the number of devices. Default: None (single-device).
     """
 
-    def __init__(self, n_components=5, n_classes=2, sigma=1.0,
+    def __init__(self, n_components=5, n_classes=None, sigma=1.0,
                  margin=0.3, components_initializer=None,
                  reasonings_initializer=None, similarity_fn=None,
                  n_prototypes_per_class=1, max_iter=100, lr=0.01,
@@ -187,7 +205,6 @@ class CBC(SupervisedPrototypeModel):
         )
         self.n_components = n_components
         self.n_classes = n_classes
-        self._n_classes = n_classes
         self.sigma = sigma
         self.components_initializer = components_initializer
         self.reasonings_initializer = reasonings_initializer
@@ -199,12 +216,16 @@ class CBC(SupervisedPrototypeModel):
         self.components_ = None
         self.reasonings_ = None
 
+    def _prepare_labels(self, y, n_samples=None):
+        check_n_classes(self, y, n_samples)
+        return super()._prepare_labels(y, n_samples)
+
     def _get_resume_params(self, params):
         # CBC uses 'components' key instead of 'prototypes'
         return {'components': self.components_, 'reasonings': self.reasonings_}
 
     def _init_state(self, X, y, key):
-        n_classes = self._n_classes
+        n_classes = self.n_classes_
         key1, key2 = jax.random.split(key)
 
         # Initialize components
@@ -219,6 +240,12 @@ class CBC(SupervisedPrototypeModel):
             reasonings = self.reasonings_initializer(
                 self.n_components, n_classes, key2
             )
+            expected = (self.n_components, n_classes, 2)
+            if jnp.shape(reasonings) != expected:
+                raise ValueError(
+                    f"reasonings_initializer must return an array of shape "
+                    f"(n_components, n_classes, 2) = {expected}, got "
+                    f"{jnp.shape(reasonings)}")
         else:
             # Default: near uniform p=0.5, n=0.5 with small noise
             reasonings = jnp.ones((self.n_components, n_classes, 2)) * 0.5
@@ -253,7 +280,7 @@ class CBC(SupervisedPrototypeModel):
         class_probs = cbcc(detections, reasonings)  # (n, n_classes)
 
         # Margin loss
-        y_one_hot = jax.nn.one_hot(y, self._n_classes)
+        y_one_hot = jax.nn.one_hot(y, reasonings.shape[1])
         return margin_loss(class_probs, y_one_hot, margin=self.margin)
 
     def _info_prototypes(self, params):
@@ -317,6 +344,6 @@ class CBC(SupervisedPrototypeModel):
     def _get_hyperparams(self):
         hp = super()._get_hyperparams()
         hp['n_components'] = self.n_components
-        hp['n_classes'] = self._n_classes
+        hp['n_classes'] = self.n_classes
         hp['sigma'] = self.sigma
         return hp

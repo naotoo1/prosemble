@@ -17,6 +17,14 @@ details on GitHub.
   round then trains prototypes that have a variance. ``round_variances_``
   holds the variances of each round, and ``round_model`` returns the
   :class:`WGMLVQ` of a round.
+* :class:`CBC` and :class:`ImageCBC` take ``n_classes`` from ``y`` by
+  default. A given number that differs from the classes in ``y`` raises an
+  error.
+* :class:`KNN`, :class:`NPC`, :class:`SOM`, :class:`BGPC` and
+  :class:`KMeansPlusPlus` have ``get_params`` and ``set_params`` and work
+  with ``clone``, cross-validation and the parameter searches.
+* ``predict_proba`` of :class:`KNN` sums to 1 also when the training set
+  holds fewer samples than ``n_neighbors``.
 
 *Model selection and evaluation*
 

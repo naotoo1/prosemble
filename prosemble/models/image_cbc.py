@@ -32,6 +32,7 @@ from prosemble.models.prototype_base import SupervisedPrototypeModel
 from prosemble.core.competitions import cbcc
 from prosemble.core.losses import margin_loss
 from prosemble.core.similarities import gaussian_similarity
+from prosemble.models.cbc import check_n_classes
 from prosemble.models.lvqmln import _cnn_init, _cnn_forward
 
 
@@ -54,8 +55,10 @@ class ImageCBC(SupervisedPrototypeModel):
         Dimension of the CNN embedding space.
     n_components : int
         Number of components (classless prototypes).
-    n_classes : int
-        Number of output classes.
+    n_classes : int, optional
+        Number of output classes. Default: None, the number of classes in
+        the ``y`` given to ``fit``. A number that differs from it is an
+        error.
     sigma : float
         Bandwidth for Gaussian similarity in component detection.
     activation : str
@@ -153,7 +156,7 @@ class ImageCBC(SupervisedPrototypeModel):
 
     def __init__(self, input_shape=(28, 28, 1), channels=None,
                  kernel_sizes=None, latent_dim=32,
-                 n_components=5, n_classes=2, sigma=1.0,
+                 n_components=5, n_classes=None, sigma=1.0,
                  activation='relu', margin=0.3,
                  n_prototypes_per_class=1, max_iter=100, lr=0.01,
                  epsilon=1e-6, random_seed=42, distance_fn=None,
@@ -188,12 +191,15 @@ class ImageCBC(SupervisedPrototypeModel):
         self.latent_dim = latent_dim
         self.n_components = n_components
         self.n_classes = n_classes
-        self._n_classes = n_classes
         self.sigma = sigma
         self.activation = activation
         self.backbone_params_ = None
         self.components_ = None
         self.reasonings_ = None
+
+    def _prepare_labels(self, y, n_samples=None):
+        check_n_classes(self, y, n_samples)
+        return super()._prepare_labels(y, n_samples)
 
     def _get_resume_params(self, params):
         # ImageCBC uses 'components' key instead of 'prototypes'
@@ -217,7 +223,7 @@ class ImageCBC(SupervisedPrototypeModel):
         components = X_flat[indices].reshape(-1, *self.input_shape)
 
         # Reasoning matrices: (n_components, n_classes, 2)
-        reasonings = jnp.ones((self.n_components, self._n_classes, 2)) * 0.5
+        reasonings = jnp.ones((self.n_components, self.n_classes_, 2)) * 0.5
         reasonings = reasonings + 0.01 * jax.random.normal(key3, reasonings.shape)
 
         params = {
@@ -260,7 +266,7 @@ class ImageCBC(SupervisedPrototypeModel):
         class_probs = cbcc(detections, reasonings)
 
         # Margin loss
-        y_one_hot = jax.nn.one_hot(y, self._n_classes)
+        y_one_hot = jax.nn.one_hot(y, reasonings.shape[1])
         return margin_loss(class_probs, y_one_hot, margin=self.margin)
 
     def _post_update(self, params):
@@ -331,7 +337,7 @@ class ImageCBC(SupervisedPrototypeModel):
             'kernel_sizes': self.kernel_sizes,
             'latent_dim': self.latent_dim,
             'n_components': self.n_components,
-            'n_classes': self._n_classes,
+            'n_classes': self.n_classes,
             'sigma': self.sigma,
             'activation': self.activation,
         })

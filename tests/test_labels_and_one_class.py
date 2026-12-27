@@ -56,6 +56,12 @@ def test_knn_probabilities_follow_the_labels():
     np.testing.assert_array_equal(np.asarray(model.classes_)[proba.argmax(1)], model.predict(X))
 
 
+def test_knn_with_fewer_samples_than_neighbours(two_groups):
+    X, y = two_groups
+    model = KNN(n_neighbors=30).fit(X[40:60], y[40:60])       # ten samples of each class
+    np.testing.assert_array_equal(model.predict_proba(X[:3]), np.full((3, 2), 0.5))
+
+
 def test_npc_never_predicts_a_class_without_samples():
     rng = np.random.default_rng(0)
     # the origin, where an empty class used to have its prototype, is

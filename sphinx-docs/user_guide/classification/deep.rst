@@ -104,10 +104,10 @@ classification.
    )
    model.fit(X_train, y_train)
 
-``n_classes`` must be given (default 2) and is not checked against the
-labels: with fewer classes than in ``y``, the model predicts only the
-first ones without an error. ``components_`` holds the learned components
-and ``reasonings_`` how each component speaks for or against each class.
+``n_classes`` may be left out: the default is the number of classes in
+``y``, and a number that differs from it is an error. ``components_``
+holds the learned components and ``reasonings_`` how each component
+speaks for or against each class.
 The rows of ``predict_proba`` of CBC do not sum to 1: they are the
 reasoning scores of the classes, not probabilities. :class:`ImageCBC` is
 the same model with a CNN backbone; it takes flattened images and

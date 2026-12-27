@@ -308,3 +308,13 @@ class TestImageCBC:
         model.fit(X, y)
         latent = model.transform(X)
         assert latent.shape == (60, 8)
+
+    def test_number_of_classes_comes_from_y(self, small_images_01):
+        X, y = small_images_01
+        settings = dict(input_shape=(8, 8, 1), channels=[4], kernel_sizes=[3],
+                        latent_dim=8, max_iter=10)
+        model = ImageCBC(**settings).fit(X, y)
+        given = ImageCBC(n_classes=3, **settings).fit(X, y)
+        assert (model.predict_proba(X) == given.predict_proba(X)).all()
+        with pytest.raises(ValueError, match='y holds 3 classes'):
+            ImageCBC(n_classes=2, **settings).fit(X, y)

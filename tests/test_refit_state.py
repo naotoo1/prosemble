@@ -1,9 +1,8 @@
 """A fitted model that is fitted again trains like a new one.
 
-The training loops are compiled once per model object. Whatever they read
-from the object while they are traced becomes a constant of the compiled
-function, so settings and data-dependent values of the first fit could
-silently be used in the next one.
+Whatever a compiled training loop reads from the model while it is traced
+becomes a constant of the compiled function, so settings and data-dependent
+values of the first fit could silently be used in the next one.
 """
 
 import inspect

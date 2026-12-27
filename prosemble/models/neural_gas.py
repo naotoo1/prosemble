@@ -12,12 +12,11 @@ References
 """
 
 from typing import NamedTuple
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit, lax
+from jax import lax
 
 from prosemble.models.prototype_base import UnsupervisedPrototypeModel, scan_iterations
 from prosemble.core.distance import squared_euclidean_distance_matrix
@@ -260,8 +259,7 @@ class NeuralGas(UnsupervisedPrototypeModel):
         )
         return new_state, (frozen_energy, frozen_total)
 
-    @partial(jit, static_argnums=(0, 1))
-    def _fit_scan(self, trace_key, X, prototypes, lambda_init, keys):
+    def _fit_scan(self, X, prototypes, lambda_init, keys):
         """Scan-based training loop."""
         initial_state = NGState(
             prototypes=prototypes,
@@ -301,8 +299,8 @@ class NeuralGas(UnsupervisedPrototypeModel):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         lambda_init = jnp.array(lambda_init_val, dtype=jnp.float32)
         self._notify_fit_start(X)
-        final_state, loss_history, totals = self._fit_scan(
-            self._trace_key(), X, prototypes, lambda_init, keys)
+        final_state, loss_history, totals = self._compiled_scan(
+            X, prototypes, lambda_init, keys)
 
         n_iter = scan_iterations(totals, self.max_iter, self.epsilon)
 

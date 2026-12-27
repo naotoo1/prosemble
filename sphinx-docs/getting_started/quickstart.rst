@@ -40,7 +40,8 @@ that weighs the features:
    model.fit(X_train, y_train)
 
 Training is compiled with JAX on the first call; later calls with data of
-the same shape reuse the compiled program.
+the same shape reuse the compiled program, also for a new model with the same
+settings.
 
 Predict
 -------

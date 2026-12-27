@@ -32,6 +32,7 @@ from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixi
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import (
     InputCheckMixin, caller_stacklevel, check_finite, class_labels, sample_weights)
+from prosemble.core.compiled import compiled_call
 from prosemble.core.progress import (
     ProgressBar, end_of_scan, needs_python_loop, report_interval, scan_epochs)
 from prosemble.core.reject import RejectOptionMixin
@@ -275,10 +276,10 @@ class SupervisedState(NamedTuple):
     converged: bool
 
 
-# One number per construction of a model. The compiled training loop is
-# cached for each model object; the number is part of the cache key, so a
-# model whose settings were changed (``set_params`` runs the constructor
-# again) is compiled anew instead of training with its earlier settings.
+# One number per construction of a model. Where a compiled training loop
+# belongs to one model object the number is part of its key, so a model whose
+# settings were changed (``set_params`` runs the constructor again) is compiled
+# anew instead of training with its earlier settings.
 _SETTINGS_TOKENS = itertools.count()
 
 # The parameters that hold the matrices of a learned distance: one matrix
@@ -1756,8 +1757,9 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         if self._compile_every_fit:
             loop = jit(lambda *args: self._scan_epochs(*args))
             return loop(X, y, params, opt_state, proto_labels)
-        return self._fit_scan_compiled(
-            self._fit_constants(), X, y, params, opt_state, proto_labels)
+        return compiled_call(
+            type(self)._scan_epochs, self, report_interval(self._callbacks, self.max_iter),
+            self._fit_constants, (X, y, params, opt_state, proto_labels))
 
     #: Numbers a fit takes from the training data and the loss or the update
     #: rule reads. They become constants of the compiled loop.
@@ -1773,11 +1775,6 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         values = (getattr(self, name, None) for name in self._fit_constant_names)
         return (self._settings_token, report_interval(self._callbacks, self.max_iter),
                 *(v.item() if hasattr(v, 'item') else v for v in values))
-
-    @partial(jit, static_argnums=(0, 1))
-    def _fit_scan_compiled(self, constants, X, y, params, opt_state, proto_labels):
-        """The loop, compiled once per model object and set of constants."""
-        return self._scan_epochs(X, y, params, opt_state, proto_labels)
 
     def _scan_epochs(self, X, y, params, opt_state, proto_labels):
         """All epochs of a fit as one ``lax.scan``."""
@@ -2898,14 +2895,19 @@ class UnsupervisedPrototypeModel(SerializationMixin, MetadataCollectorMixin, Inp
     def _trace_key(self):
         """The settings a compiled training loop was built with.
 
-        The loops are compiled per object and read the settings while they
-        are traced. They take this key as a static argument, so a setting
-        changed with ``set_params`` compiles the loop again.
+        The loops read the settings while they are traced. This key goes
+        with a compiled loop, so a setting changed with ``set_params``
+        compiles the loop again.
         """
         return tuple(
             (name, value.item() if hasattr(value, 'item') else value)
-            for name, value in sorted(self._get_hyperparams().items())
-        ) + (report_interval(self._callbacks, self.max_iter),)
+            for name, value in sorted(self._get_hyperparams().items()))
+
+    def _compiled_scan(self, *args):
+        """Call ``_fit_scan`` as a compiled function."""
+        return compiled_call(
+            type(self)._fit_scan, self, report_interval(self._callbacks, self.max_iter),
+            self._trace_key, args)
 
     @staticmethod
     def _scan_report(state, output):

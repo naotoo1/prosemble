@@ -18,6 +18,17 @@ details on GitHub.
   holds the variances of each round, and ``round_model`` returns the
   :class:`WGMLVQ` of a round.
 
+*Training*
+
+* Models of the same class with equal settings share their compiled training
+  loop. Cross-validation, parameter searches and repeated fits compile once
+  for each setting and each size of the training set, and the number of
+  compiled functions kept in memory is bounded. The trained models are the
+  same.
+* Settings that the training loop reads, such as ``max_iter``, ``margin`` and
+  ``epsilon``, take effect in the next ``fit`` also when they are set directly
+  on a fitted model. ``set_params`` changes any setting.
+
 *Model selection and evaluation*
 
 * Mutation validation (Otoo, 2023, viXra:2308.0112):

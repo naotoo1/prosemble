@@ -10,10 +10,9 @@ import pytest
 def _clear_jax_caches():
     """Drop JAX's compiled functions after each test module.
 
-    Every model compiles its own training step, and JAX keeps each
-    compiled function for the life of the process. Without this the memory
-    of a test process grows through the whole suite, which runs the
-    parallel workers out of memory.
+    JAX keeps what it compiles for a function as long as the function
+    exists. Without this the memory of a test process grows through the
+    whole suite, which runs the parallel workers out of memory.
     """
     yield
     jax.clear_caches()

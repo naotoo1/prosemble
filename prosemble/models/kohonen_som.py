@@ -10,12 +10,10 @@ References
 """
 
 from typing import NamedTuple
-from functools import partial
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit
 
 from prosemble.models.prototype_base import UnsupervisedPrototypeModel, scan_iterations
 from prosemble.core.distance import squared_euclidean_distance_matrix
@@ -167,8 +165,7 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         )
         return new_state, frozen_qe
 
-    @partial(jit, static_argnums=(0, 1))
-    def _fit_scan(self, trace_key, X, prototypes, grid_dist_sq, sigma_init):
+    def _fit_scan(self, X, prototypes, grid_dist_sq, sigma_init):
         """Scan-based training loop."""
         initial_state = SOMState(
             prototypes=prototypes,
@@ -213,8 +210,8 @@ class KohonenSOM(UnsupervisedPrototypeModel):
         """lax.scan training: JIT-compiled, runs all max_iter iterations."""
         sigma_init = jnp.array(sigma_init_val, dtype=jnp.float32)
         self._notify_fit_start(X)
-        final_state, loss_history = self._fit_scan(
-            self._trace_key(), X, prototypes, grid_dist_sq, sigma_init)
+        final_state, loss_history = self._compiled_scan(
+            X, prototypes, grid_dist_sq, sigma_init)
 
         n_iter = scan_iterations(loss_history, self.max_iter, self.epsilon)
 

@@ -9,7 +9,9 @@ import numpy as np
 import chex
 from prosemble.core.kernel import batch_gaussian_kernel
 from prosemble.models.kfcm import KFCM
-from prosemble.models.base import FuzzyClusteringBase, compiled_per_settings
+from prosemble.models.base import (
+    FuzzyClusteringBase, compiled_per_settings,
+    warn_coincident_centroids)
 
 
 class KIPCMState(NamedTuple):
@@ -276,6 +278,8 @@ class KIPCM(FuzzyClusteringBase):
         self.gamma_ = state_final.gamma
         self.n_iter_ = int(state_final.iteration)
         self.objective_ = float(state_final.objective)
+        warn_coincident_centroids(self, X)
+
         return self
 
     def predict(self, X: chex.Array) -> chex.Array:

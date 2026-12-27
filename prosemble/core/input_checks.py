@@ -158,6 +158,11 @@ def caller_stacklevel():
     return level
 
 
+def is_outermost(model):
+    """Whether the running method was called by the user, not by another model."""
+    return _checked.get() <= {id(model)}
+
+
 def _checks_X(method):
     """Wrap a method so that its ``X`` is checked once, by the outermost call."""
 

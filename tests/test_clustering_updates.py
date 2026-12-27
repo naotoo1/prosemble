@@ -1,5 +1,7 @@
 """The update rules, the stopping and the starts of the clustering models."""
 
+import warnings
+
 import numpy as np
 import jax
 import jax.numpy as jnp
@@ -157,3 +159,67 @@ def test_kpcm_k_is_saved(blobs, tmp_path):
     path = str(tmp_path / 'kpcm.npz')
     KPCM(n_clusters=2, k=0.5).fit(blobs).save(path)
     assert KPCM.load(path).k == 0.5
+
+
+ITERATIVE = [AFCM, FCM, FPCM, HCM, IPCM, IPCM2, KAFCM, KFCM, KFPCM, KIPCM,
+             KIPCM2, KPCM, KPFCM, PCM, PFCM]
+
+
+def coincidence_warnings(model, X, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        model.fit(X, **kwargs)
+    return [w for w in caught if 'lie in the same place' in str(w.message)]
+
+
+@pytest.mark.parametrize('cls', [cls for cls in ITERATIVE if cls is not HCM])
+def test_coincident_centroids_give_one_warning(cls, blobs):
+    """Two equal starts stay equal, as their updates are the same."""
+    start = jnp.asarray([[0.0, 0.0], [6.0, 6.0], [6.0, 6.0]])
+    model = cls(n_clusters=3, random_seed=0)
+    found = coincidence_warnings(model, blobs, initial_centroids=start)
+    np.testing.assert_allclose(model.centroids_[1], model.centroids_[2], atol=1e-3)
+    assert len(found) == 1
+    assert str(found[0].message).startswith(f'{cls.__name__} found ')
+    assert found[0].filename == __file__
+
+
+def test_the_warning_counts_the_distinct_clusters(blobs):
+    start = jnp.asarray([[0.0, 0.0], [6.0, 6.0], [0.0, 0.0], [6.0, 6.0], [6.0, 6.0]])
+    message = str(coincidence_warnings(
+        FCM(n_clusters=5), blobs, initial_centroids=start)[0].message)
+    assert 'found 2 distinct clusters for n_clusters=5' in message
+    assert 'the centroids [0, 2], [1, 3, 4] lie' in message
+
+
+@pytest.mark.parametrize('cls', ITERATIVE)
+def test_separate_centroids_give_no_warning(cls, blobs):
+    start = jnp.asarray([[0.0, 0.0], [6.0, 6.0]])
+    options = {'sigma': 5.0} if cls.__name__.startswith('K') else {}
+    model = cls(n_clusters=2, random_seed=0, **options)
+    assert not coincidence_warnings(model, blobs, initial_centroids=start)
+
+
+def test_an_outlier_does_not_make_close_centroids_coincident(blobs):
+    X = jnp.concatenate([blobs, jnp.full((1, 2), 1e5)])
+    start = jnp.asarray([[0.0, 0.0], [6.0, 6.0], [1e5, 1e5]])
+    assert not coincidence_warnings(HCM(n_clusters=3), X, initial_centroids=start)
+
+
+def test_many_centroids_on_a_line_are_not_coincident():
+    X = np.random.default_rng(3).uniform(size=(600, 1)).astype('float32')
+    assert not coincidence_warnings(HCM(n_clusters=100, random_seed=0), X)
+
+
+def test_only_the_fitted_model_warns_and_not_its_start():
+    X = jnp.asarray(scale(load_breast_cancer().data), dtype=jnp.float32)
+    assert coincidence_warnings(FCM(n_clusters=10, random_seed=0), X)
+    found = coincidence_warnings(PCM(n_clusters=10, random_seed=0), X)
+    assert [str(w.message).split()[0] for w in found] == ['PCM']
+
+
+def test_bgpc_warns_about_coincident_centroids(blobs):
+    model = BGPC(n_clusters=6, beta_init=1e3, beta_final=1e3, random_state=0)
+    found = coincidence_warnings(model, blobs)
+    assert [str(w.message).split()[0] for w in found] == ['BGPC']
+    assert not coincidence_warnings(BGPC(n_clusters=2, random_state=0), blobs)

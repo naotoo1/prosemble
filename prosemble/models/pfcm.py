@@ -49,7 +49,9 @@ from typing import NamedTuple, Self
 import chex
 
 from .fcm import FCM
-from .base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
+from .base import (
+    FuzzyClusteringBase, ScanFitMixin, compiled_per_settings,
+    warn_coincident_centroids)
 
 
 class PFCMState(NamedTuple):
@@ -455,6 +457,7 @@ class PFCM(ScanFitMixin, FuzzyClusteringBase):
         self.gamma_ = final_state.gamma
         self.objective_ = final_state.objective
         self.n_iter_ = int(final_state.iteration)
+        warn_coincident_centroids(self, X)
 
         return self
 

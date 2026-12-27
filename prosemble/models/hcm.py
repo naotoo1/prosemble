@@ -13,7 +13,9 @@ import numpy as np
 import chex
 from jax import lax
 
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
+from prosemble.models.base import (
+    FuzzyClusteringBase, ScanFitMixin, compiled_per_settings,
+    warn_coincident_centroids)
 
 
 class HCMState(NamedTuple):
@@ -383,6 +385,7 @@ class HCM(ScanFitMixin, FuzzyClusteringBase):
         self.n_iter_ = int(final_state.iteration)
         self.objective_ = float(final_state.objective)
         self.objective_history_ = self.history_['objective']
+        warn_coincident_centroids(self, X)
 
         return self
 

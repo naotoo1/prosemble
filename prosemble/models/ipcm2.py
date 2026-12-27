@@ -14,7 +14,9 @@ import chex
 from jax import lax
 
 from prosemble.models.fcm import FCM
-from prosemble.models.base import FuzzyClusteringBase, compiled_per_settings
+from prosemble.models.base import (
+    FuzzyClusteringBase, compiled_per_settings,
+    warn_coincident_centroids)
 
 
 class IPCM2State(NamedTuple):
@@ -499,6 +501,7 @@ class IPCM2(FuzzyClusteringBase):
         self.gamma_ = state_final.gamma
         self.n_iter_ = int(state_final.iteration)
         self.objective_ = float(state_final.objective)
+        warn_coincident_centroids(self, X)
 
         return self
 

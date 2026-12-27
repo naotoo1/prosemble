@@ -89,20 +89,23 @@ class SOM(InputCheckMixin):
         """Compute grid size based on number of samples"""
         return int(jnp.sqrt(5 * jnp.sqrt(n_samples)))
 
-    @partial(jit, static_argnums=(0, 1, 2))
-    def _initialize_som(self, n_features: int, grid_size: int, key: chex.PRNGKey) -> chex.Array:
+    @staticmethod
+    @partial(jit, static_argnums=(0, 1))
+    def _initialize_som(n_features: int, grid_size: int, key: chex.PRNGKey) -> chex.Array:
         """Initialize SOM grid with random weights"""
         som = jax.random.uniform(key, shape=(grid_size, grid_size, n_features))
         return som
 
-    @partial(jit, static_argnums=(0,))
-    def _compute_decay(self, iteration: int, max_iter: int, initial_value: float) -> float:
+    @staticmethod
+    @jit
+    def _compute_decay(iteration: int, max_iter: int, initial_value: float) -> float:
         """Compute time decay: value * (1 - t/T)"""
         decay_factor = 1.0 - (iteration / max_iter)
         return initial_value * decay_factor
 
-    @partial(jit, static_argnums=(0,))
-    def _find_bmu(self, som: chex.Array, sample: chex.Array) -> tuple[int, int]:
+    @staticmethod
+    @jit
+    def _find_bmu(som: chex.Array, sample: chex.Array) -> tuple[int, int]:
         """
         Find Best Matching Unit (BMU) for a sample
 
@@ -127,14 +130,15 @@ class SOM(InputCheckMixin):
 
         return bmu_row, bmu_col
 
-    @partial(jit, static_argnums=(0,))
-    def _manhattan_distance(self, pos1: tuple[int, int], pos2: tuple[int, int]) -> float:
+    @staticmethod
+    @jit
+    def _manhattan_distance(pos1: tuple[int, int], pos2: tuple[int, int]) -> float:
         """Compute Manhattan distance between two grid positions"""
         return jnp.abs(pos1[0] - pos2[0]) + jnp.abs(pos1[1] - pos2[1])
 
-    @partial(jit, static_argnums=(0,))
+    @staticmethod
+    @jit
     def _update_neuron(
-        self,
         neuron_weight: chex.Array,
         sample: chex.Array,
         neuron_pos: tuple[int, int],
@@ -144,7 +148,7 @@ class SOM(InputCheckMixin):
     ) -> chex.Array:
         """Update a single neuron's weight if within neighborhood"""
         # Compute Manhattan distance to BMU
-        dist = self._manhattan_distance(neuron_pos, bmu_pos)
+        dist = SOM._manhattan_distance(neuron_pos, bmu_pos)
 
         # Update if within neighborhood
         update = jnp.where(
@@ -155,9 +159,9 @@ class SOM(InputCheckMixin):
 
         return update
 
-    @partial(jit, static_argnums=(0,))
+    @staticmethod
+    @jit
     def _update_som(
-        self,
         som: chex.Array,
         sample: chex.Array,
         bmu_pos: tuple[int, int],
@@ -171,7 +175,7 @@ class SOM(InputCheckMixin):
         def update_row(row_idx, som_row):
             def update_col(col_idx, neuron):
                 neuron_pos = (row_idx, col_idx)
-                return self._update_neuron(
+                return SOM._update_neuron(
                     neuron, sample, neuron_pos, bmu_pos,
                     learning_rate, neighborhood_range
                 )
@@ -182,9 +186,9 @@ class SOM(InputCheckMixin):
 
         return updated_som
 
-    @partial(jit, static_argnums=(0,))
+    @staticmethod
+    @jit
     def _training_step(
-        self,
         state: tuple[chex.Array, chex.PRNGKey],
         iteration: int,
         X: chex.Array,
@@ -196,9 +200,9 @@ class SOM(InputCheckMixin):
         som, key = state
 
         # Compute decay parameters
-        learning_rate = self._compute_decay(iteration, max_iter, initial_lr)
+        learning_rate = SOM._compute_decay(iteration, max_iter, initial_lr)
         neighborhood_range = jnp.ceil(
-            self._compute_decay(iteration, max_iter, initial_radius))
+            SOM._compute_decay(iteration, max_iter, initial_radius))
 
         # Select random sample
         key, subkey = jax.random.split(key)
@@ -206,10 +210,10 @@ class SOM(InputCheckMixin):
         sample = X[sample_idx]
 
         # Find BMU
-        bmu_row, bmu_col = self._find_bmu(som, sample)
+        bmu_row, bmu_col = SOM._find_bmu(som, sample)
 
         # Update SOM
-        som = self._update_som(som, sample, (bmu_row, bmu_col), learning_rate, neighborhood_range)
+        som = SOM._update_som(som, sample, (bmu_row, bmu_col), learning_rate, neighborhood_range)
 
         return (som, key)
 
@@ -265,14 +269,11 @@ class SOM(InputCheckMixin):
 
         return self
 
-    @partial(jit, static_argnums=(0,))
-    def _nearest_unit(self, units: chex.Array, X: chex.Array) -> chex.Array:
+    @staticmethod
+    @jit
+    def _nearest_unit(units: chex.Array, X: chex.Array) -> chex.Array:
         """Index into ``units`` (n_units, n_features) of the nearest unit of
         each sample; for the whole map the units are its rows, row by row.
-
-        The units are an argument, not read from ``self``: a compiled
-        function keeps what it reads from ``self``, so a model fitted again
-        would otherwise go on using its first map.
         """
         return jnp.argmin(batch_squared_euclidean(X, units), axis=1)
 

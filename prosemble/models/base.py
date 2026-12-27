@@ -6,15 +6,15 @@ from abc import ABC, abstractmethod
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
 from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.compiled import compiled_call
 from prosemble.core.progress import (
     needs_python_loop, report_interval, scan_epochs, end_of_scan)
-from functools import lru_cache, partial, wraps
+from functools import lru_cache, wraps
 from typing import Self
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import jit
 
 
 class NotFittedError(ValueError, RuntimeError):
@@ -40,20 +40,18 @@ def _setting_names(cls):
 
 
 def compiled_per_settings(method):
-    """Compile a method once per object and set of settings.
+    """Compile a method once per set of settings.
 
     The settings of the model are read while the method is traced and become
-    constants of the compiled function. They are part of the cache key here,
-    so after ``set_params`` the method is compiled anew instead of running
-    with the settings of the first fit.
+    constants of the compiled function. Models with equal settings share it,
+    and after ``set_params`` the method is compiled anew instead of running
+    with the settings of the first fit; see :mod:`prosemble.core.compiled`.
     """
-    @partial(jit, static_argnums=(0, 1))
-    def compiled(self, settings, *args, **kwargs):
-        return method(self, *args, **kwargs)
-
     @wraps(method)
     def call(self, *args, **kwargs):
-        return compiled(self, self._settings_key(), *args, **kwargs)
+        interval = report_interval(getattr(self, '_callbacks', ()), self.max_iter)
+        return compiled_call(method, self, interval, self._settings_key, args, kwargs,
+                             settle=True)
 
     return call
 

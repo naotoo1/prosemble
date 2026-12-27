@@ -130,6 +130,14 @@ slower than the compiled loop for long trainings; for a few epochs it can
 be faster, as it does not wait for the compilation. Both give the same
 result up to rounding.
 
+The compiled loop depends on the settings of the model and on the shape of
+the training data. Models of the same class with equal settings share it, so
+cross-validation, a parameter search and repeated fits compile once for each
+setting and each size of the training set. A loop that depends on something
+that cannot be compared, such as a function of your own given as
+``distance_fn``, is compiled for its model alone. The 64 compiled functions
+used last are kept; ``jax.clear_caches()`` releases their memory.
+
 To follow a training in the debugger, switch the compilation of JAX off
 for that call. This is much slower and meant only for finding errors:
 

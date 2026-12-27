@@ -66,6 +66,9 @@ class KernelBandwidthMixin:
         sigma = self.kernel_sigma if self.kernel_sigma_ is None else self.kernel_sigma_
         return jnp.full(prototypes.shape[0], sigma, dtype=prototypes.dtype)
 
+    #: Read by the compiled loop, see :mod:`prosemble.core.compiled`.
+    _fit_constant_names = ('kernel_sigma_',)
+
     def _trace_key(self):
         sigma = None if self.kernel_sigma_ is None else float(self.kernel_sigma_)
         return super()._trace_key() + (sigma,)

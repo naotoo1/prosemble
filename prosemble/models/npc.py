@@ -8,7 +8,6 @@ This is a GPU-accelerated implementation using JAX.
 # License: MIT
 
 from typing import Self
-from functools import partial
 
 import chex
 import jax
@@ -95,10 +94,11 @@ class NPC(InputCheckMixin):
 
         return jnp.array(prototypes)
 
-    @partial(jit, static_argnums=(0,))
-    def _predict_labels(self, X: chex.Array, prototypes: chex.Array) -> chex.Array:
+    @staticmethod
+    @jit
+    def _predict_labels(X: chex.Array, prototypes: chex.Array) -> chex.Array:
         """Predict class labels using nearest prototype"""
-        return jnp.argmin(self._squared_distances(X, prototypes), axis=1)
+        return jnp.argmin(NPC._squared_distances(X, prototypes), axis=1)
 
     @staticmethod
     def _squared_distances(X: chex.Array, prototypes: chex.Array) -> chex.Array:
@@ -108,8 +108,9 @@ class NPC(InputCheckMixin):
         empty = jnp.any(jnp.isnan(prototypes), axis=1)
         return jnp.where(empty[None, :], jnp.inf, D_sq)
 
-    @partial(jit, static_argnums=(0,))
-    def _compute_accuracy(self, y_true: chex.Array, y_pred: chex.Array) -> float:
+    @staticmethod
+    @jit
+    def _compute_accuracy(y_true: chex.Array, y_pred: chex.Array) -> float:
         """Compute classification accuracy"""
         return jnp.mean(y_true == y_pred)
 
@@ -183,8 +184,9 @@ class NPC(InputCheckMixin):
         X = jnp.asarray(X)
         return self._predict_labels(X, self.prototypes_)
 
-    @partial(jit, static_argnums=(0,))
-    def _softmin(self, x: chex.Array) -> chex.Array:
+    @staticmethod
+    @jit
+    def _softmin(x: chex.Array) -> chex.Array:
         """
         Softmin function: :math:`\\text{softmin}(x_i) = \\exp(-x_i) / \\sum_j \\exp(-x_j)`.
 
@@ -203,14 +205,11 @@ class NPC(InputCheckMixin):
         exp_neg_x = jnp.exp(neg_x_shifted)
         return exp_neg_x / jnp.sum(exp_neg_x)
 
-    @partial(jit, static_argnums=(0,))
-    def _compute_distance_space(self, X: chex.Array, prototypes: chex.Array) -> chex.Array:
+    @staticmethod
+    @jit
+    def _compute_distance_space(X: chex.Array, prototypes: chex.Array) -> chex.Array:
         """
         Compute distance matrix to all prototypes
-
-        The prototypes are an argument, not read from ``self``: a compiled
-        function keeps what it reads from ``self``, so a model fitted again
-        would otherwise go on using its first prototypes.
 
         Parameters
         ----------
@@ -222,17 +221,18 @@ class NPC(InputCheckMixin):
         distances : array of shape (n_samples, n_classes)
             Euclidean distances to each prototype
         """
-        D_sq = self._squared_distances(X, prototypes)
+        D_sq = NPC._squared_distances(X, prototypes)
         D = jnp.sqrt(jnp.maximum(D_sq, 1e-10))
         return D
 
-    @partial(jit, static_argnums=(0,))
-    def _predict_proba(self, X: chex.Array, prototypes: chex.Array) -> chex.Array:
+    @staticmethod
+    @jit
+    def _predict_proba(X: chex.Array, prototypes: chex.Array) -> chex.Array:
         """Compute class probabilities using softmin"""
-        distances = self._compute_distance_space(X, prototypes)
+        distances = NPC._compute_distance_space(X, prototypes)
 
         # Apply softmin to each sample
-        probs = jax.vmap(self._softmin)(distances)
+        probs = jax.vmap(NPC._softmin)(distances)
         return probs
 
     def predict_proba(self, X: chex.Array) -> chex.Array:

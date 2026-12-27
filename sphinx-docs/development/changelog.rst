@@ -25,6 +25,9 @@ details on GitHub.
   with ``clone``, cross-validation and the parameter searches.
 * ``predict_proba`` of :class:`KNN` sums to 1 also when the training set
   holds fewer samples than ``n_neighbors``.
+* ``fit(resume=True)`` of the supervised models keeps the classes of the
+  model when ``y`` holds only some of them, and raises an error for a label
+  the model was not fitted with.
 
 *Model selection and evaluation*
 

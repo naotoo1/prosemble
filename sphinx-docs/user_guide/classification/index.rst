@@ -91,7 +91,8 @@ methods. LVQ1, LVQ21 and MedianLVQ have no ``partial_fit``, and their
 
    * - ``fit(X, y)``
      - Train. Optional ``validation_data``, ``sample_weight``, and
-       ``resume=True`` to continue from the fitted state.
+       ``resume=True`` to continue from the fitted state; the model keeps
+       its classes, also when ``y`` holds only some of them.
    * - ``partial_fit(X, y)``
      - One more update on new data (online learning).
    * - ``predict(X)``

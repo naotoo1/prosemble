@@ -78,3 +78,6 @@ Check the installation
 
 If ``jax.devices()`` lists only the CPU on a machine with a GPU, the CPU
 build of JAX is installed; install the GPU extra above.
+
+If you work with an AI assistant, connect the prosemble skill: see
+:doc:`Use with an AI assistant <ai_assistants>`.

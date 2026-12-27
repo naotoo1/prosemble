@@ -32,6 +32,16 @@ cd prosemble
 pip install -e ".[all]"
 ```
 
+## Use with an AI assistant
+
+Prosemble includes an agent skill (from version 2.5.2): a guide that helps AI assistants choose, train, evaluate and interpret its models. With [uv](https://docs.astral.sh/uv/) installed, connect it once from your project folder:
+
+```bash
+uvx library-skills install --skill prosemble --yes
+```
+
+The page [Use with an AI assistant](https://prosemble.readthedocs.io/en/latest/getting_started/ai_assistants.html) shows other ways to connect it and what to check in the results.
+
 ## Documentation
 
 The full documentation is available at [prosemble.readthedocs.io](https://prosemble.readthedocs.io).

@@ -34,6 +34,13 @@ the ideas the library is built on.
       Which of the more than 130 models to start with, by task and by what you need
       from the model.
 
+   .. grid-item-card:: :octicon:`comment-discussion` Use with an AI assistant
+      :link: ai_assistants
+      :link-type: doc
+
+      Connect the agent skill that is installed with Prosemble, so that an
+      assistant works from the rules of your version.
+
 .. toctree::
    :hidden:
 
@@ -41,3 +48,4 @@ the ideas the library is built on.
    quickstart
    concepts
    choosing_a_model
+   ai_assistants

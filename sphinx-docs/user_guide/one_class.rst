@@ -620,6 +620,40 @@ prototype, which lets a group of labelled outliers be narrower than the
 target class around it.  ``OCWRSLVQ`` uses one width for all prototypes
 and gives each a learned weight through its variance.
 
+**Correlated features.**  ``OCDKRSLVQ`` and ``OCWRSLVQ`` learn no weights
+for the features or their combinations. A sample whose single values are
+all normal, but which breaks the relation between correlated features, can
+therefore be accepted. Decorrelate the data first: ``StandardScaler``,
+``PCA`` with all components, and a second ``StandardScaler`` in a
+``Pipeline``:
+
+.. code-block:: python
+
+   import numpy as np
+   from prosemble.core import PCA, Pipeline, StandardScaler
+   from prosemble.models import OCDKRSLVQ
+
+   # Six sensors that follow two causes
+   rng = np.random.default_rng(0)
+   mixing = rng.normal(size=(2, 6))
+   X = rng.normal(size=(1300, 2)) @ mixing + 0.2 * rng.normal(size=(1300, 6))
+   X_target, X_normal = X[:300], X[300:]
+
+   # Every single value is normal, the relation between the sensors is not
+   X_fault = np.stack([rng.permutation(sensor) for sensor in X_normal.T], axis=1)
+
+   detector = Pipeline([
+       ('scale', StandardScaler()),
+       ('rotate', PCA(n_components=6)),
+       ('whiten', StandardScaler()),
+       ('model', OCDKRSLVQ(n_prototypes=3, nu=0.05, max_iter=300, lr=0.02)),
+   ])
+   detector.fit(X_target)
+
+   # Fitted without labels, 0 is a target and 1 an outlier
+   print((detector.predict(X_normal) == 1).mean())    # false alarms
+   print((detector.predict(X_fault) == 1).mean())     # faults found
+
 Common Patterns
 ---------------
 

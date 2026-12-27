@@ -24,7 +24,7 @@ Classification
      - :class:`GMLVQ`
      - :class:`GRLVQ` (one weight per feature), :class:`LGMLVQ` (local
        metrics)
-   * - To know every feature that carries class information, also those a
+   * - To find the features that carry class information, also those a
        single model does not need
      - :class:`IRMA`
      - Classify with :class:`GMLVQ`; :class:`IRMA` is for the analysis
@@ -187,8 +187,13 @@ no longer significantly above chance. Read ``round_relevances_`` (the
 relevance of every feature in every round, with ``round_relevances_std_``
 for the spread over the folds) and ``round_accuracies_`` (the balanced
 accuracy of every round). A feature is irrelevant only if it is low in
-every round, not just in the first. Draw all rounds at once with
-:func:`~prosemble.core.vis.plot_irma_directions`, imported as
+every round, not just in the first. A low relevance in every round does
+not prove it. A weak feature can keep a small share in every round and
+still carry class information, because each round closes the whole
+direction it used. To test such a feature, pass the directions of the
+features already known to matter as ``initial_directions`` to ``fit``, and
+check whether the first round is still above chance. Draw all rounds at
+once with :func:`~prosemble.core.vis.plot_irma_directions`, imported as
 ``from prosemble.core import plot_irma_directions``.
 ``IRMA(estimator=OCGMLVQ(...))`` runs every round with a
 :class:`OCGMLVQ` and finds the directions in which labelled outliers

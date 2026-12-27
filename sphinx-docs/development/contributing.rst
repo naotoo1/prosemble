@@ -108,8 +108,9 @@ is a compact example. Then:
    ``_MODEL_REGISTRY`` there; ``load`` looks classes up in the registry.
 #. Add tests in ``tests/``, covering at least fitting, prediction, saving
    and loading.
-#. Document it: a section in the user guide page of its family, and an
-   entry in ``sphinx-docs/api/models.rst``.
+#. Document it: a section in the user guide page of its family, an
+   entry in ``sphinx-docs/api/models.rst``, and a row in the model list of
+   ``README.md``.
 
 A new public function in ``prosemble/core`` goes into the ``__all__`` of
 its module and into the list on its page in ``sphinx-docs/api/core/``;

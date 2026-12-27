@@ -659,7 +659,8 @@ Fuzzy and possibilistic clustering
 
 No labels. Memberships (rows sum to 1) say how a sample is shared
 between clusters; typicalities (no such constraint) say how typical it is
-of each cluster, and keep outliers from pulling the centres.
+of each cluster and stay low for outliers. In :class:`PFCM`, a larger ``b``
+reduces the pull of outliers on the centres when the clusters lie apart.
 
 .. list-table::
    :header-rows: 1

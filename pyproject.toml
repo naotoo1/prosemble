@@ -49,7 +49,7 @@ Issues = "https://github.com/naotoo1/prosemble/issues"
 markers = ["slow: long-running tests"]
 
 [tool.setuptools.package-data]
-prosemble = ["py.typed"]
+prosemble = ["py.typed", ".agents/skills/**/*.md"]
 
 [tool.setuptools.packages.find]
 include = ["prosemble*"]

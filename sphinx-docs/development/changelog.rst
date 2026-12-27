@@ -31,6 +31,12 @@ details on GitHub.
 * The clustering models warn when centroids lie in the same place, and name
   these centroids and the number of distinct clusters.
 
+*Agent skill*
+
+* The package contains an agent skill: a guide with which AI assistants
+  choose, train, evaluate and interpret the models of the installed version.
+  See :doc:`/getting_started/ai_assistants`.
+
 *Training*
 
 * Models of the same class with equal settings share their compiled training

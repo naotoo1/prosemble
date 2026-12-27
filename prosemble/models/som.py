@@ -20,9 +20,10 @@ from jax import lax
 
 from prosemble.core.distance import batch_squared_euclidean
 from prosemble.core.input_checks import InputCheckMixin, check_finite
+from prosemble.core.quantization import MetadataCollectorMixin
 
 
-class SOM(InputCheckMixin):
+class SOM(MetadataCollectorMixin, InputCheckMixin):
     """
     Self-Organizing Maps (SOM) with JAX
 

@@ -83,15 +83,16 @@ Common interface
 The prototype classifiers trained by gradient descent have these
 methods. LVQ1, LVQ21 and MedianLVQ have no ``partial_fit``, and their
 ``fit`` takes no ``validation_data``, ``sample_weight`` or ``resume``
-(:doc:`lvq`). :class:`KNN` and :class:`NPC` have ``fit``, ``predict`` and
-``predict_proba`` only.
+(:doc:`lvq`). :class:`KNN` and :class:`NPC` have ``fit``, ``predict``,
+``predict_proba``, ``get_params`` and ``set_params`` only.
 
 .. list-table::
    :widths: 40 60
 
    * - ``fit(X, y)``
      - Train. Optional ``validation_data``, ``sample_weight``, and
-       ``resume=True`` to continue from the fitted state.
+       ``resume=True`` to continue from the fitted state; the model keeps
+       its classes, also when ``y`` holds only some of them.
    * - ``partial_fit(X, y)``
      - One more update on new data (online learning).
    * - ``predict(X)``

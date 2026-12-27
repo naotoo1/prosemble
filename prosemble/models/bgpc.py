@@ -16,6 +16,7 @@ import jax.numpy as jnp
 from jax import lax
 
 from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.quantization import MetadataCollectorMixin
 from prosemble.models.base import compiled_per_settings
 
 
@@ -36,7 +37,7 @@ class BGPCState(NamedTuple):
     beta: float
 
 
-class BGPC(InputCheckMixin):
+class BGPC(MetadataCollectorMixin, InputCheckMixin):
     """
     Basic Graded Possibilistic Clustering (BGPC) with JAX
 

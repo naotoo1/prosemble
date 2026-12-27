@@ -5,7 +5,7 @@ import pytest
 
 from prosemble.core.manifolds import SPD
 from prosemble.models import (
-    KNN, NPC, OCDKRSLVQ, OCGLVQ, OCRiemannianRSLVQ, OCWRSLVQ, RSLVQ, SVQOCC)
+    CBC, GLVQ, GMLVQ, KNN, NPC, OCDKRSLVQ, OCGLVQ, OCRiemannianRSLVQ, OCWRSLVQ, RSLVQ, SVQOCC)
 
 
 @pytest.fixture(scope='module')
@@ -54,6 +54,40 @@ def test_knn_probabilities_follow_the_labels():
     np.testing.assert_array_equal(proba, KNN(n_neighbors=7).fit(X, y).predict_proba(X))
     np.testing.assert_allclose(proba.sum(axis=1), 1, rtol=1e-6)
     np.testing.assert_array_equal(np.asarray(model.classes_)[proba.argmax(1)], model.predict(X))
+
+
+def test_knn_with_fewer_samples_than_neighbours(two_groups):
+    X, y = two_groups
+    model = KNN(n_neighbors=30).fit(X[40:60], y[40:60])       # ten samples of each class
+    np.testing.assert_array_equal(model.predict_proba(X[:3]), np.full((3, 2), 0.5))
+
+
+@pytest.mark.parametrize('kept', [(0, 2), (0, 1), (2,)])
+@pytest.mark.parametrize('cls', [CBC, GLVQ, GMLVQ, RSLVQ], ids=lambda c: c.__name__)
+@pytest.mark.parametrize('labels', [(0, 1, 2), (3, 5, 8)])
+def test_resumed_training_keeps_the_classes_of_the_model(cls, kept, labels):
+    """Data without one of the classes leaves every prototype its class."""
+    rng = np.random.default_rng(0)
+    y = np.repeat([0, 1, 2], 30)
+    X = (rng.normal(size=(90, 2)) + 5 * np.array([[0, 0], [1, 0], [0, 1]])[y]).astype(np.float32)
+    y_given = np.asarray(labels)[y]
+    model = cls(max_iter=60, lr=0.05).fit(X, y_given)
+    before = np.asarray(model.predict(X))
+    rows = np.isin(y, kept)
+    model.set_params(max_iter=1, lr=1e-6)                     # hardly moves the prototypes
+    model.fit(X[rows], y_given[rows], resume=True)
+    np.testing.assert_array_equal(model.classes_, labels)
+    np.testing.assert_array_equal(model.predict(X), before)
+    assert model.predict_proba(X).shape == (90, 3)
+
+
+def test_resumed_training_refuses_a_new_label(two_groups):
+    X, y = two_groups
+    model = GLVQ(max_iter=2).fit(X, y)
+    before = np.asarray(model.predict(X))
+    with pytest.raises(ValueError, match='not seen during fit'):
+        model.fit(X, np.where(np.arange(100) < 5, 7, y), resume=True)
+    np.testing.assert_array_equal(model.predict(X), before)
 
 
 def test_npc_never_predicts_a_class_without_samples():

@@ -17,10 +17,11 @@ from jax import jit
 from functools import partial
 
 from prosemble.core.distance import batch_squared_euclidean
+from prosemble.core.quantization import MetadataCollectorMixin
 from .hcm import HCM
 
 
-class KMeansPlusPlus:
+class KMeansPlusPlus(MetadataCollectorMixin):
     """
     K-means++ clustering with JAX (Hard C-Means with smart initialization)
 

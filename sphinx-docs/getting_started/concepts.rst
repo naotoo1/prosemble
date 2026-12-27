@@ -146,9 +146,9 @@ underscore (``prototypes_``, ``loss_history_``). Supervised models have
 ``decision_function``; clustering models have ``predict`` and memberships.
 Models work with :class:`~prosemble.core.pipeline.Pipeline`,
 :func:`~prosemble.core.model_selection.cross_val_score` and
-:class:`~prosemble.core.model_selection.GridSearchCV`. The exceptions are
-KNN, NPC, SOM, BGPC and KMeansPlusPlus, which have no ``get_params`` and
-cannot be cloned.
+:class:`~prosemble.core.model_selection.GridSearchCV`. A SOM is scored
+there without ``y``, by a function ``scorer(model, X_test)``: its units
+carry labels only after ``fit_label_map``.
 
 Glossary
 --------

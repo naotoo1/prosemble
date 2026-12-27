@@ -17,6 +17,7 @@ from jax import jit
 
 from prosemble.core.distance import batch_squared_euclidean
 from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.quantization import MetadataCollectorMixin
 
 
 # The compiled functions take the training data and the settings as
@@ -60,10 +61,10 @@ def _class_shares(X, X_train, y_train, n_neighbors, classes):
     """Share of the neighbours in each of the ``classes``, (n, n_classes)."""
     labels = _nearest_labels(X, X_train, y_train, n_neighbors)
     votes = labels[:, :, None] == classes[None, None, :]
-    return jnp.sum(votes, axis=1) / n_neighbors
+    return jnp.sum(votes, axis=1) / labels.shape[1]
 
 
-class KNN(InputCheckMixin):
+class KNN(MetadataCollectorMixin, InputCheckMixin):
     """
     K-Nearest Neighbors (KNN) with JAX
 
@@ -80,7 +81,8 @@ class KNN(InputCheckMixin):
     Parameters
     ----------
     n_neighbors : int, default=5
-        Number of neighbors to use
+        Number of neighbors to use. With fewer training samples than that,
+        all of them are used.
     """
 
     def __init__(self, n_neighbors: int = 5):

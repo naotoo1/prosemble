@@ -1469,6 +1469,8 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
             If True, resume training from the model's current fitted state.
             Uses current prototypes (and other fitted params) as starting point
             with a fresh optimizer. Cannot be combined with initial_prototypes.
+            ``y`` need not hold every class of the model; a label the model
+            was not fitted with is an error.
 
         Returns
         -------
@@ -1482,9 +1484,14 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
         if X.ndim != 2:
             raise ValueError(f"X must be 2D, got shape {X.shape}")
 
-        # Record classes and encode labels to 0..n_classes-1
+        # Record classes and encode labels to 0..n_classes-1. Resumed training
+        # keeps the classes of the model, whose prototypes carry their codes.
         n_samples = X.shape[0]
-        y = self._prepare_labels(y, n_samples)
+        if resume and self._encode_labels:
+            self._check_fitted()
+            y = self._encode_y(class_labels(y, 'y', n_samples))
+        else:
+            y = self._prepare_labels(y, n_samples)
         self._warn_if_beta_is_ignored()
         self._check_training_labels(y, resume)
 
@@ -1764,7 +1771,7 @@ class SupervisedPrototypeModel(RejectOptionMixin, SerializationMixin, MetadataCo
     #: Numbers a fit takes from the training data and the loss or the update
     #: rule reads. They become constants of the compiled loop.
     _fit_constant_names = ('_target_label', '_gamma_decay', '_lambda_decay',
-                           'n_classes_', '_n_classes', '_n_features')
+                           'n_classes_', '_n_features')
 
     #: True for a model whose loss reads arrays taken from the training data.
     #: Its loop is compiled in every fit and released afterwards.

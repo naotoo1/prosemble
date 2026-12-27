@@ -17,9 +17,10 @@ from jax import jit
 
 from prosemble.core.distance import batch_squared_euclidean
 from prosemble.core.input_checks import InputCheckMixin, class_labels
+from prosemble.core.quantization import MetadataCollectorMixin
 
 
-class NPC(InputCheckMixin):
+class NPC(MetadataCollectorMixin, InputCheckMixin):
     """
     Noise Possibilistic C-Means (NPC) with JAX
 

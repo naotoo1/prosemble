@@ -17,7 +17,7 @@ from jax import lax
 
 from prosemble.core.input_checks import InputCheckMixin
 from prosemble.core.quantization import MetadataCollectorMixin
-from prosemble.models.base import compiled_per_settings
+from prosemble.models.base import compiled_per_settings, warn_coincident_centroids
 
 
 def _squared_distances(X, centroids):
@@ -373,6 +373,7 @@ class BGPC(MetadataCollectorMixin, InputCheckMixin):
         self.n_iter_ = int(final_state.iteration)
         self.alpha_ = float(final_state.alpha)
         self.beta_ = float(final_state.beta)
+        warn_coincident_centroids(self, X)
 
         return self
 

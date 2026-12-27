@@ -28,6 +28,8 @@ details on GitHub.
 * ``fit(resume=True)`` of the supervised models keeps the classes of the
   model when ``y`` holds only some of them, and raises an error for a label
   the model was not fitted with.
+* The clustering models warn when centroids lie in the same place, and name
+  these centroids and the number of distinct clusters.
 
 *Training*
 

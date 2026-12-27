@@ -54,7 +54,9 @@ from jax import vmap
 from typing import NamedTuple, Self
 import chex
 
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
+from prosemble.models.base import (
+    FuzzyClusteringBase, ScanFitMixin, compiled_per_settings,
+    warn_coincident_centroids)
 
 
 class FCMState(NamedTuple):
@@ -623,6 +625,7 @@ class FCM(ScanFitMixin, FuzzyClusteringBase):
         self.U_ = final_state.U
         self.objective_ = final_state.objective
         self.n_iter_ = final_state.iteration
+        warn_coincident_centroids(self, X)
 
         return self
 

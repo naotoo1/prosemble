@@ -1,11 +1,13 @@
 """Base class for unsupervised fuzzy/possibilistic clustering models."""
 
 import json
+import warnings
 from abc import ABC, abstractmethod
 
 from prosemble.core.quantization import MetadataCollectorMixin, QuantizationMixin
 from prosemble.core.serialization import SerializationMixin
-from prosemble.core.input_checks import InputCheckMixin
+from prosemble.core.input_checks import (
+    InputCheckMixin, caller_stacklevel, is_outermost)
 from prosemble.core.compiled import compiled_call
 from prosemble.core.progress import (
     needs_python_loop, report_interval, scan_epochs, end_of_scan)
@@ -24,6 +26,51 @@ class NotFittedError(ValueError, RuntimeError):
     compatibility with existing code that catches either type.
     """
     pass
+
+
+def warn_coincident_centroids(model, X):
+    """Warn when centroids of a fitted clustering model lie in the same place.
+
+    Two centroids count as coincident when their Euclidean distance is at
+    most 5 % of the median distance of the samples to their nearest centroid.
+    The median is taken over at most 10,000 evenly spaced samples. Models
+    that another model fits for its start do not warn.
+
+    Parameters
+    ----------
+    model : object
+        Fitted model with ``centroids_``
+    X : array-like, shape (n_samples, n_features)
+        Training data
+    """
+    if not is_outermost(model):
+        return
+    centroids = np.asarray(model.centroids_, dtype=np.float64)
+    samples = np.asarray(X[::-(-len(X) // 10_000)], dtype=np.float64)
+    origin = centroids.mean(axis=0)
+    centroids, samples = centroids - origin, samples - origin
+
+    def distances(A):
+        squared = ((A ** 2).sum(axis=1)[:, None] + (centroids ** 2).sum(axis=1)
+                   - 2 * A @ centroids.T)
+        return np.sqrt(np.maximum(squared, 0))
+
+    scale = np.median(distances(samples).min(axis=1))
+    same = distances(centroids) <= 0.05 * scale
+    np.fill_diagonal(same, True)
+    first = same.argmax(axis=1)
+    distinct = np.unique(first)
+    if len(distinct) == len(centroids):
+        return
+    groups = [np.flatnonzero(first == i).tolist() for i in distinct]
+    groups = [str(group) for group in groups if len(group) > 1]
+    shown = ', '.join(groups[:3]) + (', ...' if len(groups) > 3 else '')
+    warnings.warn(
+        f"{type(model).__name__} found {len(distinct)} distinct clusters for "
+        f"n_clusters={len(centroids)}: the centroids {shown} lie in the same "
+        "place. This is a known behaviour of the algorithm, not an error; "
+        "fewer clusters or other settings can keep centroids apart.",
+        UserWarning, stacklevel=caller_stacklevel())
 
 
 # Parameters that only choose what is shown or recorded during training.

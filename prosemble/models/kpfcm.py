@@ -7,7 +7,9 @@ import jax
 import jax.numpy as jnp
 import chex
 from prosemble.core.kernel import batch_gaussian_kernel
-from prosemble.models.base import FuzzyClusteringBase, ScanFitMixin, compiled_per_settings
+from prosemble.models.base import (
+    FuzzyClusteringBase, ScanFitMixin, compiled_per_settings,
+    warn_coincident_centroids)
 from prosemble.models.kfcm import KFCM
 
 
@@ -248,6 +250,8 @@ class KPFCM(ScanFitMixin, FuzzyClusteringBase):
         self.n_iter_ = int(final_state.iteration)
         self.objective_ = float(final_state.objective)
         self.objective_history_ = self.history_['objective']
+        warn_coincident_centroids(self, X)
+
         return self
 
     def predict(self, X: chex.Array) -> chex.Array:

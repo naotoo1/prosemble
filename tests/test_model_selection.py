@@ -4,10 +4,12 @@ import pytest
 import jax.numpy as jnp
 import numpy as np
 
-from prosemble.core.model_selection import clone, cross_val_score, GridSearchCV
+from prosemble.core.model_selection import (
+    GridSearchCV, StratifiedKFold, clone, cross_val_score, mutation_validation_score,
+    nested_cross_val_score)
 from prosemble.core.pipeline import Pipeline, StandardScaler, PCA
 from prosemble.core.pipeline import NotFittedError
-from prosemble.models import GLVQ
+from prosemble.models import CBC, FCM, GLVQ, OCGLVQ, RSLVQ
 
 
 @pytest.fixture(scope="module")
@@ -256,3 +258,83 @@ class TestScoresThatAreNaN:
         search, X, y = self._search([np.nan, np.nan])
         with pytest.raises(ValueError, match='every parameter setting is NaN'):
             search.fit(X, y)
+
+
+class TestNegLogLoss:
+    """``scoring='neg_log_loss'`` scores the probability of the true class."""
+
+    @pytest.fixture
+    def data(self, iris_data):
+        # labels that are neither 0..K-1 nor in the order of the samples
+        X, y = iris_data
+        return X, np.array([7, 2, 5])[np.asarray(y)]
+
+    @pytest.mark.parametrize('pipeline', [False, True])
+    def test_is_the_mean_log_probability_of_the_true_class(self, data, pipeline):
+        X, y = data
+        model = RSLVQ(max_iter=5)
+        if pipeline:
+            model = Pipeline([('scale', StandardScaler()), ('model', model)])
+        folds = list(StratifiedKFold(3).split(X, y))
+        scores = cross_val_score(model, X, y, cv=folds, scoring='neg_log_loss')
+        for score, (train, test) in zip(scores, folds):
+            proba = np.asarray(clone(model).fit(X[train], y[train]).predict_proba(X[test]))
+            column = {2: 0, 5: 1, 7: 2}                 # the classes in sorted order
+            expected = np.mean([np.log(row[column[label]]) for row, label in zip(proba, y[test])])
+            assert score == pytest.approx(expected, rel=1e-5)
+            assert score < 0
+
+    @pytest.mark.parametrize('dtype', ['float32', 'float64'])
+    def test_a_probability_of_zero_counts_as_the_machine_epsilon(self, dtype):
+        class Certain:
+            """Gives the first class the probability 1."""
+            classes_ = np.array([0, 1])
+
+            def get_params(self, deep=True):
+                return {}
+
+            def fit(self, X, y):
+                return self
+
+            def predict_proba(self, X):
+                return np.tile(np.array([1, 0], dtype=dtype), (len(X), 1))
+
+        X, y = np.zeros((4, 1)), np.array([0, 1, 0, 1])
+        score = cross_val_score(Certain(), X, y, cv=[([0, 1], [2, 3])], scoring='neg_log_loss')
+        assert score[0] == pytest.approx(np.log(np.finfo(dtype).eps) / 2)
+
+    def test_searches_choose_by_it(self, data):
+        X, y = data
+        grid = {'sigma': [0.5, 5.0]}
+        common = dict(cv=StratifiedKFold(3), scoring='neg_log_loss')
+        search = GridSearchCV(RSLVQ(max_iter=5), grid, **common).fit(X, y)
+        means = [float(cross_val_score(RSLVQ(max_iter=5, sigma=s), X, y, **common).mean())
+                 for s in grid['sigma']]
+        assert search.cv_results_['mean_score'] == pytest.approx(means)
+        assert search.best_params_ == {'sigma': grid['sigma'][int(np.argmax(means))]}
+
+        folds = list(StratifiedKFold(2).split(X, y))
+        nested = nested_cross_val_score(RSLVQ(max_iter=5), {'sigma': [0.5]}, X, y, outer_cv=folds,
+                                        inner_cv=StratifiedKFold(2), scoring='neg_log_loss')
+        outer = cross_val_score(RSLVQ(max_iter=5, sigma=0.5), X, y, cv=folds,
+                                scoring='neg_log_loss')
+        np.testing.assert_array_equal(nested.scores, outer)
+
+    def test_a_model_without_class_probabilities_is_refused(self, data):
+        X, y = data[0], np.searchsorted([2, 5, 7], data[1])
+        for model, message in (
+                (OCGLVQ(max_iter=2), 'one column for each class'),
+                (CBC(n_classes=3, max_iter=2), 'sum to 1'),
+                (FCM(n_clusters=3, max_iter=2), 'needs a classifier')):
+            with pytest.raises(ValueError, match=message):
+                cross_val_score(model, X, y, cv=2, scoring='neg_log_loss')
+
+    def test_a_class_without_training_samples_is_an_error(self, data):
+        X, y = data
+        split = [(np.flatnonzero(y != 5), np.flatnonzero(y == 5))]
+        with pytest.raises(ValueError, match=r'no sample of class \[5\].*StratifiedKFold'):
+            cross_val_score(GLVQ(max_iter=2), X, y, cv=split, scoring='neg_log_loss')
+
+    def test_mutation_validation_needs_a_score_of_labels(self, data):
+        with pytest.raises(ValueError, match='predicted labels'):
+            mutation_validation_score(GLVQ(max_iter=2), *data, scoring='neg_log_loss')

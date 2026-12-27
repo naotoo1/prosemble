@@ -28,6 +28,9 @@ details on GitHub.
   such as cross-validation and holdout. ``mutate_labels`` implements the
   global, uniformly class-aware and balanced class-aware perturbation of
   the labels. See :doc:`/user_guide/model_selection`.
+* ``scoring='neg_log_loss'`` in ``cross_val_score``,
+  ``nested_cross_val_score``, ``GridSearchCV`` and ``RandomizedSearchCV``
+  scores the probabilities of ``predict_proba``.
 
 2.5.1 (2026-12-25)
 ------------------

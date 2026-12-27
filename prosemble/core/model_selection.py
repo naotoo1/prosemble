@@ -107,19 +107,54 @@ def _is_supervised(estimator):
     return 'y' in sig.parameters
 
 
+def _neg_log_loss(estimator, X, y):
+    """Mean of ln p, where p is the probability of the true class of a sample.
+
+    The columns of ``predict_proba`` follow ``classes_``. A probability of 0
+    counts as the machine epsilon of its data type.
+    """
+    name = type(estimator).__name__
+    if not hasattr(estimator, 'predict_proba'):
+        raise ValueError(f"scoring='neg_log_loss' needs predict_proba, which {name} has not")
+    proba = np.asarray(estimator.predict_proba(X))
+    final = estimator
+    while hasattr(final, '_final_estimator'):       # a Pipeline
+        final = final._final_estimator
+    classes = getattr(final, 'classes_', None)
+    if proba.ndim != 2 or classes is None or proba.shape[1] != len(classes):
+        raise ValueError(
+            "scoring='neg_log_loss' needs a classifier whose predict_proba returns one "
+            f"column for each class of classes_; {type(final).__name__} does not")
+    if not np.isfinite(proba).all():
+        return float('nan')
+    if proba.min() < 0 or not np.allclose(proba.sum(axis=1), 1, rtol=0, atol=1e-3):
+        raise ValueError(
+            f"scoring='neg_log_loss' needs probabilities that sum to 1 over the classes; those "
+            f"of {type(final).__name__} do not")
+    y, classes = np.asarray(y), np.asarray(classes)
+    unknown = np.setdiff1d(y, classes)
+    if unknown.size:
+        raise ValueError(
+            f"the training samples of a split hold no sample of class {unknown.tolist()}, so it "
+            "has no probability: use cv=StratifiedKFold(...)")
+    p = proba[np.arange(len(y)), np.argmax(y[:, None] == classes[None, :], axis=1)]
+    return float(np.mean(np.log(np.clip(p, np.finfo(p.dtype).eps, 1).astype(np.float64))))
+
+
 def _get_scorer(scoring):
     """Resolve scoring to a callable."""
-    if scoring == 'accuracy':
-        return accuracy_score_jax
-    elif scoring == 'balanced_accuracy':
-        return balanced_accuracy_score_jax
+    if isinstance(scoring, str):
+        if scoring == 'accuracy':
+            return accuracy_score_jax
+        if scoring == 'balanced_accuracy':
+            return balanced_accuracy_score_jax
+        if scoring == 'neg_log_loss':
+            return _neg_log_loss
     elif callable(scoring):
         return scoring
-    else:
-        raise ValueError(
-            f"Unknown scoring '{scoring}'. Use 'accuracy', "
-            "'balanced_accuracy' or a callable."
-        )
+    raise ValueError(
+        f"Unknown scoring '{scoring}'. Use 'accuracy', 'balanced_accuracy', "
+        "'neg_log_loss' or a callable.")
 
 
 # ---------------------------------------------------------------------------
@@ -526,7 +561,12 @@ def _fit_and_score(estimator, X, y, train, test, scorer):
             raise ValueError("y must be provided for supervised estimators.")
         with inner_fits():
             estimator.fit(X[train], y[train])
+        if scorer is _neg_log_loss:
+            return scorer(estimator, X[test], y[test])
         return float(scorer(y[test], estimator.predict(X[test])))
+    if scorer is _neg_log_loss:
+        raise ValueError("scoring='neg_log_loss' needs a classifier; "
+                         f"{type(estimator).__name__} is trained without labels")
     with inner_fits():
         estimator.fit(X[train])
     if y is not None:
@@ -565,7 +605,11 @@ def cross_val_score(
 
         For classification use :class:`StratifiedKFold`.
     scoring : str or callable, default='accuracy'
-        'accuracy', 'balanced_accuracy' or callable ``scorer(y_true, y_pred) -> float``.
+        'accuracy', 'balanced_accuracy', 'neg_log_loss' or callable
+        ``scorer(y_true, y_pred) -> float``. 'neg_log_loss' scores
+        ``predict_proba``: the mean of the natural logarithm of the
+        probability that a test sample has for its true class. It is at
+        most 0, and larger is better.
         For unsupervised without y: ``scorer(estimator, X_test) -> float``.
     random_seed : int, default=42
         Seed of the folds when ``cv`` is an integer. A splitter has its own.
@@ -684,7 +728,7 @@ class GridSearchCV:
         As in :func:`cross_val_score`. Every combination is scored on the
         same splits.
     scoring : str or callable, default='accuracy'
-        'accuracy', 'balanced_accuracy' or callable ``scorer(y_true, y_pred) -> float``.
+        As in :func:`cross_val_score`.
     random_seed : int, default=42
         Seed of the folds when ``cv`` is an integer.
     refit : bool, default=True
@@ -901,7 +945,7 @@ class RandomizedSearchCV(GridSearchCV):
         As in :func:`cross_val_score`. Every setting is scored on the same
         splits.
     scoring : str or callable, default='accuracy'
-        'accuracy', 'balanced_accuracy' or callable ``scorer(y_true, y_pred) -> float``.
+        As in :func:`cross_val_score`.
     random_seed : int, default=42
         Seed of the settings that are drawn, and of the folds when ``cv``
         is an integer.
@@ -1091,7 +1135,8 @@ def nested_cross_val_score(
         The splits of the search, applied to each outer training set. Index
         pairs are not accepted, since they would refer to all the samples.
     scoring : str or callable, default='accuracy'
-        Used by the search and for the outer score.
+        As in :func:`cross_val_score`; used by the search and for the outer
+        score.
     random_seed : int, default=42
         Seed of the folds where ``outer_cv`` or ``inner_cv`` is an integer.
     groups : array of shape (n_samples,), optional
@@ -1376,6 +1421,9 @@ def mutation_validation_score(
     """
     ratio = _check_mutation_ratio(ratio)
     scorer = _get_scorer(scoring)
+    if scorer is _neg_log_loss:
+        raise ValueError("mutation validation compares predicted labels: use "
+                         "scoring='accuracy', 'balanced_accuracy' or a callable")
     X = jnp.asarray(X)
     original = np.asarray(y)
     if original.ndim != 1 or len(original) != _n_samples(X):

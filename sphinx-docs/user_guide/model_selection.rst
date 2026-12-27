@@ -43,8 +43,38 @@ each of ``cv`` folds and returns the score on each held-out fold:
    scores = cross_val_score(pipe, data.input_data, data.labels, cv=5)
    print(scores.mean())    # 0.970
 
-``scoring`` accepts ``'accuracy'``, ``'balanced_accuracy'`` or any callable
-``scorer(y_true, y_pred)``.
+``scoring`` accepts ``'accuracy'``, ``'balanced_accuracy'``,
+``'neg_log_loss'`` or any callable ``scorer(y_true, y_pred)``.
+
+``'neg_log_loss'`` scores the probabilities of ``predict_proba`` instead of
+the predicted labels. It is the negative of the log-loss over the :math:`n`
+test samples,
+
+.. math::
+
+   \frac{1}{n} \sum_{i=1}^{n} \ln p(y_i \mid x_i),
+
+so it is at most 0 and larger is better, as with the other scores. Use it to
+compare models, or to choose settings, when the probabilities themselves
+matter and not only the class with the largest one:
+
+.. code-block:: python
+
+   from prosemble.core import Pipeline, StandardScaler, StratifiedKFold
+   from prosemble.models import MRSLVQ, RSLVQ
+
+   for model in (RSLVQ(max_iter=100), MRSLVQ(max_iter=100)):
+       pipe = Pipeline([('scale', StandardScaler()), ('model', model)])
+       scores = cross_val_score(pipe, data.input_data, data.labels,
+                                cv=StratifiedKFold(5), scoring='neg_log_loss')
+       print(type(model).__name__, scores.mean())
+
+A probability of 0 for the true class counts as the machine epsilon of its
+data type, which bounds the loss of one sample at about 16 in single
+precision. The model needs a ``predict_proba`` with one column for each
+class and rows that sum to 1, which the one-class models, ``CBC`` and
+``ImageCBC`` do not have.
+See :doc:`probabilities` for what the probabilities of the models mean.
 
 Choosing the splits
 -------------------

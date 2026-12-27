@@ -50,6 +50,20 @@ looks for skills. This prints its path:
 
    print(Path(prosemble.__file__).parent / ".agents" / "skills" / "prosemble")
 
+Without ``uv``, take the skill from GitHub, at the tag of your prosemble version:
+
+.. code-block:: bash
+
+   # with Node.js
+   npx skills add naotoo1/prosemble@v2.5.2 --skill prosemble
+
+   # with Nix
+   nix run github:numtide/llm-agents.nix#skills -- add naotoo1/prosemble@v2.5.2 --skill prosemble
+
+This copy does not follow the installed version: repeat the command after an update.
+The ``skills`` tool sends anonymous usage data; ``DISABLE_TELEMETRY=1`` switches this
+off.
+
 Use it
 ------
 
